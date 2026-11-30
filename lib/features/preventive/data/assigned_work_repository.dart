@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/utils/photo_upload.dart';
 import 'campus_position.dart';
+import 'patrol_route.dart';
 
 typedef AssignedWorkLoader = Future<List<AssignedWork>> Function(
   String workerId,
@@ -34,6 +35,7 @@ class AssignedWork {
     this.notes = '',
     this.feedback = '',
     this.locationVerifiedAt,
+    this.requiresPatrolRoute = false,
   });
 
   final String id, title, instructions;
@@ -44,6 +46,7 @@ class AssignedWork {
   final List<String> photoPaths;
   final String notes, feedback;
   final DateTime? locationVerifiedAt;
+  final bool requiresPatrolRoute;
 
   AssignedWorkStatus get displayStatus {
     final day = DateTime(starts.year, starts.month, starts.day);
@@ -87,8 +90,9 @@ abstract interface class AssignedWorkActions {
 class AssignedWorkRepository implements AssignedWorkActions {
   const AssignedWorkRepository(this._client);
   final SupabaseClient _client;
+  PatrolRouteRepository get patrolRoutes => PatrolRouteRepository(_client);
   static const _fields = '''
-    id,title,instructions,checklist,scheduled_for,due_at,status,checked_items,worker_notes,review_note,location_verified_at,
+    id,title,instructions,checklist,scheduled_for,due_at,status,checked_items,worker_notes,review_note,location_verified_at,requires_patrol_route,
     preventive_work_order_target(facility_path),preventive_work_evidence(path)
   ''';
   static const maxPhotoBytes = 10485760;
@@ -169,6 +173,7 @@ class AssignedWorkRepository implements AssignedWorkActions {
           .toList(),
       notes: row['worker_notes'] as String,
       feedback: row['review_note'] as String,
+      requiresPatrolRoute: row['requires_patrol_route'] == true,
       locationVerifiedAt: row['location_verified_at'] == null
           ? null
           : DateTime.parse(row['location_verified_at'] as String),

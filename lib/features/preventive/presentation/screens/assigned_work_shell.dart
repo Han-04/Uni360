@@ -327,6 +327,11 @@ class _AssignedWorkShellState extends State<AssignedWorkShell>
             initial: order,
             workerId: widget.workerId,
             actions: widget.actions,
+            accounts: widget.accounts,
+            patrolRoutes: switch (widget.actions) {
+              final AssignedWorkRepository repo => repo.patrolRoutes,
+              _ => null,
+            },
           ),
         ),
       ),

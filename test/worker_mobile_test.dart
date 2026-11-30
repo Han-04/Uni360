@@ -233,7 +233,7 @@ void main() {
     );
     await signIn(tester);
     expect(find.text('No assigned tasks'), findsOneWidget);
-    expect(find.text('Air-conditioning service'), findsNothing);
+    expect(find.text('Air-conditioner service'), findsNothing);
     await tester.tap(find.text('My tasks'));
     await tester.pumpAndSettle();
     expect(dates.last, isNull);
@@ -248,6 +248,10 @@ void main() {
     await tester.tap(find.widgetWithText(OutlinedButton, dateLabel(today)));
     await tester.pumpAndSettle();
     expect(find.text('Task calendar'), findsOneWidget);
+    if (today.month != tomorrow.month) {
+      await tester.tap(find.byTooltip('Next month'));
+      await tester.pumpAndSettle();
+    }
     final tomorrowLabel = MaterialLocalizations.of(
       tester.element(find.text('Task calendar')),
     ).formatFullDate(tomorrow);
@@ -473,8 +477,8 @@ void main() {
         home: WorkerShell(controller: controller),
       ),
     );
-    await reveal(tester, find.text('Air-conditioning service').first);
-    await tester.tap(find.text('Air-conditioning service').first);
+    await reveal(tester, find.text('Air-conditioner service').first);
+    await tester.tap(find.text('Air-conditioner service').first);
     await tester.pumpAndSettle();
     await reveal(tester, find.text('Verify location & check in'));
     await tester.tap(find.text('Verify location & check in'));

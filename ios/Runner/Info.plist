@@ -14,7 +14,11 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Scan facility QR codes and take photos as evidence of Uni360 tasks.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Verify your location when checking in or submitting campus maintenance work.</string>
+	<string>Verify campus work and record your route during a Security Patrol you start.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+	</array>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Choose photos for Uni360 incident reports or your account profile.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>

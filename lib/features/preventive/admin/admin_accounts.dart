@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../../../shared/account/presentation/profile_avatar.dart';
 import 'admin_data.dart';
 import 'admin_widgets.dart';
 
@@ -93,14 +92,14 @@ class _AdminAccountsState extends State<AdminAccounts> {
   }
 
   Future<void> _deactivateRecord(AdminRow row) async {
-    final saved = await adminConfirm(
+    final saved = await adminDeactivate(
       context,
       'Deactivate account?',
       '${row['full_name']} will lose Uni360 access. Their account record will be kept.',
-      'Deactivate account',
       () async {
         await data.accounts('deactivate', {'id': row['user_id']});
       },
+      action: 'Deactivate account',
     );
     if (saved && mounted) {
       page = 0;
@@ -172,20 +171,7 @@ class _AdminAccountsState extends State<AdminAccounts> {
                     if (widget.superAdmin)
                       adminCell(row['full_name'])
                     else
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          ExcludeSemantics(
-                            child: ProfileAvatar(
-                              name: row['full_name'] as String,
-                              dimension: 36,
-                              photoUrl: row['profile_photo_url'] as String?,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Flexible(child: adminCell(row['full_name'])),
-                        ],
-                      ),
+                      adminWorkerNameCell(row),
                     adminCell(row['employee_id']),
                     adminCell(row['phone']),
                     AdminStatusBadge(active: row['is_active'] == true),

@@ -12,6 +12,10 @@ class WorkerCalendarDialog extends StatefulWidget {
     required this.lastDate,
     this.markers = const {},
     this.footer,
+    this.initialDate,
+    this.selectableDay,
+    this.accentColor = WorkerColors.blue,
+    this.backgroundColor = Colors.white,
   });
 
   final String title;
@@ -19,6 +23,10 @@ class WorkerCalendarDialog extends StatefulWidget {
   final DateTime? selected;
   final Map<DateTime, ({Color color, String label})> markers;
   final Widget? footer;
+  final DateTime? initialDate;
+  final bool Function(DateTime)? selectableDay;
+  final Color accentColor;
+  final Color backgroundColor;
 
   @override
   State<WorkerCalendarDialog> createState() => _WorkerCalendarDialogState();
@@ -26,7 +34,7 @@ class WorkerCalendarDialog extends StatefulWidget {
 
 class _WorkerCalendarDialogState extends State<WorkerCalendarDialog> {
   late DateTime month = DateUtils.addMonthsToMonthDate(
-    widget.selected ?? widget.today,
+    widget.selected ?? widget.initialDate ?? widget.today,
     0,
   );
 
@@ -40,7 +48,7 @@ class _WorkerCalendarDialogState extends State<WorkerCalendarDialog> {
     final offset = month.weekday - 1;
     final count = DateUtils.getDaysInMonth(month.year, month.month);
     return Dialog(
-      backgroundColor: Colors.white,
+      backgroundColor: widget.backgroundColor,
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 400),
@@ -154,7 +162,9 @@ class _WorkerCalendarDialogState extends State<WorkerCalendarDialog> {
   Widget _dayButton(BuildContext context, DateTime date) {
     final selected = DateUtils.isSameDay(date, widget.selected);
     final selectable =
-        !date.isBefore(widget.firstDate) && !date.isAfter(widget.lastDate);
+        !date.isBefore(widget.firstDate) &&
+        !date.isAfter(widget.lastDate) &&
+        (widget.selectableDay?.call(date) ?? true);
     final marker = widget.markers[date];
     final label = MaterialLocalizations.of(context).formatFullDate(date);
     return Semantics(
@@ -167,9 +177,9 @@ class _WorkerCalendarDialogState extends State<WorkerCalendarDialog> {
             minimumSize: const Size(0, 44),
             padding: EdgeInsets.zero,
             foregroundColor: selected ? Colors.white : AppColors.navy,
-            backgroundColor: selected ? WorkerColors.blue : null,
+            backgroundColor: selected ? widget.accentColor : null,
             side: DateUtils.isSameDay(date, widget.today) && !selected
-                ? const BorderSide(color: WorkerColors.blue)
+                ? BorderSide(color: widget.accentColor)
                 : null,
           ),
           child: Column(

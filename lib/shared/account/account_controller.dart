@@ -10,6 +10,7 @@ class AccountController extends ChangeNotifier {
     _subscription = _repository.signedOut.listen((_) {
       if (_account == null || _disposed) return;
       _account = null;
+      _patrolRecording = false;
       sessionMessage = 'Your session ended. Sign in again.';
       notifyListeners();
     });
@@ -20,6 +21,7 @@ class AccountController extends ChangeNotifier {
   Account? _account;
   bool _disposed = false;
   bool _busy = false;
+  bool _patrolRecording = false;
   DateTime lastActivity = DateTime.now();
   String? sessionMessage;
 
@@ -65,6 +67,7 @@ class AccountController extends ChangeNotifier {
   Future<void> signOut({bool expired = false}) async {
     if (_account == null) return;
     _account = null;
+    _patrolRecording = false;
     _busy = true;
     sessionMessage = expired ? 'Your session expired. Sign in again.' : null;
     notifyListeners();
@@ -86,9 +89,18 @@ class AccountController extends ChangeNotifier {
 
   void checkSession() {
     if (_account != null &&
+        !_patrolRecording &&
         DateTime.now().difference(lastActivity).inMinutes >= 15) {
       unawaited(signOut(expired: true));
     }
+  }
+
+  void setPatrolRecording(String workerId, bool recording) {
+    if (_account?.id != workerId || _account?.role != AccountRole.worker) {
+      return;
+    }
+    _patrolRecording = recording;
+    lastActivity = DateTime.now();
   }
 
   Future<void> updateProfile(

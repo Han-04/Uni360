@@ -8,8 +8,11 @@ import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../core/widgets/common.dart';
 import '../../../../core/widgets/curved_back_button.dart';
+import '../../../../shared/account/account_controller.dart';
 import '../../data/assigned_work_repository.dart';
 import '../../data/campus_position.dart';
+import '../../data/patrol_recorder.dart';
+import '../../data/patrol_route.dart';
 import 'work_evidence_camera.dart';
 
 String assignedWorkTime(AssignedWork order) {
@@ -25,12 +28,16 @@ class AssignedWorkDetails extends StatefulWidget {
     required this.initial,
     required this.workerId,
     this.actions,
+    this.accounts,
+    this.patrolRoutes,
     this.readPosition = readCampusPosition,
   });
 
   final AssignedWork initial;
   final String workerId;
   final AssignedWorkActions? actions;
+  final AccountController? accounts;
+  final PatrolRouteRepository? patrolRoutes;
   final Future<CampusPosition> Function() readPosition;
 
   @override
@@ -48,10 +55,28 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
       widget.actions != null &&
       _order.displayStatus == AssignedWorkStatus.inProgress;
   Timer? _dayRefresh;
+  PatrolRecorder? _patrol;
 
   @override
   void initState() {
     super.initState();
+    if (widget.patrolRoutes case final repository?
+        when widget.initial.requiresPatrolRoute) {
+      _patrol = PatrolRecorder(
+        repository: repository,
+        orderId: widget.initial.id,
+        workerId: widget.workerId,
+        plannedDuration: widget.initial.ends.difference(widget.initial.starts),
+        mayRecord: () =>
+            mounted &&
+            (widget.accounts == null ||
+                widget.accounts!.account?.id == widget.workerId),
+        onRecordingChanged: (recording) =>
+            widget.accounts?.setPatrolRecording(widget.workerId, recording),
+      )..addListener(_updatePatrol);
+      widget.accounts?.addListener(_accountChanged);
+      unawaited(_patrol!.load());
+    }
     _dayRefresh = Timer.periodic(
       const Duration(minutes: 1),
       (_) => setState(() {}),
@@ -61,9 +86,29 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
   @override
   void dispose() {
     _dayRefresh?.cancel();
+    widget.accounts?.removeListener(_accountChanged);
+    _patrol?.removeListener(_updatePatrol);
+    _patrol?.dispose();
     _notes.dispose();
     super.dispose();
   }
+
+  void _updatePatrol() {
+    if (mounted) setState(() {});
+  }
+
+  void _accountChanged() {
+    if (widget.accounts?.account?.id != widget.workerId) _patrol?.pause();
+  }
+
+  Future<void> _startTask() => _change((actions) async {
+    await actions.start(_order.id);
+    if (mounted &&
+        (widget.accounts == null ||
+            widget.accounts!.account?.id == widget.workerId)) {
+      await _patrol?.start();
+    }
+  });
 
   Future<void> _change(
     Future<void> Function(AssignedWorkActions) action, {
@@ -204,8 +249,9 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
         canVerify &&
         verified &&
         _order.checkedItems.length == _order.checklist.length &&
-        _order.hasCameraPhoto;
-    return Scaffold(
+        _order.hasCameraPhoto &&
+        (!_order.requiresPatrolRoute || _patrol?.saved == true);
+    final page = Scaffold(
       appBar: AppBar(
         leading: CurvedBackButton.forRoute(context),
         title: const Text('Work order'),
@@ -244,6 +290,12 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
               const SectionHeading('Review feedback'),
               Text(_order.feedback),
             ],
+            if (_order.requiresPatrolRoute &&
+                (inProgress ||
+                    ((_order.status == AssignedWorkStatus.inProgress ||
+                            _order.status == AssignedWorkStatus.assigned) &&
+                        _patrol?.hasDraft == true)))
+              _patrolControls(phoneApp),
             if (inProgress || _order.locationVerifiedAt != null) ...[
               const SectionHeading('Location verification'),
               if (verified)
@@ -279,18 +331,21 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
                 _order.displayStatus == AssignedWorkStatus.assigned) ...[
               const SizedBox(height: 16),
               FilledButton(
-                onPressed: _busy
+                onPressed:
+                    _busy ||
+                        _patrol?.recording == true ||
+                        (_order.requiresPatrolRoute &&
+                            (!phoneApp || _patrol == null || _patrol!.loading))
                     ? null
-                    : () {
-                        if (_order.displayStatus ==
-                            AssignedWorkStatus.assigned) {
-                          _change((actions) => actions.start(_order.id));
-                        } else {
-                          setState(() {});
-                        }
-                      },
-                child: const Text('Start task'),
+                    : _startTask,
+                child: Text(
+                  _order.requiresPatrolRoute ? 'Start patrol' : 'Start task',
+                ),
               ),
+              if (_order.requiresPatrolRoute && !phoneApp)
+                const Text(
+                  'Open this patrol in the Uni360 Android or iOS app to record the route.',
+                ),
             ],
             if (inProgress || _order.photoPaths.isNotEmpty) ...[
               const SectionHeading('Photo evidence'),
@@ -327,8 +382,10 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
               ),
               const SizedBox(height: 12),
               if (phoneApp && !canSubmit)
-                const Text(
-                  'Verify your location, tick all checklist items and take at least one photo.',
+                Text(
+                  _order.requiresPatrolRoute && _patrol?.saved != true
+                      ? 'Finish and sync your GPS route before submitting.'
+                      : 'Verify your location, tick all checklist items and take at least one photo.',
                 ),
               FilledButton(
                 onPressed: canSubmit ? _submit : null,
@@ -341,6 +398,89 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
           ],
         ),
       ),
+    );
+    final patrol = _patrol;
+    if (patrol == null) return page;
+    return PopScope(canPop: !patrol.recording && !patrol.busy, child: page);
+  }
+
+  Widget _patrolControls(bool phoneApp) {
+    final patrol = _patrol;
+    final available = !_busy && patrol != null && !patrol.busy;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SectionHeading('GPS route'),
+        if (patrol?.saved == true)
+          const Text(
+            'Route synced. Your administrator can replay it after submission.',
+          )
+        else if (!phoneApp || patrol == null)
+          const Text(
+            'Open this patrol in the Uni360 Android or iOS app to record the route.',
+          )
+        else if (patrol.loading)
+          const LinearProgressIndicator()
+        else ...[
+          if (patrol.error case final error?) InfoBanner(error, warning: true),
+          if (patrol.recording) ...[
+            Text(
+              patrol.pointCount == 0
+                  ? 'Looking for an accurate GPS signal. Move to an open area.'
+                  : 'Recording · ${patrol.pointCount} GPS points saved',
+            ),
+            const Text('Recording continues while the screen is locked.'),
+            FilledButton.icon(
+              onPressed: available && patrol.pointCount >= 2
+                  ? patrol.finishAndSync
+                  : null,
+              icon: const Icon(Icons.stop_circle_outlined),
+              label: const Text('Finish patrol'),
+            ),
+            TextButton(
+              onPressed: available ? patrol.pause : null,
+              child: const Text('Pause recording'),
+            ),
+          ] else if (patrol.finished && patrol.pointCount < 2) ...[
+            const Text(
+              'Too few GPS points for a route. Move to an open area and start a new recording.',
+            ),
+            OutlinedButton(
+              onPressed: available ? patrol.resetIncompleteRecording : null,
+              child: const Text('Reset incomplete recording'),
+            ),
+          ] else ...[
+            if (patrol.hasDraft)
+              Text('${patrol.pointCount} GPS points saved on this device')
+            else
+              const Text(
+                'Record your route for the scheduled patrol duration.',
+              ),
+            if (!patrol.finished)
+              OutlinedButton.icon(
+                onPressed: _editing && available ? patrol.start : null,
+                icon: const Icon(Icons.gps_fixed),
+                label: Text(
+                  patrol.hasDraft ? 'Resume recording' : 'Start recording',
+                ),
+              ),
+            if (patrol.pointCount >= 2)
+              FilledButton.icon(
+                onPressed: available ? patrol.finishAndSync : null,
+                icon: const Icon(Icons.cloud_upload_outlined),
+                label: Text(
+                  patrol.finished ? 'Sync GPS route' : 'Finish patrol',
+                ),
+              ),
+            if (patrol.error != null && !patrol.hasDraft)
+              TextButton(
+                onPressed: available ? patrol.load : null,
+                child: const Text('Reload GPS recording'),
+              ),
+          ],
+          if (patrol.busy) const LinearProgressIndicator(),
+        ],
+      ],
     );
   }
 }

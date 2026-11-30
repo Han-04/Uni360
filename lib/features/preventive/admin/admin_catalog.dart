@@ -1,10 +1,9 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 
 import 'admin_data.dart';
 import 'admin_schedule_review.dart';
 import 'admin_scheduling.dart';
+import 'admin_task_template_form.dart';
 import 'admin_widgets.dart';
 
 const _types = {
@@ -25,46 +24,16 @@ String? _facilityTypeLabel(AdminRow row) {
       : _types[row['facility_type']];
 }
 
-const _childTypes = {'building': 'floor', 'floor': 'room', 'room': 'asset'};
+const _childTypes = {
+  'building': ['floor', 'room', 'asset'],
+  'floor': ['room', 'asset'],
+  'room': ['asset'],
+  'asset': <String>[],
+};
 const _addLabels = {
   'floor': 'Add level',
   'room': 'Add room',
   'asset': 'Add property',
-};
-
-const _checklists = {
-  'Toilet Cleaning': [
-    'Clean fixtures',
-    'Mop floor',
-    'Refill soap and paper',
-    'Empty waste bins',
-    'Report leaks or damaged fixtures',
-  ],
-  'Security Patrol': [
-    'Check entrances and exits',
-    'Check doors and gates',
-    'Inspect corridors and common areas',
-    'Record incidents or hazards',
-  ],
-  'Facility Safety Inspection': [
-    'Check lighting',
-    'Check exit access',
-    'Record defects',
-    'Inspect floors and walkways',
-  ],
-  'Gardening and Weeding': [
-    'Remove weeds',
-    'Water plants',
-    'Trim overgrowth',
-    'Clear garden waste',
-    'Report damaged plants or equipment',
-  ],
-  'Mosquito Control Site Check': [
-    'Check for standing water',
-    'Record affected locations',
-    'Submit site notes',
-    'Check drains and gutters',
-  ],
 };
 
 String taskCategory(AdminRow row) {
@@ -84,11 +53,6 @@ bool isToilet(AdminRow row) =>
 
 Map<String, String> namedOptions(List<AdminRow> rows, {String name = 'name'}) =>
     {for (final row in rows) row['id'] as String: row[name] as String};
-
-Map<String, String> facilityPaths(List<AdminRow> rows) {
-  final byId = {for (final row in rows) row['id']: row};
-  return {for (final row in rows) row['id'] as String: pathFor(row, byId)};
-}
 
 String pathFor(AdminRow start, Map<dynamic, AdminRow> byId) {
   final names = <String>[];
@@ -114,11 +78,11 @@ class AdminFacilities extends StatefulWidget {
 
 class _AdminFacilitiesState extends State<AdminFacilities> {
   final navigator = GlobalKey<NavigatorState>();
-  late final listing = ValueNotifier(widget.data.facilities());
+  final revision = ValueNotifier(0);
 
   @override
   void dispose() {
-    listing.dispose();
+    revision.dispose();
     super.dispose();
   }
 
@@ -134,7 +98,7 @@ class _AdminFacilitiesState extends State<AdminFacilities> {
       padding: widget.padding,
       child: _FacilityPage(
         data: widget.data,
-        listing: listing,
+        revision: revision,
         trail: trail,
         open: (id) =>
             navigator.currentState!.push<void>(facilityRoute([...trail, id])),
@@ -146,13 +110,13 @@ class _AdminFacilitiesState extends State<AdminFacilities> {
 class _FacilityPage extends StatefulWidget {
   const _FacilityPage({
     required this.data,
-    required this.listing,
+    required this.revision,
     required this.trail,
     required this.open,
   });
 
   final AdminData data;
-  final ValueNotifier<Future<List<AdminRow>>> listing;
+  final ValueNotifier<int> revision;
   final List<String> trail;
   final ValueChanged<String> open;
 
@@ -165,36 +129,52 @@ class _FacilityPageState extends State<_FacilityPage> {
   List<String> get trail => widget.trail;
   int page = 0;
   String search = '';
-  AdminRow? schedule;
+  ({AdminRow facility, String path})? schedule;
+  late Future<FacilityPage> listing = data.facilityPage(trail, search, page);
 
-  void reload() => widget.listing.value = data.facilities();
+  @override
+  void initState() {
+    super.initState();
+    widget.revision.addListener(reload);
+  }
+
+  @override
+  void dispose() {
+    widget.revision.removeListener(reload);
+    super.dispose();
+  }
+
+  void reload() {
+    final next = data.facilityPage(trail, search, page);
+    setState(() {
+      listing = next;
+    });
+  }
+
+  void _catalogChanged() => widget.revision.value++;
 
   void backTo(String route) =>
       Navigator.of(context).popUntil(ModalRoute.withName(route));
 
-  List<AdminRow> matches(List<AdminRow> rows, String? active) {
-    final needle = search.toLowerCase();
-    return [
-      for (final row in rows)
-        if (row['parent_id'] == active &&
-            (active != null || row['facility_type'] == 'building') &&
-            (row['metadata'] as Map?)?['arena_replaced'] != true &&
-            (row['metadata'] as Map?)?['catalog_removed'] != true &&
-            (row['name'] as String).toLowerCase().contains(needle))
-          row,
-    ];
-  }
-
-  Future<void> edit(
-    List<AdminRow> facilities, {
+  Future<void> edit({
     AdminRow? row,
     AdminRow? parent,
+    String? childType,
   }) async {
-    final metadata = row?['metadata'] as Map? ?? const {};
-    final additionalDetails = Map.of(metadata)..remove(_facilityTypeLabelKey);
-    final createType = parent == null
-        ? 'building'
-        : _childTypes[parent['facility_type']];
+    List<AdminRow> facilities = const [];
+    if (row != null) {
+      try {
+        facilities = await data.facilities();
+      } catch (error) {
+        if (mounted) adminMessage(context, adminError(error));
+        return;
+      }
+      if (!mounted) return;
+    }
+    final metadata = Map<String, dynamic>.from(
+      row?['metadata'] as Map? ?? const {},
+    );
+    final createType = parent == null ? 'building' : childType;
     final addLabel = parent == null
         ? 'Create facility'
         : _addLabels[createType] ?? 'Add sub-location';
@@ -213,13 +193,15 @@ class _FacilityPageState extends State<_FacilityPage> {
         'facility_type': row?['facility_type'] ?? createType ?? 'room',
         _facilityTypeLabelKey: metadata[_facilityTypeLabelKey],
         'parent_id': row?['parent_id'] ?? '',
-        'metadata': additionalDetails.isEmpty
-            ? ''
-            : const JsonEncoder.withIndent('  ').convert(additionalDetails),
-        'toilet': row != null && isToilet(row),
+        'toilet': false,
       },
       (values, refresh) => [
-        if (parent != null && row == null) Text('Inside ${parent['name']}'),
+        const SizedBox(height: 12),
+        if (parent != null && row == null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: Text('Inside ${parent['name']}'),
+          ),
         adminText(
           values,
           'name',
@@ -247,40 +229,32 @@ class _FacilityPageState extends State<_FacilityPage> {
             '': 'No parent',
             ...parents,
           }, refresh),
-        if (values['facility_type'] == 'room')
+        if (row == null && values['facility_type'] == 'room')
           adminCheck(values, 'toilet', 'Toilet room', refresh),
-        if (row != null || createType == null)
-          ExpansionTile(
-            title: const Text('Additional facility details'),
-            children: [
-              adminText(values, 'metadata', 'Metadata (JSON object)', lines: 4),
-            ],
-          ),
       ],
       (values) async {
-        final raw = optionalField(values, 'metadata');
-        final decoded = raw == null ? <String, dynamic>{} : jsonDecode(raw);
-        if (decoded is! Map<String, dynamic>) {
-          throw const FormatException(
-            'Enter the facility details as a JSON object.',
-          );
-        }
+        final updatedMetadata = {...metadata};
         final type = values['facility_type'];
-        if (type == 'room' && values['toilet'] == true) {
-          decoded['room_type'] = 'toilet';
-        } else if (decoded['room_type'] == 'toilet') {
-          decoded.remove('room_type');
-        }
         final customType = optionalField(values, _facilityTypeLabelKey);
-        if (customType == null) {
-          decoded.remove(_facilityTypeLabelKey);
+        if (type == 'room' &&
+            (values['toilet'] == true ||
+                customType?.toLowerCase() == 'toilet')) {
+          updatedMetadata['room_type'] = 'toilet';
+        } else if (type != 'room' && updatedMetadata['room_type'] == 'toilet') {
+          updatedMetadata.remove('room_type');
+        }
+        final displayType =
+            customType ??
+            (updatedMetadata['room_type'] == 'toilet' ? 'Toilet' : null);
+        if (displayType == null) {
+          updatedMetadata.remove(_facilityTypeLabelKey);
         } else {
-          decoded[_facilityTypeLabelKey] = customType;
+          updatedMetadata[_facilityTypeLabelKey] = displayType;
         }
         final payload = {
           'name': fieldText(values, 'name'),
           'facility_type': type,
-          'metadata': decoded,
+          'metadata': updatedMetadata,
           'parent_id': row != null
               ? optionalField(values, 'parent_id')
               : parent?['id'],
@@ -288,23 +262,24 @@ class _FacilityPageState extends State<_FacilityPage> {
         await data.saveFacility(payload, id: row?['id'] as String?);
       },
       action: row == null ? addLabel : 'Save changes',
+      dialogTheme: adminCatalogDialogTheme(context),
+      useCommandButton: true,
     );
     if (saved && mounted) {
       if (row == null) {
         search = '';
         page = 0;
       }
-      reload();
+      _catalogChanged();
       adminMessage(context, 'Facility saved.');
     }
   }
 
   Future<void> _deactivateRecord(AdminRow row) async {
-    final saved = await adminConfirm(
+    final saved = await adminDeactivate(
       context,
       'Deactivate facility?',
       'New work orders will be blocked for ${row['name']} and its sub-locations. Existing work orders will be kept.',
-      'Deactivate',
       () => data.write(
         data
             .table('preventive_facility')
@@ -314,13 +289,55 @@ class _FacilityPageState extends State<_FacilityPage> {
       ),
     );
     if (saved && mounted) {
-      reload();
+      _catalogChanged();
       adminMessage(context, 'Facility deactivated.');
     }
   }
 
-  Widget body(List<AdminRow> rows) {
-    final byId = {for (final row in rows) row['id']: row};
+  Future<void> _deleteRecord(AdminRow row) async {
+    final id = row['id'] as String;
+    final Set<String> reviewedIds;
+    try {
+      reviewedIds = await data.facilityBranch(id);
+    } catch (error) {
+      if (mounted) adminMessage(context, adminError(error));
+      return;
+    }
+    if (!mounted) return;
+    final sublocations = reviewedIds.length - 1;
+    final description = switch (sublocations) {
+      0 => 'Permanently delete ${row['name']}?',
+      1 => 'Permanently delete ${row['name']} and its sub-location?',
+      _ =>
+        'Permanently delete ${row['name']} and its $sublocations sub-locations?',
+    };
+    final saved = await adminForm(
+      context,
+      'Delete facility entry?',
+      {},
+      (_, _) => [Text(description)],
+      (_) => data.deleteFacilityBranch(id, reviewedIds),
+      action: 'Delete',
+      dialogTheme: adminCatalogDialogTheme(context),
+      useCommandButton: true,
+    );
+    if (!saved || !mounted) return;
+    page = 0;
+    _catalogChanged();
+    adminMessage(context, 'Facility deleted.');
+    if (id == trail.lastOrNull) {
+      backTo(trail.length > 1 ? trail[trail.length - 2] : '/');
+    }
+  }
+
+  Widget _deleteAction(AdminRow row) => AdminCommandButton(
+    label: 'Delete',
+    icon: Icons.delete_outline,
+    onPressed: () => _deleteRecord(row),
+  );
+
+  Widget body(FacilityPage result) {
+    final byId = {for (final row in result.trail) row['id']: row};
     final parent = trail.isEmpty ? null : byId[trail.last];
     if (trail.isNotEmpty && parent == null) {
       return TextButton(
@@ -329,10 +346,6 @@ class _FacilityPageState extends State<_FacilityPage> {
       );
     }
     final currentType = parent?['facility_type'];
-    final childType = _childTypes[currentType];
-    final entries = matches(rows, parent?['id'] as String?);
-    final start = page * 25;
-    final visible = entries.skip(start).take(25);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -348,35 +361,38 @@ class _FacilityPageState extends State<_FacilityPage> {
         AdminHeading(
           (parent?['name'] as String?) ?? 'Facilities',
           subtitle: switch (currentType) {
-            'building' => 'Open a level to see its rooms.',
-            'floor' => 'Open a room to see its properties.',
+            'building' => 'Levels, rooms and properties in this building.',
+            'floor' => 'Rooms and properties on this level.',
             'room' => 'Equipment and other properties in this room.',
-            'asset' => 'Room property',
-            _ => 'Open a building to see its levels.',
+            'asset'
+                when byId[parent?['parent_id']]?['facility_type'] == 'room' =>
+              'Room property',
+            'asset' => 'Facility property',
+            _ => 'Open a building to see its locations and properties.',
           },
           actions: [
             if (parent != null)
               AdminCommandButton(
                 label: 'Schedules for this location',
                 icon: Icons.calendar_month_outlined,
-                onPressed: () => setState(() => schedule = parent),
+                onPressed: () => setState(() {
+                  schedule = (facility: parent, path: pathFor(parent, byId));
+                }),
               ),
             if (parent == null)
-              AdminCommandButton(
-                label: 'Create facility',
-                onPressed: () => edit(rows),
-              )
-            else if (currentType != 'asset')
-              AdminCommandButton(
-                label: _addLabels[childType] ?? 'Add sub-location',
-                icon: switch (childType) {
-                  'floor' => Icons.layers_outlined,
-                  'room' => Icons.meeting_room_outlined,
-                  'asset' => Icons.inventory_2_outlined,
-                  _ => null,
-                },
-                onPressed: () => edit(rows, parent: parent),
-              ),
+              AdminCommandButton(label: 'Create facility', onPressed: edit)
+            else
+              for (final childType in _childTypes[currentType] ?? const [null])
+                AdminCommandButton(
+                  label: _addLabels[childType] ?? 'Add sub-location',
+                  icon: switch (childType) {
+                    'floor' => Icons.layers_outlined,
+                    'room' => Icons.meeting_room_outlined,
+                    'asset' => Icons.inventory_2_outlined,
+                    _ => null,
+                  },
+                  onPressed: () => edit(parent: parent, childType: childType),
+                ),
           ],
         ),
         if (currentType == 'asset')
@@ -387,13 +403,12 @@ class _FacilityPageState extends State<_FacilityPage> {
                 adminCell(_facilityTypeLabel(parent!)),
                 _facilityStatusBadge(parent),
                 adminCommandRow([
-                  AdminCommandButton.edit(
-                    onPressed: () => edit(rows, row: parent),
-                  ),
+                  AdminCommandButton.edit(onPressed: () => edit(row: parent)),
                   if (parent['is_active'] == true)
                     AdminCommandButton.deactivate(
                       onPressed: () => _deactivateRecord(parent),
                     ),
+                  _deleteAction(parent),
                 ]),
               ],
             ],
@@ -403,17 +418,18 @@ class _FacilityPageState extends State<_FacilityPage> {
         else ...[
           AdminSearch(
             'Search by name',
-            (value) => setState(() {
+            (value) {
               search = value;
               page = 0;
-            }),
+              reload();
+            },
             key: ValueKey((trail, search)),
             initial: search,
           ),
           AdminTable(
             ['Facility', 'Type', 'Status', 'Actions'],
             [
-              for (final row in visible)
+              for (final row in result.rows)
                 [
                   adminAction(
                     '${row['name']} ›',
@@ -422,37 +438,46 @@ class _FacilityPageState extends State<_FacilityPage> {
                   adminCell(_facilityTypeLabel(row)),
                   _facilityStatusBadge(row),
                   adminCommandRow([
-                    AdminCommandButton.edit(
-                      onPressed: () => edit(rows, row: row),
-                    ),
+                    AdminCommandButton.edit(onPressed: () => edit(row: row)),
                     AdminCommandButton(
                       label: 'Schedules',
                       icon: Icons.calendar_month_outlined,
-                      onPressed: () => setState(() => schedule = row),
+                      onPressed: () => setState(() {
+                        schedule = (facility: row, path: pathFor(row, byId));
+                      }),
                     ),
                     if (row['is_active'] == true)
                       AdminCommandButton.deactivate(
                         onPressed: () => _deactivateRecord(row),
                       ),
+                    if (const {
+                      'floor',
+                      'room',
+                      'asset',
+                    }.contains(row['facility_type']))
+                      _deleteAction(row),
                   ]),
                 ],
             ],
             empty: search.isNotEmpty
                 ? 'No locations match your search.'
                 : switch (currentType) {
-                    'building' => 'No levels added yet.',
-                    'floor' => 'No rooms added yet.',
+                    'building' => 'No levels, rooms or properties added yet.',
+                    'floor' => 'No rooms or properties added yet.',
                     'room' => 'No properties added yet.',
                     _ => 'No facilities added yet.',
                   },
             emptyIllustration: 'assets/facilities/empty-locations.png',
             darkHeading: true,
           ),
-          if (page > 0 || entries.length > 25)
+          if (page > 0 || result.hasNext)
             AdminPager(
               page: page,
-              next: entries.length > start + 25,
-              change: (number) => setState(() => page = number),
+              next: result.hasNext,
+              change: (number) {
+                page = number;
+                reload();
+              },
             ),
         ],
       ],
@@ -469,14 +494,12 @@ class _FacilityPageState extends State<_FacilityPage> {
     if (schedule case final location?) {
       return AdminFacilitySchedules(
         data: data,
-        facility: location,
+        facility: location.facility,
+        facilityPath: location.path,
         back: () => setState(() => schedule = null),
       );
     }
-    return ValueListenableBuilder(
-      valueListenable: widget.listing,
-      builder: (context, future, _) => AdminLoad(future, body, retry: reload),
-    );
+    return AdminLoad(listing, body, retry: reload);
   }
 }
 
@@ -499,6 +522,7 @@ class _AdminTaskTemplatesState extends State<AdminTaskTemplates> {
   int page = 0;
   late var listing = load();
   bool reviewing = false;
+  bool openingEditor = false;
   AdminRow? template;
 
   Future<(List<AdminRow>, List<AdminRow>)> load() async {
@@ -533,168 +557,43 @@ class _AdminTaskTemplatesState extends State<AdminTaskTemplates> {
     listing = load();
   });
 
-  Future<void> edit(Map<String, String> zones, [AdminRow? row]) async {
-    final roles = await _loadRoles();
-    if (roles == null || !mounted) return;
-    const defaults = [
-      'Cleaner',
-      'Facilities Maintenance Technician',
-      'Gardener',
-      'Pest Control Technician',
-      'Security Guard',
-    ];
-    final choices = {
-      ...defaults,
-      ...roles,
-      if (row?['required_job_role'] case final String role) role,
-    }.toList()..sort();
-    final original = row == null ? '' : taskCategory(row);
-    final previous = (row?['checklist'] as List? ?? const []).cast<String>();
-    final selected = <String, Set<String>>{original: previous.toSet()};
-    final saved = await adminForm(
-      context,
-      row == null ? 'Create task template' : 'Edit task template',
-      {
-        'title': row?['title'],
-        'category': original,
-        'instructions': row?['instructions'],
-        'duration_minutes': row?['duration_minutes'] ?? 30,
-        'required_job_role': row?['required_job_role'] ?? '',
-        'zone_id': widget.superAdmin ? '' : null,
-      },
-      (values, refresh) {
-        final category = fieldText(values, 'category');
-        final items = {
-          ...(category == original ? previous : const <String>[]),
-          ...?_checklists[category],
-        };
-        final checked = selected.putIfAbsent(category, () => {});
-        return [
-          if (row == null)
-            adminSelect(
-              values,
-              'zone_id',
-              'Zone',
-              {if (widget.superAdmin) '': 'Campus-wide', ...zones},
-              refresh,
-              required: !widget.superAdmin,
-            )
-          else
-            Text(zones[row['zone_id']] ?? 'Campus-wide'),
-          adminText(values, 'title', 'Title', required: true, max: 120),
-          adminSelect(
-            values,
-            'category',
-            'Category',
-            {
-              for (final name in {
-                ..._checklists.keys,
-                if (original.isNotEmpty) original,
-              })
-                name: name,
-            },
-            refresh,
-            required: true,
-          ),
-          adminText(
-            values,
-            'instructions',
-            'Instructions',
-            required: true,
-            max: 4000,
-            lines: 3,
-          ),
-          adminText(
-            values,
-            'duration_minutes',
-            'Work time (minutes)',
-            required: true,
-            minimumNumber: 1,
-            maximumNumber: 720,
-          ),
-          const Text('Checklist'),
-          if (items.isEmpty)
-            const Text('Choose a category to see checklist options.'),
-          for (final item in items)
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              controlAffinity: ListTileControlAffinity.leading,
-              title: Text(item),
-              value: checked.contains(item),
-              onChanged: (value) {
-                if (value == true) {
-                  checked.add(item);
-                } else {
-                  checked.remove(item);
-                }
-                refresh();
-              },
-            ),
-          adminSelect(values, 'required_job_role', 'Required job role', {
-            '': 'Any job role',
-            for (final role in choices) role: role,
-          }, refresh),
-        ];
-      },
-      (values) async {
-        final category = fieldText(values, 'category');
-        final chosen = selected[category] ?? {};
-        final options = {
-          ...(category == original ? previous : const <String>[]),
-          ...?_checklists[category],
-        };
-        final payload = {
-          'title': fieldText(values, 'title'),
-          'category': category,
-          'instructions': fieldText(values, 'instructions'),
-          'checklist': options.where(chosen.contains).toList(),
-          'required_job_role': optionalField(values, 'required_job_role'),
-          'required_skill_id': null,
-          'duration_minutes': int.parse(fieldText(values, 'duration_minutes')),
-          if (row == null) 'zone_id': optionalField(values, 'zone_id'),
-        };
-        final table = data.table('preventive_task_definition');
-        await data.write(
-          row == null
-              ? table.insert(payload)
-              : table.update(payload).eq('id', row['id']),
-        );
-      },
-      action: row == null ? 'Create task template' : 'Save changes',
-    );
-    if (saved && mounted) {
+  Future<void> edit(String? zoneId, [AdminRow? row]) async {
+    if (openingEditor) return;
+    openingEditor = true;
+    try {
+      final (categories, workerRoles) = await (
+        data.taskCategories(),
+        data.workerJobRoles(),
+      ).wait;
+      if (!mounted) return;
+      final saved = await showTaskTemplateForm(
+        context,
+        data: data,
+        categories: categories,
+        workerRoles: workerRoles,
+        zoneId: zoneId,
+        template: row,
+        existingCategory: row == null ? null : taskCategory(row),
+      );
+      if (!saved || !mounted) return;
       if (row == null) {
         search = '';
         page = 0;
       }
       reload();
-      adminMessage(context, 'Task template saved.');
-    }
-  }
-
-  Future<Iterable<String>?> _loadRoles() async {
-    try {
-      final rows = await data.all(
-        data.table('worker_profile').select('job_role'),
-        'job_role',
-        'worker_id',
-      );
-      return rows
-          .map((row) => row['job_role'])
-          .whereType<String>()
-          .where((name) => name.trim().isNotEmpty);
+      adminMessage(context, 'Task checklist saved.');
     } catch (error) {
       if (mounted) adminMessage(context, adminError(error));
-      return null;
+    } finally {
+      openingEditor = false;
     }
   }
 
   Future<void> _deactivateRecord(AdminRow row) async {
-    final saved = await adminConfirm(
+    final saved = await adminDeactivate(
       context,
       'Deactivate task template?',
       'New work orders for ${row['title']} will be blocked. Existing work orders will be kept.',
-      'Deactivate',
       () => data.write(
         data
             .table('preventive_task_definition')
@@ -716,7 +615,11 @@ class _AdminTaskTemplatesState extends State<AdminTaskTemplates> {
       return AdminRangeSchedule(data: data, template: row, back: back);
     }
     return AdminLoad(listing, (result) {
-      final (rows, zones) = (result.$1, namedOptions(result.$2));
+      final (rows, zones) = result;
+      final campus = zones.where((zone) => zone['name'] == 'TAR UMT Campus');
+      final zoneId = widget.superAdmin
+          ? null
+          : (campus.firstOrNull ?? zones.firstOrNull)?['id'] as String?;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -731,8 +634,8 @@ class _AdminTaskTemplatesState extends State<AdminTaskTemplates> {
               ),
               AdminCommandButton(
                 label: 'Create Task Check List',
-                onPressed: zones.isNotEmpty || widget.superAdmin
-                    ? () => edit(zones)
+                onPressed: zoneId != null || widget.superAdmin
+                    ? () => edit(zoneId)
                     : null,
               ),
             ],
@@ -759,23 +662,13 @@ class _AdminTaskTemplatesState extends State<AdminTaskTemplates> {
                     AdminCommandButton(
                       label: 'View',
                       icon: Icons.visibility_outlined,
-                      onPressed: () => adminDetails(
+                      onPressed: () => showTaskTemplateDetails(
                         context,
-                        row['title'] as String,
-                        [
-                          Text(taskCategory(row)),
-                          Text(row['instructions'] as String),
-                          Text('Work time · ${row['duration_minutes']} min'),
-                          Text(
-                            'Required job role · ${row['required_job_role'] ?? "Any"}',
-                          ),
-                          for (final item
-                              in (row['checklist'] as List).cast<String>())
-                            Text('• $item'),
-                        ],
+                        row,
+                        category: taskCategory(row),
                       ),
                     ),
-                    AdminCommandButton.edit(onPressed: () => edit(zones, row)),
+                    AdminCommandButton.edit(onPressed: () => edit(zoneId, row)),
                     if (row['is_active'] == true) ...[
                       AdminCommandButton(
                         label: 'Schedule',

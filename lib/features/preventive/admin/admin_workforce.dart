@@ -18,16 +18,31 @@ class AdminWorkforce extends StatefulWidget {
 }
 
 class _AdminWorkforceState extends State<AdminWorkforce> {
+  static const _pageSize = 15;
+
   AdminData get data => widget.data;
   int page = 0;
   String search = '';
   String? jobRole;
-  late var listing = data.workers();
+  late var listing = load();
   late var roles = data.workerJobRoles();
   AdminRow? worker;
 
+  Future<({List<AdminRow> rows, bool hasNext})> load() async {
+    final rows = await data.workers(
+      search: search,
+      page: page,
+      jobRole: jobRole,
+      pageSize: _pageSize,
+    );
+    return (
+      rows: await data.withWorkerPhotoUrls(rows.take(_pageSize).toList()),
+      hasNext: rows.length > _pageSize,
+    );
+  }
+
   void reload() {
-    final next = data.workers(search: search, page: page, jobRole: jobRole);
+    final next = load();
     setState(() {
       listing = next;
     });
@@ -42,7 +57,7 @@ class _AdminWorkforceState extends State<AdminWorkforce> {
         back: () => setState(() {
           worker = null;
           roles = data.workerJobRoles();
-          listing = data.workers(search: search, page: page, jobRole: jobRole);
+          listing = load();
         }),
       );
     }
@@ -87,15 +102,15 @@ class _AdminWorkforceState extends State<AdminWorkforce> {
         ),
         AdminLoad(
           listing,
-          (rows) => Column(
+          (result) => Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               AdminTable(
                 ['Worker', 'Employee ID', 'Job role', 'Actions'],
                 [
-                  for (final row in rows.take(25))
+                  for (final row in result.rows)
                     [
-                      adminCell(row['full_name']),
+                      adminWorkerNameCell(row),
                       adminCell(row['employee_id']),
                       adminCell(row['job_role']),
                       AdminCommandButton(
@@ -110,7 +125,7 @@ class _AdminWorkforceState extends State<AdminWorkforce> {
               ),
               AdminPager(
                 page: page,
-                next: rows.length > 25,
+                next: result.hasNext,
                 change: (number) {
                   page = number;
                   reload();
@@ -578,7 +593,11 @@ class _WorkerProfileState extends State<_WorkerProfile> {
         );
       }, retry: reload),
       const SizedBox(height: 22),
-      AdminAvailability(data: data, workerId: workerId),
+      AdminAvailability(
+        data: data,
+        workerId: workerId,
+        workerName: widget.worker['full_name'] as String,
+      ),
     ],
   );
 }
