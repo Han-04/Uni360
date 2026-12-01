@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uni360/app/uni360_app.dart';
+import 'package:uni360/core/theme/app_theme.dart';
 import 'package:uni360/features/corrective/corrective_case_pdf.dart';
 import 'package:uni360/features/corrective/corrective_photo_diagnostics.dart';
 import 'package:uni360/features/corrective/corrective_repository.dart';
@@ -143,14 +144,14 @@ Future<void> _signIn(
     ),
   );
   expect(find.text('Welcome to Uni360'), findsOneWidget);
-  await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+  await tester.tap(find.widgetWithText(FilledButton, 'Login'));
   await tester.pumpAndSettle();
   await tester.enterText(find.byType(TextFormField).first, TestAccounts.email);
   await tester.enterText(
     find.byType(TextFormField).last,
     TestAccounts.password,
   );
-  await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+  await tester.tap(find.widgetWithText(FilledButton, 'Login'));
   await tester.pumpAndSettle();
 }
 
@@ -167,6 +168,72 @@ Future<void> _tapVisible(WidgetTester tester, Finder target) async {
 }
 
 void main() {
+  testWidgets(
+    'Welcome and sign-in share appearance and keep their entry links',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        Uni360App(
+          accounts: TestAccounts(),
+          loadAssignedWork: (_, _) async => [],
+          corrective: _CorrectiveFixture('reporter', status: 'submitted'),
+        ),
+      );
+
+      final login = find.widgetWithText(FilledButton, 'Login');
+      final signUp = find.widgetWithText(OutlinedButton, 'Sign Up');
+      expect(
+        Theme.of(tester.element(login)).colorScheme.primary,
+        WorkerColors.blue,
+      );
+      expect(find.text('Admin login'), findsNothing);
+
+      await tester.tap(signUp);
+      await tester.pumpAndSettle();
+      expect(find.text('Create a reporter account'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Use dark appearance'));
+      await tester.pumpAndSettle();
+      expect(Theme.of(tester.element(login)).brightness, Brightness.dark);
+
+      await tester.tap(login);
+      await tester.pumpAndSettle();
+      expect(find.text('Welcome Back'), findsOneWidget);
+      final submit = find.widgetWithText(FilledButton, 'Login');
+      expect(Theme.of(tester.element(submit)).brightness, Brightness.dark);
+      expect(find.text('Admin login'), findsOneWidget);
+      expect(find.text('Create a reporter account'), findsNothing);
+      expect(find.text('Sign Up'), findsNothing);
+
+      await tester.enterText(
+        find.byType(TextFormField).first,
+        TestAccounts.email,
+      );
+      await tester.tap(find.byTooltip('Use light appearance'));
+      await tester.pumpAndSettle();
+      expect(Theme.of(tester.element(submit)).brightness, Brightness.light);
+      expect(find.text(TestAccounts.email), findsOneWidget);
+
+      final recovery = find.text('Forgot password');
+      await tester.ensureVisible(recovery);
+      await tester.tap(recovery);
+      await tester.pumpAndSettle();
+      expect(find.text('Recover your account'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      expect(login, findsOneWidget);
+      expect(Theme.of(tester.element(login)).brightness, Brightness.light);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('Photo analysis detects underexposed evidence', (tester) async {
     final result = await tester.runAsync(() async {
       final recorder = ui.PictureRecorder();

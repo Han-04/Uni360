@@ -125,7 +125,7 @@ void main() {
         find.byType(TextFormField).at(1),
         TestAccounts.password,
       );
-      await tester.tap(find.text('Sign in'));
+      await tester.tap(find.text('Login'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Notifications'));
       await tester.pumpAndSettle();

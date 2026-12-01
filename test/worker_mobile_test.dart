@@ -326,7 +326,7 @@ void main() {
         await reveal(tester, find.text('Sign out'));
         await tester.tap(find.text('Sign out'));
         await tester.pumpAndSettle();
-        expect(find.text('Sign in to your account'), findsOneWidget);
+        expect(find.text('Welcome Back'), findsOneWidget);
         await tester.pumpWidget(const SizedBox.shrink());
       },
     );
@@ -552,7 +552,7 @@ Future<void> signIn(WidgetTester tester) async {
     find.byType(TextFormField).last,
     TestAccounts.password,
   );
-  await reveal(tester, find.text('Sign in'));
-  await tester.tap(find.text('Sign in'));
+  await reveal(tester, find.text('Login'));
+  await tester.tap(find.text('Login'));
   await tester.pumpAndSettle();
 }
