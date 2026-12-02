@@ -4,12 +4,13 @@ import 'dart:typed_data';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 
-import '../../../../core/widgets/curved_back_button.dart';
-
+import '../../../../core/theme/neomorphic_theme.dart';
 import '../../data/assigned_work_repository.dart';
 
 class WorkEvidenceCamera extends StatefulWidget {
-  const WorkEvidenceCamera({super.key});
+  const WorkEvidenceCamera({super.key, this.darkAppearance});
+
+  final ValueNotifier<bool>? darkAppearance;
 
   @override
   State<WorkEvidenceCamera> createState() => _WorkEvidenceCameraState();
@@ -135,46 +136,93 @@ class _WorkEvidenceCameraState extends State<WorkEvidenceCamera>
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => NeomorphicPage(
+    title: 'Take evidence photo',
+    titleStyle: MediaQuery.sizeOf(context).width < 360
+        ? const TextStyle(fontSize: 18)
+        : null,
+    darkAppearance: widget.darkAppearance,
+    builder: _cameraView,
+  );
+
+  Widget _cameraView(BuildContext context, NeomorphicPalette palette) {
     final camera = _camera;
     final ready = camera != null && camera.value.isInitialized;
-    return Scaffold(
-      appBar: AppBar(
-        leading: CurvedBackButton.forRoute(context),
-        title: const Text('Take evidence photo'),
-      ),
-      body: SafeArea(
-        child: Column(
-          children: [
-            Expanded(
-              child: Center(
-                child: ready
-                    ? CameraPreview(camera)
-                    : _error == null
-                    ? const CircularProgressIndicator()
-                    : const Icon(Icons.no_photography_outlined, size: 44),
+    final error = _error;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 20),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: NeomorphicPanel(
+                  palette: palette,
+                  prominent: true,
+                  padding: const EdgeInsets.all(8),
+                  child: ready
+                      ? ClipRRect(
+                          borderRadius: BorderRadius.circular(14),
+                          child: ColoredBox(
+                            color: const Color(0xFF101523),
+                            child: Center(child: CameraPreview(camera)),
+                          ),
+                        )
+                      : Center(
+                          child: error == null
+                              ? CircularProgressIndicator(
+                                  color: palette.link,
+                                  semanticsLabel: 'Opening camera',
+                                )
+                              : SingleChildScrollView(
+                                  padding: const EdgeInsets.all(18),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const NeomorphicIconTile(
+                                        Icons.no_photography_outlined,
+                                      ),
+                                      const SizedBox(height: 14),
+                                      Text(error, textAlign: TextAlign.center),
+                                    ],
+                                  ),
+                                ),
+                        ),
+                ),
               ),
-            ),
-            if (_error case final error?)
-              Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text(error, textAlign: TextAlign.center),
-              ),
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: FilledButton.icon(
+              if (ready && error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(
+                    error,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 16),
+              NeomorphicPrimaryButton(
                 onPressed: _taking
                     ? null
                     : ready
                     ? _take
-                    : _error != null
+                    : error != null
                     ? _open
                     : null,
-                icon: const Icon(Icons.photo_camera_outlined),
-                label: Text(ready ? 'Capture photo' : 'Retry camera'),
+                icon: ready ? Icons.photo_camera_outlined : Icons.refresh,
+                label: _taking
+                    ? 'Capturing…'
+                    : ready
+                    ? 'Capture photo'
+                    : error == null
+                    ? 'Opening camera…'
+                    : 'Retry camera',
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

@@ -53,6 +53,7 @@ class Uni360App extends StatefulWidget {
 
 class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
   late final _accounts = AccountController(widget.accounts);
+  final _darkAppearance = ValueNotifier(false);
   late final _adminVisible = ValueNotifier(
     widget.administration != null && Uri.base.fragment == adminPortalRoute,
   );
@@ -88,6 +89,7 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
     unawaited(_recoverySubscription?.cancel());
     WidgetsBinding.instance.removeObserver(this);
     _accounts.dispose();
+    _darkAppearance.dispose();
     _adminVisible.dispose();
     super.dispose();
   }
@@ -168,6 +170,7 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
     if (account == null) {
       return LoginScreen(
         controller: _accounts,
+        darkAppearance: _darkAppearance,
         openAccess: corrective == null
             ? null
             : (context, register) {
@@ -176,6 +179,7 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
                     builder: (_) => CorrectiveAccessScreen(
                       client: corrective.client,
                       register: register,
+                      darkAppearance: _darkAppearance,
                     ),
                   ),
                 );
@@ -199,6 +203,7 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
       );
       final preventive = AssignedWorkShell(
         accounts: _accounts,
+        darkAppearance: _darkAppearance,
         workerId: account.id,
         load: widget.loadAssignedWork,
         actions: widget.workActions,
@@ -213,6 +218,7 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
         accounts: _accounts,
         account: account,
         corrective: corrective,
+        darkAppearance: _darkAppearance,
         preventive: preventive,
         workforceDetails: workforceDetails,
         loadWorkerProfile: widget.loadWorkerProfile,

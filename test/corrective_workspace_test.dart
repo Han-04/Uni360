@@ -168,71 +168,147 @@ Future<void> _tapVisible(WidgetTester tester, Finder target) async {
 }
 
 void main() {
-  testWidgets(
-    'Welcome and sign-in share appearance and keep their entry links',
-    (tester) async {
-      tester.view.physicalSize = const Size(320, 640);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      await tester.pumpWidget(
-        Uni360App(
-          accounts: TestAccounts(),
-          loadAssignedWork: (_, _) async => [],
-          corrective: _CorrectiveFixture('reporter', status: 'submitted'),
-        ),
-      );
+  testWidgets('Login field text stays centered when focus moves', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 693);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      Uni360App(accounts: TestAccounts(), loadAssignedWork: (_, _) async => []),
+    );
 
-      final login = find.widgetWithText(FilledButton, 'Login');
-      final signUp = find.widgetWithText(OutlinedButton, 'Sign Up');
-      expect(
-        Theme.of(tester.element(login)).colorScheme.primary,
-        WorkerColors.blue,
-      );
-      expect(find.text('Admin login'), findsNothing);
+    final email = find.byType(TextFormField).first;
+    final password = find.byType(TextFormField).last;
+    final emailText = find.descendant(
+      of: email,
+      matching: find.byType(EditableText),
+    );
+    final passwordText = find.descendant(
+      of: password,
+      matching: find.byType(EditableText),
+    );
 
-      await tester.tap(signUp);
-      await tester.pumpAndSettle();
-      expect(find.text('Create a reporter account'), findsOneWidget);
-      await tester.pageBack();
-      await tester.pumpAndSettle();
+    await tester.enterText(email, TestAccounts.email);
+    await tester.pumpAndSettle();
+    final focusedEmailY = tester.getCenter(emailText).dy;
 
-      await tester.tap(find.byTooltip('Use dark appearance'));
-      await tester.pumpAndSettle();
-      expect(Theme.of(tester.element(login)).brightness, Brightness.dark);
+    await tester.testTextInput.receiveAction(TextInputAction.next);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<EditableText>(passwordText).focusNode.hasFocus,
+      isTrue,
+    );
+    expect(tester.getCenter(emailText).dy, closeTo(focusedEmailY, .01));
+    expect(
+      tester.getCenter(emailText).dy,
+      closeTo(tester.getCenter(email).dy, 1),
+    );
 
-      await tester.tap(login);
-      await tester.pumpAndSettle();
-      expect(find.text('Welcome Back'), findsOneWidget);
-      final submit = find.widgetWithText(FilledButton, 'Login');
-      expect(Theme.of(tester.element(submit)).brightness, Brightness.dark);
-      expect(find.text('Admin login'), findsOneWidget);
-      expect(find.text('Create a reporter account'), findsNothing);
-      expect(find.text('Sign Up'), findsNothing);
+    await tester.enterText(password, TestAccounts.password);
+    await tester.pumpAndSettle();
+    final focusedPasswordY = tester.getCenter(passwordText).dy;
 
-      await tester.enterText(
-        find.byType(TextFormField).first,
-        TestAccounts.email,
-      );
-      await tester.tap(find.byTooltip('Use light appearance'));
-      await tester.pumpAndSettle();
-      expect(Theme.of(tester.element(submit)).brightness, Brightness.light);
-      expect(find.text(TestAccounts.email), findsOneWidget);
+    await tester.tap(email);
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(passwordText).dy, closeTo(focusedPasswordY, .01));
+    expect(
+      tester.getCenter(passwordText).dy,
+      closeTo(tester.getCenter(password).dy, 1),
+    );
+  });
 
-      final recovery = find.text('Forgot password');
-      await tester.ensureVisible(recovery);
-      await tester.tap(recovery);
-      await tester.pumpAndSettle();
-      expect(find.text('Recover your account'), findsOneWidget);
-      await tester.pageBack();
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Back'));
-      await tester.pumpAndSettle();
-      expect(login, findsOneWidget);
-      expect(Theme.of(tester.element(login)).brightness, Brightness.light);
-      expect(tester.takeException(), isNull);
-    },
-  );
+  testWidgets('Account screens share appearance and keep their entry links', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      Uni360App(
+        accounts: TestAccounts(),
+        loadAssignedWork: (_, _) async => [],
+        corrective: _CorrectiveFixture('reporter', status: 'submitted'),
+      ),
+    );
+
+    final login = find.widgetWithText(FilledButton, 'Login');
+    final signUp = find.widgetWithText(OutlinedButton, 'Sign Up');
+    expect(
+      Theme.of(tester.element(login)).colorScheme.primary,
+      WorkerColors.blue,
+    );
+    expect(find.text('Admin login'), findsNothing);
+
+    await tester.tap(find.byTooltip('Use dark appearance'));
+    await tester.pumpAndSettle();
+    await tester.tap(signUp);
+    await tester.pumpAndSettle();
+    expect(find.text('Create a reporter account'), findsOneWidget);
+    final createAccount = find.widgetWithText(FilledButton, 'Create account');
+    expect(Theme.of(tester.element(createAccount)).brightness, Brightness.dark);
+    await tester.enterText(find.byType(TextFormField).first, 'Campus Reporter');
+    await tester.tap(find.byTooltip('Use light appearance'));
+    await tester.pumpAndSettle();
+    expect(
+      Theme.of(tester.element(createAccount)).brightness,
+      Brightness.light,
+    );
+    expect(find.text('Campus Reporter'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(Theme.of(tester.element(login)).brightness, Brightness.light);
+
+    await tester.tap(find.byTooltip('Use dark appearance'));
+    await tester.pumpAndSettle();
+    expect(Theme.of(tester.element(login)).brightness, Brightness.dark);
+
+    await tester.tap(login);
+    await tester.pumpAndSettle();
+    expect(find.text('Welcome Back'), findsOneWidget);
+    final submit = find.widgetWithText(FilledButton, 'Login');
+    expect(Theme.of(tester.element(submit)).brightness, Brightness.dark);
+    expect(find.text('Admin login'), findsOneWidget);
+    expect(find.text('Create a reporter account'), findsNothing);
+    expect(find.text('Sign Up'), findsNothing);
+
+    await tester.enterText(
+      find.byType(TextFormField).first,
+      TestAccounts.email,
+    );
+    await tester.tap(find.byTooltip('Use light appearance'));
+    await tester.pumpAndSettle();
+    expect(Theme.of(tester.element(submit)).brightness, Brightness.light);
+    expect(find.text(TestAccounts.email), findsOneWidget);
+
+    final recovery = find.text('Forgot password');
+    await tester.ensureVisible(recovery);
+    await tester.tap(recovery);
+    await tester.pumpAndSettle();
+    expect(find.text('Recover your account'), findsOneWidget);
+    final sendLink = find.widgetWithText(FilledButton, 'Send recovery link');
+    expect(Theme.of(tester.element(sendLink)).brightness, Brightness.light);
+    await tester.tap(sendLink);
+    await tester.pumpAndSettle();
+    expect(find.text('Enter your email.'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextFormField), TestAccounts.email);
+    await tester.tap(find.byTooltip('Use dark appearance'));
+    await tester.pumpAndSettle();
+    expect(Theme.of(tester.element(sendLink)).brightness, Brightness.dark);
+    expect(find.text(TestAccounts.email), findsOneWidget);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(Theme.of(tester.element(submit)).brightness, Brightness.dark);
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(login, findsOneWidget);
+    expect(Theme.of(tester.element(login)).brightness, Brightness.dark);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('Photo analysis detects underexposed evidence', (tester) async {
     final result = await tester.runAsync(() async {
@@ -332,11 +408,30 @@ void main() {
         status: 'assigned',
       );
       await _signIn(tester, accounts, repository);
-      expect(find.text('Campus operations'), findsOneWidget);
+      final workspace = find.text('Campus operations');
+      expect(workspace, findsOneWidget);
+      await tester.tap(find.byTooltip('Use dark appearance'));
+      await tester.pumpAndSettle();
+      expect(Theme.of(tester.element(workspace)).brightness, Brightness.dark);
       await _tapVisible(tester, find.text('Preventive Maintenance'));
       expect(find.textContaining('assignments'), findsWidgets);
+      final progress = find.text('Today’s progress');
+      expect(Theme.of(tester.element(progress)).brightness, Brightness.dark);
+      await tester.tap(find.byTooltip('Use light appearance'));
+      await tester.pumpAndSettle();
       await tester.pageBack();
       await tester.pumpAndSettle();
+      expect(Theme.of(tester.element(workspace)).brightness, Brightness.light);
+      await tester.tap(find.byTooltip('My profile'));
+      await tester.pumpAndSettle();
+      final profile = find.text('My profile');
+      expect(Theme.of(tester.element(profile)).brightness, Brightness.light);
+      await tester.tap(find.byTooltip('Use dark appearance'));
+      await tester.pumpAndSettle();
+      expect(Theme.of(tester.element(profile)).brightness, Brightness.dark);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(Theme.of(tester.element(workspace)).brightness, Brightness.dark);
       await _tapVisible(tester, find.text('Corrective Maintenance'));
       await _tapVisible(tester, find.text('Burst pipe'));
       await _tapVisible(tester, find.text('Acknowledge assignment'));

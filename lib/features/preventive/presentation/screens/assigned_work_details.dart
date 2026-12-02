@@ -5,15 +5,16 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../../core/theme/app_theme.dart';
+import '../../../../core/theme/neomorphic_theme.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../core/widgets/common.dart';
-import '../../../../core/widgets/curved_back_button.dart';
 import '../../../../shared/account/account_controller.dart';
 import '../../data/assigned_work_repository.dart';
 import '../../data/campus_position.dart';
 import '../../data/patrol_recorder.dart';
 import '../../data/patrol_route.dart';
 import 'work_evidence_camera.dart';
+import 'work_evidence_preview.dart';
 
 String assignedWorkTime(AssignedWork order) {
   final end = sameDay(order.starts, order.ends)
@@ -29,6 +30,7 @@ class AssignedWorkDetails extends StatefulWidget {
     required this.workerId,
     this.actions,
     this.accounts,
+    this.darkAppearance,
     this.patrolRoutes,
     this.readPosition = readCampusPosition,
   });
@@ -37,6 +39,7 @@ class AssignedWorkDetails extends StatefulWidget {
   final String workerId;
   final AssignedWorkActions? actions;
   final AccountController? accounts;
+  final ValueNotifier<bool>? darkAppearance;
   final PatrolRouteRepository? patrolRoutes;
   final Future<CampusPosition> Function() readPosition;
 
@@ -161,11 +164,13 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
     await actions.verifyLocation(_order.id, await widget.readPosition());
   }, checksLocation: true);
 
-  Future<void> _takePhoto() => _change((actions) async {
+  Future<void> _takePhoto(BuildContext context) => _change((actions) async {
     final photo = await Navigator.of(context).push<Uint8List>(
       MaterialPageRoute(
-        builder: (_) =>
-            InheritedTheme.captureAll(context, const WorkEvidenceCamera()),
+        builder: (_) => InheritedTheme.captureAll(
+          context,
+          WorkEvidenceCamera(darkAppearance: widget.darkAppearance),
+        ),
       ),
     );
     if (photo == null || !mounted) return;
@@ -177,7 +182,7 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
     );
   }, checksLocation: true);
 
-  Future<void> _submit() async {
+  Future<void> _submit(BuildContext context) async {
     final accepted = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -208,39 +213,43 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
     }
   }
 
-  void _viewPhoto(String path) {
-    final url = widget.actions!.photoUrl(path);
-    showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Evidence photo'),
-        content: FutureBuilder<String>(
-          future: url,
-          builder: (context, snapshot) {
-            if (snapshot.hasError) {
-              return const Text('Could not open the photo.');
-            }
-            if (!snapshot.hasData) return const LinearProgressIndicator();
-            return Image.network(
-              snapshot.data!,
-              fit: BoxFit.contain,
-              errorBuilder: (_, _, _) =>
-                  const Text('Could not load the photo.'),
-            );
-          },
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
+  void _viewPhoto(BuildContext context, String path, int number) {
+    final actions = widget.actions!;
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => InheritedTheme.captureAll(
+          context,
+          WorkEvidencePreview(
+            loadPhotoUrl: () => actions.photoUrl(path),
+            photoLabel: 'Evidence photo $number',
+            darkAppearance: widget.darkAppearance,
           ),
-        ],
+        ),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final page = NeomorphicPage(
+      title: 'Work order',
+      darkAppearance: widget.darkAppearance,
+      actions: [
+        if (widget.actions != null)
+          IconButton(
+            tooltip: 'Refresh work order',
+            icon: const Icon(Icons.refresh),
+            onPressed: _busy ? null : () => _change((_) async {}),
+          ),
+      ],
+      builder: _details,
+    );
+    final patrol = _patrol;
+    if (patrol == null) return page;
+    return PopScope(canPop: !patrol.recording && !patrol.busy, child: page);
+  }
+
+  Widget _details(BuildContext context, NeomorphicPalette palette) {
     final inProgress = _order.displayStatus == AssignedWorkStatus.inProgress;
     final verified = _order.locationVerifiedAt != null && !_verifyAgain;
     final phoneApp = supportsCampusCapture;
@@ -251,277 +260,292 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
         _order.checkedItems.length == _order.checklist.length &&
         _order.hasCameraPhoto &&
         (!_order.requiresPatrolRoute || _patrol?.saved == true);
-    final page = Scaffold(
-      appBar: AppBar(
-        leading: CurvedBackButton.forRoute(context),
-        title: const Text('Work order'),
-        actions: [
-          if (widget.actions != null)
-            IconButton(
-              tooltip: 'Refresh work order',
-              icon: const Icon(Icons.refresh),
-              onPressed: _busy ? null : () => _change((_) async {}),
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        _WorkOrderSummary(order: _order, palette: palette),
+        if (_order.displayStatus == AssignedWorkStatus.overdue)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: NeomorphicPanel(
+              palette: palette,
+              child: const Text(
+                'The scheduled day has passed. Contact your administrator about this overdue task.',
+              ),
+            ),
+          ),
+        if (_busy) ...[
+          const SizedBox(height: 12),
+          LinearProgressIndicator(
+            color: palette.link,
+            semanticsLabel: 'Updating work order',
+          ),
+        ],
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: NeomorphicPanel(
+              palette: palette,
+              child: Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+          ),
+        if (_order.feedback.isNotEmpty) ...[
+          const SectionHeading('Review feedback'),
+          NeomorphicPanel(palette: palette, child: Text(_order.feedback)),
+        ],
+        if (_order.requiresPatrolRoute &&
+            (inProgress ||
+                ((_order.status == AssignedWorkStatus.inProgress ||
+                        _order.status == AssignedWorkStatus.assigned) &&
+                    _patrol?.hasDraft == true))) ...[
+          const SectionHeading('GPS route'),
+          _patrolControls(phoneApp, palette),
+        ],
+        if (inProgress || _order.locationVerifiedAt != null) ...[
+          const SectionHeading('Location verification'),
+          NeomorphicPanel(
+            palette: palette,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  verified ? 'Verified inside TAR UMT Kuala Lumpur campus' : 'Verify that you are inside TAR UMT Kuala Lumpur campus.',
+                ),
+                if (inProgress) ...[
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: canVerify ? _verifyLocation : null,
+                    icon: const Icon(Icons.my_location),
+                    label: Text(verified ? 'Verify again' : 'Verify location'),
+                  ),
+                  if (!phoneApp)
+                    const Text(
+                      'GPS verification requires the Uni360 Android or iOS app.',
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ],
+        if (_order.checklist.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          _WorkOrderChecklist(
+            order: _order,
+            palette: palette,
+            onChanged: _editing
+                ? (index, checked) => _change(
+                    (actions) => actions.checkItem(_order.id, index, checked),
+                  )
+                : null,
+          ),
+        ],
+        if (widget.actions != null &&
+            _order.displayStatus == AssignedWorkStatus.assigned) ...[
+          const SizedBox(height: 16),
+          NeomorphicPrimaryButton(
+            onPressed:
+                _busy ||
+                    _patrol?.recording == true ||
+                    (_order.requiresPatrolRoute &&
+                        (!phoneApp || _patrol == null || _patrol!.loading))
+                ? null
+                : _startTask,
+            label: _order.requiresPatrolRoute ? 'Start patrol' : 'Start task',
+          ),
+          if (_order.requiresPatrolRoute && !phoneApp)
+            const Text(
+              'Open this patrol in the Uni360 Android or iOS app to record the route.',
             ),
         ],
-      ),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            _WorkOrderSummary(order: _order),
-            if (_order.displayStatus == AssignedWorkStatus.overdue)
-              const Padding(
-                padding: EdgeInsets.only(top: 12),
-                child: InfoBanner(
-                  'The scheduled day has passed. Contact your administrator about this overdue task.',
-                  warning: true,
-                ),
-              ),
-            if (_busy) const LinearProgressIndicator(),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  _error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ),
-            if (_order.feedback.isNotEmpty) ...[
-              const SectionHeading('Review feedback'),
-              Text(_order.feedback),
-            ],
-            if (_order.requiresPatrolRoute &&
-                (inProgress ||
-                    ((_order.status == AssignedWorkStatus.inProgress ||
-                            _order.status == AssignedWorkStatus.assigned) &&
-                        _patrol?.hasDraft == true)))
-              _patrolControls(phoneApp),
-            if (inProgress || _order.locationVerifiedAt != null) ...[
-              const SectionHeading('Location verification'),
-              if (verified)
-                const Text('Verified inside TAR UMT Kuala Lumpur campus')
-              else
-                const Text(
-                  'Verify that you are inside TAR UMT Kuala Lumpur campus.',
-                ),
-              if (inProgress)
-                OutlinedButton.icon(
-                  onPressed: canVerify ? _verifyLocation : null,
-                  icon: const Icon(Icons.my_location),
-                  label: Text(verified ? 'Verify again' : 'Verify location'),
-                ),
-              if (inProgress && !phoneApp)
-                const Text(
-                  'GPS verification requires the Uni360 Android or iOS app.',
-                ),
-            ],
-            if (_order.checklist.isNotEmpty) ...[
-              const SizedBox(height: 14),
-              _WorkOrderChecklist(
-                order: _order,
-                onChanged: _editing
-                    ? (index, checked) => _change(
-                        (actions) =>
-                            actions.checkItem(_order.id, index, checked),
-                      )
-                    : null,
-              ),
-            ],
-            if (widget.actions != null &&
-                _order.displayStatus == AssignedWorkStatus.assigned) ...[
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed:
-                    _busy ||
-                        _patrol?.recording == true ||
-                        (_order.requiresPatrolRoute &&
-                            (!phoneApp || _patrol == null || _patrol!.loading))
-                    ? null
-                    : _startTask,
-                child: Text(
-                  _order.requiresPatrolRoute ? 'Start patrol' : 'Start task',
-                ),
-              ),
-              if (_order.requiresPatrolRoute && !phoneApp)
-                const Text(
-                  'Open this patrol in the Uni360 Android or iOS app to record the route.',
-                ),
-            ],
-            if (inProgress || _order.photoPaths.isNotEmpty) ...[
-              const SectionHeading('Photo evidence'),
-              for (final (index, path) in _order.photoPaths.indexed)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.image_outlined),
-                  title: Text('Photo ${index + 1}'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: widget.actions == null ? null : () => _viewPhoto(path),
-                ),
-              if (inProgress)
-                OutlinedButton.icon(
-                  onPressed: canVerify && verified ? _takePhoto : null,
-                  icon: const Icon(Icons.photo_camera_outlined),
-                  label: const Text('Take photo'),
-                ),
-              if (inProgress && !phoneApp)
-                const Text(
-                  'Photo capture requires the Uni360 Android or iOS app.',
-                )
-              else if (inProgress && !verified)
-                const Text('Verify your location to enable the camera.'),
-            ],
-            if (inProgress) ...[
-              const SizedBox(height: 16),
-              TextField(
-                controller: _notes,
-                enabled: _editing,
-                maxLines: 3,
-                decoration: const InputDecoration(
-                  labelText: 'Notes (optional)',
-                ),
-              ),
-              const SizedBox(height: 12),
-              if (phoneApp && !canSubmit)
-                Text(
-                  _order.requiresPatrolRoute && _patrol?.saved != true
-                      ? 'Finish and sync your GPS route before submitting.'
-                      : 'Verify your location, tick all checklist items and take at least one photo.',
-                ),
-              FilledButton(
-                onPressed: canSubmit ? _submit : null,
-                child: const Text('Submit for approval'),
-              ),
-            ] else if (_order.notes.isNotEmpty) ...[
-              const SectionHeading('Notes'),
-              Text(_order.notes),
-            ],
-          ],
-        ),
-      ),
-    );
-    final patrol = _patrol;
-    if (patrol == null) return page;
-    return PopScope(canPop: !patrol.recording && !patrol.busy, child: page);
-  }
-
-  Widget _patrolControls(bool phoneApp) {
-    final patrol = _patrol;
-    final available = !_busy && patrol != null && !patrol.busy;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SectionHeading('GPS route'),
-        if (patrol?.saved == true)
-          const Text(
-            'Route synced. Your administrator can replay it after submission.',
-          )
-        else if (!phoneApp || patrol == null)
-          const Text(
-            'Open this patrol in the Uni360 Android or iOS app to record the route.',
-          )
-        else if (patrol.loading)
-          const LinearProgressIndicator()
-        else ...[
-          if (patrol.error case final error?) InfoBanner(error, warning: true),
-          if (patrol.recording) ...[
+        if (inProgress || _order.photoPaths.isNotEmpty) ...[
+          const SectionHeading('Photo evidence'),
+          NeomorphicPanel(
+            palette: palette,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (index, path) in _order.photoPaths.indexed)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.image_outlined, color: palette.link),
+                    title: Text('Photo ${index + 1}'),
+                    trailing: Icon(Icons.chevron_right, color: palette.link),
+                    onTap: widget.actions == null
+                        ? null
+                        : () => _viewPhoto(context, path, index + 1),
+                  ),
+                if (inProgress) ...[
+                  OutlinedButton.icon(
+                    onPressed: canVerify && verified
+                        ? () => _takePhoto(context)
+                        : null,
+                    icon: const Icon(Icons.photo_camera_outlined),
+                    label: const Text('Take photo'),
+                  ),
+                  if (!phoneApp)
+                    const Text(
+                      'Photo capture requires the Uni360 Android or iOS app.',
+                    )
+                  else if (!verified)
+                    const Text('Verify your location to enable the camera.'),
+                ],
+              ],
+            ),
+          ),
+        ],
+        if (inProgress) ...[
+          const SizedBox(height: 16),
+          TextField(
+            controller: _notes,
+            enabled: _editing,
+            maxLines: 3,
+            decoration: const InputDecoration(labelText: 'Notes (optional)'),
+          ),
+          const SizedBox(height: 12),
+          if (phoneApp && !canSubmit) ...[
             Text(
-              patrol.pointCount == 0
-                  ? 'Looking for an accurate GPS signal. Move to an open area.'
-                  : 'Recording · ${patrol.pointCount} GPS points saved',
+              _order.requiresPatrolRoute && _patrol?.saved != true
+                  ? 'Finish and sync your GPS route before submitting.'
+                  : 'Verify your location, tick all checklist items and take at least one photo.',
+              style: TextStyle(color: palette.muted),
             ),
-            const Text('Recording continues while the screen is locked.'),
-            FilledButton.icon(
-              onPressed: available && patrol.pointCount >= 2
-                  ? patrol.finishAndSync
-                  : null,
-              icon: const Icon(Icons.stop_circle_outlined),
-              label: const Text('Finish patrol'),
-            ),
-            TextButton(
-              onPressed: available ? patrol.pause : null,
-              child: const Text('Pause recording'),
-            ),
-          ] else if (patrol.finished && patrol.pointCount < 2) ...[
-            const Text(
-              'Too few GPS points for a route. Move to an open area and start a new recording.',
-            ),
-            OutlinedButton(
-              onPressed: available ? patrol.resetIncompleteRecording : null,
-              child: const Text('Reset incomplete recording'),
-            ),
-          ] else ...[
-            if (patrol.hasDraft)
-              Text('${patrol.pointCount} GPS points saved on this device')
-            else
-              const Text(
-                'Record your route for the scheduled patrol duration.',
-              ),
-            if (!patrol.finished)
-              OutlinedButton.icon(
-                onPressed: _editing && available ? patrol.start : null,
-                icon: const Icon(Icons.gps_fixed),
-                label: Text(
-                  patrol.hasDraft ? 'Resume recording' : 'Start recording',
-                ),
-              ),
-            if (patrol.pointCount >= 2)
-              FilledButton.icon(
-                onPressed: available ? patrol.finishAndSync : null,
-                icon: const Icon(Icons.cloud_upload_outlined),
-                label: Text(
-                  patrol.finished ? 'Sync GPS route' : 'Finish patrol',
-                ),
-              ),
-            if (patrol.error != null && !patrol.hasDraft)
-              TextButton(
-                onPressed: available ? patrol.load : null,
-                child: const Text('Reload GPS recording'),
-              ),
+            const SizedBox(height: 12),
           ],
-          if (patrol.busy) const LinearProgressIndicator(),
+          NeomorphicPrimaryButton(
+            onPressed: canSubmit ? () => _submit(context) : null,
+            label: 'Submit for approval',
+          ),
+        ] else if (_order.notes.isNotEmpty) ...[
+          const SectionHeading('Notes'),
+          NeomorphicPanel(palette: palette, child: Text(_order.notes)),
         ],
       ],
+    );
+  }
+
+  Widget _patrolControls(bool phoneApp, NeomorphicPalette palette) {
+    final patrol = _patrol;
+    final available = !_busy && patrol != null && !patrol.busy;
+    return NeomorphicPanel(
+      palette: palette,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (patrol?.saved == true)
+            const Text(
+              'Route synced. Your administrator can replay it after submission.',
+            )
+          else if (!phoneApp || patrol == null)
+            const Text(
+              'Open this patrol in the Uni360 Android or iOS app to record the route.',
+            )
+          else if (patrol.loading)
+            LinearProgressIndicator(color: palette.link)
+          else ...[
+            if (patrol.error case final error?) ...[
+              Text(error, style: TextStyle(color: palette.muted)),
+              const SizedBox(height: 8),
+            ],
+            if (patrol.recording) ...[
+              Text(
+                patrol.pointCount == 0
+                    ? 'Looking for an accurate GPS signal. Move to an open area.'
+                    : 'Recording · ${patrol.pointCount} GPS points saved',
+              ),
+              const Text('Recording continues while the screen is locked.'),
+              FilledButton.icon(
+                onPressed: available && patrol.pointCount >= 2
+                    ? patrol.finishAndSync
+                    : null,
+                icon: const Icon(Icons.stop_circle_outlined),
+                label: const Text('Finish patrol'),
+              ),
+              TextButton(
+                onPressed: available ? patrol.pause : null,
+                child: const Text('Pause recording'),
+              ),
+            ] else if (patrol.finished && patrol.pointCount < 2) ...[
+              const Text(
+                'Too few GPS points for a route. Move to an open area and start a new recording.',
+              ),
+              OutlinedButton(
+                onPressed: available ? patrol.resetIncompleteRecording : null,
+                child: const Text('Reset incomplete recording'),
+              ),
+            ] else ...[
+              if (patrol.hasDraft)
+                Text('${patrol.pointCount} GPS points saved on this device')
+              else
+                const Text(
+                  'Record your route for the scheduled patrol duration.',
+                ),
+              if (!patrol.finished)
+                OutlinedButton.icon(
+                  onPressed: _editing && available ? patrol.start : null,
+                  icon: const Icon(Icons.gps_fixed),
+                  label: Text(
+                    patrol.hasDraft ? 'Resume recording' : 'Start recording',
+                  ),
+                ),
+              if (patrol.pointCount >= 2)
+                FilledButton.icon(
+                  onPressed: available ? patrol.finishAndSync : null,
+                  icon: const Icon(Icons.cloud_upload_outlined),
+                  label: Text(
+                    patrol.finished ? 'Sync GPS route' : 'Finish patrol',
+                  ),
+                ),
+              if (patrol.error != null && !patrol.hasDraft)
+                TextButton(
+                  onPressed: available ? patrol.load : null,
+                  child: const Text('Reload GPS recording'),
+                ),
+            ],
+            if (patrol.busy) LinearProgressIndicator(color: palette.link),
+          ],
+        ],
+      ),
     );
   }
 }
 
 class _WorkOrderSummary extends StatelessWidget {
-  const _WorkOrderSummary({required this.order});
+  const _WorkOrderSummary({required this.order, required this.palette});
 
   final AssignedWork order;
+  final NeomorphicPalette palette;
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    return SurfaceCard(
-      padding: const EdgeInsets.all(16),
+    return NeomorphicPanel(
+      palette: palette,
+      prominent: true,
+      padding: const EdgeInsets.all(18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              NeomorphicIconTile(
+                order.requiresPatrolRoute
+                    ? Icons.route_outlined
+                    : Icons.assignment_outlined,
+              ),
+              const SizedBox(width: 12),
+              Flexible(
+                child: AssignedWorkStatusBadge(status: order.displayStatus),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
           Text(
             order.title,
             style: text.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 8),
-          DecoratedBox(
-            decoration: ShapeDecoration(
-              color: order.displayStatus == AssignedWorkStatus.overdue
-                  ? const Color(0xFFFFE4E4)
-                  : WorkerColors.tint,
-              shape: const StadiumBorder(),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              child: Text(
-                order.displayStatus.label,
-                style: text.labelMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                  color: order.displayStatus == AssignedWorkStatus.overdue
-                      ? const Color(0xFF9C2525)
-                      : WorkerColors.deepBlue,
-                ),
-              ),
-            ),
           ),
           const SizedBox(height: 12),
           _metadata(
@@ -533,7 +557,7 @@ class _WorkOrderSummary extends StatelessWidget {
             _metadata(Icons.place_outlined, location),
           ],
           if (order.instructions.trim().isNotEmpty) ...[
-            const Divider(height: 24),
+            Divider(height: 24, color: palette.muted.withValues(alpha: .25)),
             Text(
               'Instructions',
               style: text.titleSmall?.copyWith(fontWeight: FontWeight.w800),
@@ -552,18 +576,25 @@ class _WorkOrderSummary extends StatelessWidget {
   Widget _metadata(IconData icon, String label) => Row(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Icon(icon, size: 17, color: WorkerColors.blue),
+      Icon(icon, size: 17, color: palette.link),
       const SizedBox(width: 8),
-      Expanded(child: Text(label)),
+      Expanded(
+        child: Text(label, style: TextStyle(color: palette.muted)),
+      ),
     ],
   );
 }
 
 class _WorkOrderChecklist extends StatelessWidget {
-  const _WorkOrderChecklist({required this.order, required this.onChanged});
+  const _WorkOrderChecklist({
+    required this.order,
+    required this.onChanged,
+    required this.palette,
+  });
 
   final AssignedWork order;
   final void Function(int index, bool checked)? onChanged;
+  final NeomorphicPalette palette;
 
   @override
   Widget build(BuildContext context) {
@@ -573,7 +604,8 @@ class _WorkOrderChecklist extends StatelessWidget {
         .where((index) => index >= 0 && index < total)
         .length;
     final progress = '$completed/$total completed';
-    return SurfaceCard(
+    return NeomorphicPanel(
+      palette: palette,
       padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -589,7 +621,7 @@ class _WorkOrderChecklist extends StatelessWidget {
             alignment: WrapAlignment.spaceBetween,
             spacing: 12,
             children: [
-              const Text('Progress', style: TextStyle(color: AppColors.muted)),
+              Text('Progress', style: TextStyle(color: palette.muted)),
               Text(
                 progress,
                 style: const TextStyle(fontWeight: FontWeight.w700),
@@ -602,8 +634,8 @@ class _WorkOrderChecklist extends StatelessWidget {
             semanticsLabel: 'Checklist progress',
             minHeight: 6,
             borderRadius: BorderRadius.circular(8),
-            backgroundColor: WorkerColors.tint,
-            color: WorkerColors.blue,
+            backgroundColor: palette.muted.withValues(alpha: .26),
+            color: palette.link,
           ),
           const SizedBox(height: 14),
           for (final (index, item) in order.checklist.indexed) ...[
@@ -618,20 +650,24 @@ class _WorkOrderChecklist extends StatelessWidget {
   Widget _item(BuildContext context, int index, String item) {
     final checked = order.checkedItems.contains(index);
     return Material(
-      color: checked ? WorkerColors.background : Colors.white,
+      color: checked
+          ? Theme.of(context).colorScheme.secondaryContainer
+          : Colors.transparent,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: const BorderSide(color: Color(0xFFDDE3EC)),
+        side: BorderSide(color: palette.muted.withValues(alpha: .35)),
       ),
       clipBehavior: Clip.antiAlias,
       child: CheckboxListTile(
         contentPadding: const EdgeInsets.only(left: 2, right: 10),
         controlAffinity: ListTileControlAffinity.leading,
         dense: true,
+        activeColor: WorkerColors.blue,
+        checkColor: Colors.white,
         title: Text(
           item,
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            color: checked ? AppColors.muted : AppColors.navy,
+            color: checked ? palette.muted : palette.ink,
             decoration: checked ? TextDecoration.lineThrough : null,
           ),
         ),
@@ -639,6 +675,52 @@ class _WorkOrderChecklist extends StatelessWidget {
         onChanged: onChanged == null
             ? null
             : (value) => onChanged!(index, value == true),
+      ),
+    );
+  }
+}
+
+class AssignedWorkStatusBadge extends StatelessWidget {
+  const AssignedWorkStatusBadge({super.key, required this.status});
+
+  final AssignedWorkStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final (ink, background) = switch (status) {
+      AssignedWorkStatus.assigned => (WorkerColors.deepBlue, WorkerColors.tint),
+      AssignedWorkStatus.overdue => (
+        const Color(0xFF9C2525),
+        const Color(0xFFFFE4E4),
+      ),
+      AssignedWorkStatus.inProgress => (
+        const Color(0xFF825000),
+        const Color(0xFFFFEECF),
+      ),
+      AssignedWorkStatus.submitted => (
+        const Color(0xFF5936A9),
+        const Color(0xFFF1E9FF),
+      ),
+      AssignedWorkStatus.completed => (
+        const Color(0xFF146345),
+        const Color(0xFFDDF6E9),
+      ),
+    };
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: background,
+        shape: const StadiumBorder(),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        child: Text(
+          status.label,
+          style: TextStyle(
+            color: ink,
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
       ),
     );
   }

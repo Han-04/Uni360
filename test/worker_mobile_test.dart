@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:uni360/app/uni360_app.dart';
 import 'package:uni360/core/theme/app_theme.dart';
@@ -49,6 +51,7 @@ class TestWorkActions implements AssignedWorkActions {
   AssignedWorkStatus status = AssignedWorkStatus.assigned;
   final checkedItems = <int>{};
   final photoPaths = <String>[];
+  Future<String> Function(String)? loadPhotoUrl;
   String notes = '';
   DateTime? location;
 
@@ -111,7 +114,8 @@ class TestWorkActions implements AssignedWorkActions {
   ) => throw UnimplementedError();
 
   @override
-  Future<String> photoUrl(String path) => throw UnimplementedError();
+  Future<String> photoUrl(String path) =>
+      loadPhotoUrl?.call(path) ?? Future.error(UnimplementedError());
 }
 
 void main() {
@@ -123,11 +127,14 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final actions = TestWorkActions();
+    final appearance = ValueNotifier(false);
+    addTearDown(appearance.dispose);
     await tester.pumpWidget(
       MaterialApp(
         home: AssignedWorkDetails(
           initial: actions.initial,
           workerId: 'assigned-worker',
+          darkAppearance: appearance,
           actions: actions,
           readPosition: () async =>
               CampusPosition(3.216, 101.729, 10, DateTime.utc(2026, 11, 17)),
@@ -152,6 +159,13 @@ void main() {
       tester.widget<Text>(find.text('Clean fixtures')).style?.decoration,
       TextDecoration.lineThrough,
     );
+    await tester.tap(find.byTooltip('Use dark appearance'));
+    await tester.pumpAndSettle();
+    expect(
+      Theme.of(tester.element(find.text('Work order'))).brightness,
+      Brightness.dark,
+    );
+    expect(tester.widget<CheckboxListTile>(checklist).value, isTrue);
     await reveal(tester, submit);
     expect(tester.widget<FilledButton>(submit).onPressed, isNull);
 
@@ -168,9 +182,75 @@ void main() {
     await tester.pumpAndSettle();
     await reveal(tester, camera);
     expect(tester.widget<OutlinedButton>(camera).onPressed, isNotNull);
+
+    const cameraChannel = MethodChannel('plugins.flutter.io/camera');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var cameraRequests = 0;
+    messenger.setMockMethodCallHandler(cameraChannel, (call) async {
+      expect(call.method, 'availableCameras');
+      cameraRequests++;
+      return <Map<String, Object?>>[];
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(cameraChannel, null));
+
+    await tester.tap(camera);
+    await tester.pumpAndSettle();
+    final cameraPage = find.text('Take evidence photo');
+    expect(Theme.of(tester.element(cameraPage)).brightness, Brightness.dark);
+    expect(find.text('This device has no available camera.'), findsOneWidget);
+    await tester.tap(find.text('Retry camera'));
+    await tester.pumpAndSettle();
+    expect(cameraRequests, 2);
+    await tester.tap(find.byTooltip('Use light appearance'));
+    await tester.pumpAndSettle();
+    expect(Theme.of(tester.element(cameraPage)).brightness, Brightness.light);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    final workOrder = find.text('Work order');
+    expect(Theme.of(tester.element(workOrder)).brightness, Brightness.light);
+
+    final photoUrl = Completer<String>();
+    var photoRequests = 0;
+    actions.loadPhotoUrl = (path) {
+      expect(path, 'camera-photo.jpg');
+      photoRequests++;
+      return photoUrl.future;
+    };
+    final photoRow = find.text('Photo 1');
+    await reveal(tester, photoRow);
+    await tester.tap(photoRow);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    final evidencePhoto = find.text('Evidence photo');
+    expect(
+      Theme.of(tester.element(evidencePhoto)).brightness,
+      Brightness.light,
+    );
+    expect(find.bySemanticsLabel('Loading evidence photo'), findsOneWidget);
+    await tester.tap(
+      find.descendant(
+        of: find.widgetWithText(AppBar, 'Evidence photo'),
+        matching: find.byTooltip('Use dark appearance'),
+      ),
+    );
+    await tester.pump();
+    expect(Theme.of(tester.element(evidencePhoto)).brightness, Brightness.dark);
+    expect(photoRequests, 1);
+    photoUrl.completeError(StateError('test photo unavailable'));
+    await tester.pumpAndSettle();
+    expect(find.text('Could not open the photo.'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    expect(Theme.of(tester.element(workOrder)).brightness, Brightness.dark);
+
     await reveal(tester, submit);
     await tester.tap(submit);
     await tester.pumpAndSettle();
+    expect(
+      Theme.of(tester.element(find.byType(AlertDialog))).brightness,
+      Brightness.dark,
+    );
     await tester.tap(find.text('Submit'));
     await tester.pumpAndSettle();
     expect(find.text('Awaiting approval'), findsOneWidget);
@@ -234,8 +314,12 @@ void main() {
     await signIn(tester);
     expect(find.text('No assigned tasks'), findsOneWidget);
     expect(find.text('Air-conditioner service'), findsNothing);
+    await tester.tap(find.byTooltip('Use dark appearance'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('My tasks'));
     await tester.pumpAndSettle();
+    final tasksHeading = find.text('My work orders');
+    expect(Theme.of(tester.element(tasksHeading)).brightness, Brightness.dark);
     expect(dates.last, isNull);
     expect(find.text('Approved toilet cleaning'), findsOneWidget);
     await tester.tap(find.byTooltip('Next day'));
@@ -247,7 +331,12 @@ void main() {
     expect(find.text('No assigned tasks'), findsOneWidget);
     await tester.tap(find.widgetWithText(OutlinedButton, dateLabel(today)));
     await tester.pumpAndSettle();
-    expect(find.text('Task calendar'), findsOneWidget);
+    final calendarHeading = find.text('Task calendar');
+    expect(calendarHeading, findsOneWidget);
+    expect(
+      Theme.of(tester.element(calendarHeading)).brightness,
+      Brightness.dark,
+    );
     if (today.month != tomorrow.month) {
       await tester.tap(find.byTooltip('Next month'));
       await tester.pumpAndSettle();
@@ -258,6 +347,15 @@ void main() {
     await tester.tap(find.byTooltip('$tomorrowLabel · Has tasks'));
     await tester.pumpAndSettle();
     expect(dates.last, tomorrow);
+    final requestsBeforeAppearanceChange = dates.length;
+    await tester.tap(find.byTooltip('Use light appearance'));
+    await tester.pumpAndSettle();
+    expect(Theme.of(tester.element(tasksHeading)).brightness, Brightness.light);
+    expect(dates.length, requestsBeforeAppearanceChange);
+    expect(
+      find.widgetWithText(OutlinedButton, dateLabel(tomorrow)),
+      findsOneWidget,
+    );
     await tester.tap(find.byTooltip('Show all dates'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Approved toilet cleaning'));
@@ -265,6 +363,18 @@ void main() {
     expect(find.byIcon(Icons.reply_rounded), findsOneWidget);
     expect(find.text('Clean the assigned washroom.'), findsOneWidget);
     expect(find.text('Clean fixtures'), findsOneWidget);
+    final workOrder = find.text('Work order');
+    expect(Theme.of(tester.element(workOrder)).brightness, Brightness.light);
+    await tester.tap(find.byTooltip('Use dark appearance'));
+    await tester.pumpAndSettle();
+    expect(Theme.of(tester.element(workOrder)).brightness, Brightness.dark);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(Theme.of(tester.element(tasksHeading)).brightness, Brightness.dark);
+    await tester.tap(find.text('Home'));
+    await tester.pumpAndSettle();
+    final progress = find.text('Today’s progress');
+    expect(Theme.of(tester.element(progress)).brightness, Brightness.dark);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -345,8 +455,15 @@ void main() {
       ),
     );
     expect(tester.getSize(find.byType(Scaffold)), const Size(430, 932));
+    await tester.tap(find.byTooltip('Use dark appearance'));
+    await tester.pumpAndSettle();
     await signIn(tester);
     expect(tester.getSize(find.byType(Scaffold)), const Size(430, 932));
+    final progress = find.text('Today’s progress');
+    expect(Theme.of(tester.element(progress)).brightness, Brightness.dark);
+    await tester.tap(find.byTooltip('Use light appearance'));
+    await tester.pumpAndSettle();
+    expect(Theme.of(tester.element(progress)).brightness, Brightness.light);
     expect(
       tester.getSize(find.byKey(const ValueKey('worker-footer'))).width,
       430,
@@ -413,14 +530,25 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.reply_rounded), findsOneWidget);
       expect(find.text('No notifications yet'), findsOneWidget);
+      await tester.tap(find.byTooltip('Use dark appearance'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Profile'));
       await tester.pumpAndSettle();
+      expect(
+        Theme.of(tester.element(find.text('My profile'))).brightness,
+        Brightness.dark,
+      );
       expect(find.text('Personal details'), findsNothing);
       expect(find.text('Job role'), findsOneWidget);
       expect(find.text('Cleaner'), findsOneWidget);
       expect(find.text('Facility cleaning'), findsNothing);
       await tester.tap(find.text('Skills'));
       await tester.pumpAndSettle();
+      expect(
+        Theme.of(tester.element(find.widgetWithText(AppBar, 'Skills')))
+            .brightness,
+        Brightness.dark,
+      );
       expect(find.byIcon(Icons.reply_rounded), findsOneWidget);
       expect(
         find.text(width == 320 ? 'No skills yet' : 'Facility cleaning'),
