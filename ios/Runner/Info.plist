@@ -16,7 +16,11 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Record audio when capturing a video for a Uni360 incident report.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Verify your location when checking in or submitting campus maintenance work.</string>
+	<string>Verify campus work and record your route during a Security Patrol you start.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+	</array>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Choose photos or videos for Uni360 incident reports, or a profile photo.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>

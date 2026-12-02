@@ -78,10 +78,12 @@ class EmptyState extends StatelessWidget {
     required this.message,
     this.icon = Icons.task_alt,
     this.illustration,
+    this.messageColor,
   });
   final String title, message;
   final IconData icon;
   final Widget? illustration;
+  final Color? messageColor;
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 44, horizontal: 20),
@@ -98,7 +100,7 @@ class EmptyState extends StatelessWidget {
         Text(
           message,
           textAlign: TextAlign.center,
-          style: const TextStyle(color: AppColors.muted),
+          style: TextStyle(color: messageColor ?? AppColors.muted),
         ),
       ],
     ),

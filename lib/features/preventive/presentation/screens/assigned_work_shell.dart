@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../../../core/widgets/curved_back_button.dart';
 
 import '../../../../core/theme/app_theme.dart';
+import '../../../../core/theme/neomorphic_theme.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../core/widgets/common.dart';
 import '../../../../core/widgets/worker_bottom_navigation.dart';
@@ -21,6 +22,7 @@ class AssignedWorkShell extends StatefulWidget {
   const AssignedWorkShell({
     super.key,
     required this.accounts,
+    required this.darkAppearance,
     required this.workerId,
     required this.load,
     this.actions,
@@ -31,6 +33,7 @@ class AssignedWorkShell extends StatefulWidget {
   });
 
   final AccountController accounts;
+  final ValueNotifier<bool> darkAppearance;
   final String workerId;
   final AssignedWorkLoader load;
   final AssignedWorkActions? actions;
@@ -160,9 +163,9 @@ class _AssignedWorkShellState extends State<AssignedWorkShell>
     widget.accounts.touch();
     final route = Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (context) => Theme(
-          data: buildWorkerTheme(Theme.of(context)),
-          child: NotificationDetails(notification: alert),
+        builder: (_) => NotificationDetails(
+          notification: alert,
+          darkAppearance: widget.darkAppearance,
         ),
       ),
     );
@@ -170,33 +173,60 @@ class _AssignedWorkShellState extends State<AssignedWorkShell>
     await route;
   }
 
-  Widget _notifications(BuildContext context) {
+  Widget _notifications(BuildContext context, NeomorphicPalette palette) {
     final bottom = MediaQuery.paddingOf(context).bottom;
     return RefreshIndicator(
+      color: palette.link,
       onRefresh: _reloadAlerts,
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           if (_alertsLoading || _alertsError || _alerts.isNotEmpty)
             SliverPadding(
-              padding: EdgeInsets.fromLTRB(16, 14, 16, 14 + bottom),
+              padding: EdgeInsets.fromLTRB(18, 14, 18, 14 + bottom),
               sliver: SliverList.list(
                 children: [
-                  if (_alertsLoading) const LinearProgressIndicator(),
+                  if (_alertsLoading)
+                    LinearProgressIndicator(
+                      color: palette.link,
+                      semanticsLabel: 'Loading notifications',
+                    ),
                   if (_alertsError)
-                    const InfoBanner(
-                      'Could not refresh notifications. Pull down to try again.',
-                      warning: true,
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: NeomorphicPanel(
+                        palette: palette,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              Icons.info_outline,
+                              size: 20,
+                              color: palette.link,
+                            ),
+                            const SizedBox(width: 10),
+                            const Expanded(
+                              child: Text(
+                                'Could not refresh notifications. Pull down to try again.',
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   if (_alerts.isNotEmpty) ...[
                     const Padding(
                       padding: EdgeInsets.only(bottom: 10),
                       child: Text(
                         'Previously',
-                        style: TextStyle(fontWeight: FontWeight.w700),
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
-                    for (final alert in _alerts) _notificationCard(alert),
+                    for (final alert in _alerts)
+                      _notificationCard(alert, palette),
                   ],
                 ],
               ),
@@ -205,18 +235,24 @@ class _AssignedWorkShellState extends State<AssignedWorkShell>
             SliverFillRemaining(
               hasScrollBody: false,
               child: Padding(
-                padding: EdgeInsets.only(bottom: bottom),
-                child: const Center(
-                  child: EmptyState(
-                    title: 'No notifications yet',
-                    message: 'Your notifications will appear here as soon as you receive them.',
-                    illustration: Image(
-                      image: AssetImage(
-                        'assets/notifications/empty-mailbox.png',
+                padding: EdgeInsets.fromLTRB(18, 14, 18, 14 + bottom),
+                child: Center(
+                  child: NeomorphicPanel(
+                    palette: palette,
+                    prominent: true,
+                    padding: EdgeInsets.zero,
+                    child: EmptyState(
+                      title: 'No notifications yet',
+                      message: 'Your notifications will appear here as soon as you receive them.',
+                      messageColor: palette.muted,
+                      illustration: const Image(
+                        image: AssetImage(
+                          'assets/notifications/empty-mailbox.png',
+                        ),
+                        width: 104,
+                        height: 120,
+                        excludeFromSemantics: true,
                       ),
-                      width: 104,
-                      height: 120,
-                      excludeFromSemantics: true,
                     ),
                   ),
                 ),
@@ -227,69 +263,63 @@ class _AssignedWorkShellState extends State<AssignedWorkShell>
     );
   }
 
-  Widget _notificationCard(PreventiveAlert alert) {
+  Widget _notificationCard(PreventiveAlert alert, NeomorphicPalette palette) {
     final sender = alert.senderName ?? 'Uni360';
     final date = malaysiaTime(alert.createdAt);
     final textStyle = TextStyle(
       fontWeight: alert.read ? FontWeight.w400 : FontWeight.w700,
     );
-    return Card(
-      elevation: 0,
-      color: Colors.white,
-      margin: const EdgeInsets.only(bottom: 10),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: NeomorphicPanel(
+        palette: palette,
         onTap: () => _openNotification(alert),
+        padding: const EdgeInsets.all(14),
         child: Semantics(
           label: alert.read ? null : 'Unread notification',
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                NotificationAvatar(notification: alert),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              sender,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: textStyle,
-                            ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              NotificationAvatar(notification: alert, palette: palette),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            sender,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textStyle,
                           ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          dateLabel(date),
+                          style: textStyle.copyWith(
+                            color: palette.muted,
+                            fontSize: 11,
+                          ),
+                        ),
+                        if (!alert.read) ...[
                           const SizedBox(width: 6),
-                          Text(
-                            dateLabel(date),
-                            style: textStyle.copyWith(
-                              color: AppColors.muted,
-                              fontSize: 11,
-                            ),
-                          ),
-                          if (!alert.read) ...[
-                            const SizedBox(width: 6),
-                            const Icon(
-                              Icons.circle,
-                              size: 8,
-                              color: WorkerColors.blue,
-                            ),
-                          ],
+                          Icon(Icons.circle, size: 8, color: palette.link),
                         ],
-                      ),
-                      const SizedBox(height: 3),
-                      Text(alert.title, style: textStyle),
-                      Text(alert.message, style: textStyle),
-                    ],
-                  ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Text(alert.title, style: textStyle),
+                    Text(
+                      alert.message,
+                      style: textStyle.copyWith(color: palette.muted),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
@@ -306,13 +336,20 @@ class _AssignedWorkShellState extends State<AssignedWorkShell>
     _selectDate(DateTime(date.year, date.month, date.day + days));
   }
 
-  Future<void> _chooseDate() async {
+  Future<void> _chooseDate(
+    BuildContext context,
+    NeomorphicPalette palette,
+  ) async {
     final calendarOrders = _selected == null
         ? _orders
         : widget.load(widget.workerId, null);
     final date = await showDialog<DateTime>(
       context: context,
-      builder: (_) => WorkCalendar(selected: _selected, orders: calendarOrders),
+      builder: (_) => WorkCalendar(
+        selected: _selected,
+        orders: calendarOrders,
+        palette: palette,
+      ),
     );
     if (mounted && date != null) _selectDate(date);
   }
@@ -321,13 +358,16 @@ class _AssignedWorkShellState extends State<AssignedWorkShell>
     widget.accounts.touch();
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (context) => Theme(
-          data: buildWorkerTheme(Theme.of(context)),
-          child: AssignedWorkDetails(
-            initial: order,
-            workerId: widget.workerId,
-            actions: widget.actions,
-          ),
+        builder: (_) => AssignedWorkDetails(
+          initial: order,
+          workerId: widget.workerId,
+          darkAppearance: widget.darkAppearance,
+          actions: widget.actions,
+          accounts: widget.accounts,
+          patrolRoutes: switch (widget.actions) {
+            final AssignedWorkRepository repo => repo.patrolRoutes,
+            _ => null,
+          },
         ),
       ),
     );
@@ -335,69 +375,204 @@ class _AssignedWorkShellState extends State<AssignedWorkShell>
   }
 
   @override
-  Widget build(BuildContext context) => Theme(
-    data: buildWorkerTheme(Theme.of(context)),
-    child: Scaffold(
-      extendBody: true,
-      appBar: AppBar(
-        centerTitle: _tab == 2,
-        leading: _tab == 2
-            ? CurvedBackButton(
-                onPressed: () => _selectTab(_beforeNotifications),
-              )
-            : CurvedBackButton.forRoute(context),
-        title: Text(
-          ['Uni360', 'My work orders', 'Notifications', 'My profile'][_tab],
-        ),
-        actions: [
-          if (_tab < 2)
-            IconButton(
-              tooltip: 'Refresh assigned tasks',
-              onPressed: _reload,
-              icon: const Icon(Icons.refresh),
-            ),
-          if (_tab == 2 && widget.alerts != null)
-            IconButton(
-              tooltip: 'Refresh notifications',
-              onPressed: _reloadAlerts,
-              icon: const Icon(Icons.refresh),
-            ),
-        ],
-      ),
-      body: SafeArea(
-        bottom: false,
-        child: Builder(
-          builder: (context) => switch (_tab) {
-            2 => _notifications(context),
-            3 => AccountProfileScreen(
-              controller: widget.accounts,
-              workforceDetails: widget.workforceDetails,
-              loadWorkerProfile: widget.loadWorkerProfile,
-              workerStatus: widget.workerStatus,
-            ),
-            _ => _tasks(),
-          },
-        ),
-      ),
-      bottomNavigationBar: WorkerBottomNavigation(
-        key: const ValueKey('worker-footer'),
-        selectedIndex: _tab,
-        onDestinationSelected: _selectTab,
-        destinations: [
-          const WorkerDestination('Home', Icons.home_outlined),
-          const WorkerDestination('My tasks', Icons.assignment_outlined),
-          WorkerDestination(
-            'Notifications',
-            Icons.notifications_outlined,
-            unread: _alerts.any((alert) => !alert.read),
-          ),
-          const WorkerDestination('Profile', Icons.person_outline),
-        ],
-      ),
-    ),
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+    valueListenable: widget.darkAppearance,
+    builder: (context, dark, _) {
+      final palette = NeomorphicPalette(dark);
+      final theme = buildWorkerTheme(Theme.of(context));
+      return Theme(
+        data: palette.applyTo(theme),
+        child: _workspace(context, palette),
+      );
+    },
   );
 
-  Widget _homeSummary(BuildContext context, List<AssignedWork> orders) {
+  Widget _workspace(BuildContext context, NeomorphicPalette palette) =>
+      Scaffold(
+        extendBody: true,
+        extendBodyBehindAppBar: true,
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          foregroundColor: palette.ink,
+          centerTitle: _tab == 2,
+          leading: _tab == 2
+              ? CurvedBackButton(
+                  onPressed: () => _selectTab(_beforeNotifications),
+                )
+              : CurvedBackButton.forRoute(context),
+          title: Text(
+            ['Uni360', 'My work orders', 'Notifications', 'My profile'][_tab],
+          ),
+          actions: [
+            NeomorphicAppearanceButton(
+              darkAppearance: widget.darkAppearance,
+              palette: palette,
+            ),
+            if (_tab < 2)
+              IconButton(
+                tooltip: 'Refresh assigned tasks',
+                onPressed: _reload,
+                icon: const Icon(Icons.refresh),
+              ),
+            if (_tab == 2 && widget.alerts != null)
+              IconButton(
+                tooltip: 'Refresh notifications',
+                onPressed: _reloadAlerts,
+                icon: const Icon(Icons.refresh),
+              ),
+          ],
+        ),
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            NeomorphicBackdrop(palette: palette),
+            SafeArea(
+              bottom: false,
+              child: Builder(
+                builder: (context) => switch (_tab) {
+                  2 => _notifications(context, palette),
+                  3 => AccountProfileScreen(
+                    controller: widget.accounts,
+                    darkAppearance: widget.darkAppearance,
+                    workforceDetails: widget.workforceDetails,
+                    loadWorkerProfile: widget.loadWorkerProfile,
+                    workerStatus: widget.workerStatus,
+                  ),
+                  _ => _tasks(palette, home: _tab == 0),
+                },
+              ),
+            ),
+          ],
+        ),
+        bottomNavigationBar: _footer(palette),
+      );
+
+  Widget _footer(NeomorphicPalette palette) {
+    final unread = _alerts.any((alert) => !alert.read);
+    return SafeArea(
+      key: const ValueKey('worker-footer'),
+      top: false,
+      minimum: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      child: DecoratedBox(
+        decoration: palette.raised(36),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(36),
+          clipBehavior: Clip.antiAlias,
+          child: SizedBox(
+            height: 72,
+            child: Row(
+              children: [
+                _footerTab(0, 'Home', Icons.home_outlined, palette: palette),
+                _footerTab(
+                  1,
+                  'My tasks',
+                  Icons.assignment_outlined,
+                  palette: palette,
+                ),
+                _footerTab(
+                  2,
+                  'Notifications',
+                  Icons.notifications_outlined,
+                  unread: unread,
+                  palette: palette,
+                ),
+                _footerTab(
+                  3,
+                  'Profile',
+                  Icons.person_outline,
+                  palette: palette,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _footerTab(
+    int index,
+    String label,
+    IconData icon, {
+    bool unread = false,
+    required NeomorphicPalette palette,
+  }) {
+    final selected = _tab == index;
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 200);
+    final color = selected ? Colors.white : palette.ink;
+    void onTap() => _selectTab(index);
+    return Expanded(
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: unread ? '$label, unread notifications' : label,
+        onTap: onTap,
+        child: ExcludeSemantics(
+          child: InkWell(
+            onTap: onTap,
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: AnimatedContainer(
+                  duration: duration,
+                  constraints: const BoxConstraints(
+                    minWidth: 60,
+                    minHeight: 55,
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 6,
+                  ),
+                  decoration: ShapeDecoration(
+                    gradient: selected ? NeomorphicPalette.blueGradient : null,
+                    shape: StadiumBorder(
+                      side: BorderSide(
+                        color: selected
+                            ? const Color(0x688195BB)
+                            : Colors.transparent,
+                      ),
+                    ),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Badge(
+                        isLabelVisible: unread,
+                        child: Icon(icon, size: 22, color: color),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: color,
+                          fontSize: 11,
+                          fontWeight: selected
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _homeSummary(
+    BuildContext context,
+    List<AssignedWork> orders,
+    NeomorphicPalette palette,
+  ) {
     final profile = widget.accounts.account;
     final completed = orders
         .where((order) => order.status == AssignedWorkStatus.completed)
@@ -406,84 +581,176 @@ class _AssignedWorkShellState extends State<AssignedWorkShell>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (profile != null)
-          Row(
-            children: [
-              AccountAvatar(
-                controller: widget.accounts,
-                profile: profile,
-                dimension: 44,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Hi, ${profile.name.trim().split(RegExp(r'\s+')).first}',
-                      style: Theme.of(context).textTheme.titleLarge
-                          ?.copyWith(fontWeight: FontWeight.w800),
-                    ),
-                    Text(
-                      dateLabel(malaysiaToday()),
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        const SizedBox(height: 14),
-        DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(20),
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [WorkerColors.blue, WorkerColors.deepBlue],
-            ),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(17),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(2, 4, 2, 0),
+            child: Row(
               children: [
-                const Icon(
-                  Icons.event_available_outlined,
-                  color: Colors.white,
-                  size: 21,
+                AccountAvatar(
+                  controller: widget.accounts,
+                  profile: profile,
+                  dimension: 44,
                 ),
-                const SizedBox(height: 6),
-                const Text(
-                  'Today’s progress',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 20,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                Text(
-                  '$completed of ${orders.length} assignments completed',
-                  style: const TextStyle(color: Color(0xFFE5EDFF)),
-                ),
-                const SizedBox(height: 12),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: LinearProgressIndicator(
-                    value: orders.isEmpty ? 0 : completed / orders.length,
-                    backgroundColor: const Color(0x55FFFFFF),
-                    color: Colors.white,
-                    semanticsLabel: 'Today’s task progress',
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Hi, ${profile.name.trim().split(RegExp(r'\s+')).first}',
+                        style: Theme.of(context).textTheme.titleLarge
+                            ?.copyWith(fontWeight: FontWeight.w800),
+                      ),
+                      Text(
+                        dateLabel(malaysiaToday()),
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: palette.muted),
+                      ),
+                    ],
                   ),
                 ),
               ],
             ),
+          ),
+        const SizedBox(height: 18),
+        NeomorphicPanel(
+          palette: palette,
+          prominent: true,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Row(
+                children: [
+                  NeomorphicIconTile(Icons.event_available_outlined),
+                  SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      'Today’s progress',
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                '$completed of ${orders.length} assignments completed',
+                style: TextStyle(color: palette.muted),
+              ),
+              const SizedBox(height: 12),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: LinearProgressIndicator(
+                  value: orders.isEmpty ? 0 : completed / orders.length,
+                  minHeight: 7,
+                  backgroundColor: palette.dark
+                      ? const Color(0xFF455C88)
+                      : const Color(0xFFCBD9F5),
+                  color: palette.link,
+                  semanticsLabel: 'Today’s task progress',
+                ),
+              ),
+            ],
           ),
         ),
       ],
     );
   }
 
-  Widget _dateStrip(BuildContext context) {
+  Widget _scheduleControls(BuildContext context, NeomorphicPalette palette) =>
+      NeomorphicPanel(
+        palette: palette,
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: DecoratedBox(
+                    decoration: palette.raised(14),
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: palette.link,
+                        side: BorderSide.none,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      onPressed: () => _chooseDate(context, palette),
+                      icon: const Icon(Icons.calendar_today_outlined, size: 17),
+                      label: Text(
+                        _selected == null ? 'All dates' : dateLabel(_selected!),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                _dateFilter(
+                  'Today',
+                  palette,
+                  selected: _selected == malaysiaToday(),
+                  onTap: () => _selectDate(malaysiaToday()),
+                ),
+                const SizedBox(width: 6),
+                Tooltip(
+                  message: 'Show all dates',
+                  child: _dateFilter(
+                    'All',
+                    palette,
+                    selected: _selected == null,
+                    onTap: () => _selectDate(null),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                IconButton(
+                  tooltip: 'Previous day',
+                  color: palette.link,
+                  onPressed: () => _moveDate(-1),
+                  icon: const Icon(Icons.chevron_left),
+                ),
+                Expanded(child: _dateStrip(context, palette)),
+                IconButton(
+                  tooltip: 'Next day',
+                  color: palette.link,
+                  onPressed: () => _moveDate(1),
+                  icon: const Icon(Icons.chevron_right),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+
+  Widget _dateFilter(
+    String label,
+    NeomorphicPalette palette, {
+    required bool selected,
+    required VoidCallback onTap,
+  }) => ChoiceChip(
+    label: Text(label),
+    selected: selected,
+    onSelected: (_) => onTap(),
+    showCheckmark: false,
+    shape: const StadiumBorder(),
+    side: selected
+        ? BorderSide.none
+        : BorderSide(color: palette.muted.withValues(alpha: .42)),
+    color: WidgetStatePropertyAll(
+      selected
+          ? WorkerColors.blue
+          : palette.dark
+          ? const Color(0xFF2A3D61)
+          : const Color(0xFFE6EEFC),
+    ),
+    labelStyle: TextStyle(color: selected ? Colors.white : palette.ink),
+  );
+
+  Widget _dateStrip(BuildContext context, NeomorphicPalette palette) {
     final center = _selected ?? malaysiaToday();
     final localizations = MaterialLocalizations.of(context);
     return Row(
@@ -491,10 +758,11 @@ class _AssignedWorkShellState extends State<AssignedWorkShell>
         for (var offset = -2; offset <= 2; offset++)
           Expanded(
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 3),
+              padding: const EdgeInsets.symmetric(horizontal: 2),
               child: _dateChip(
                 localizations,
                 DateTime(center.year, center.month, center.day + offset),
+                palette,
               ),
             ),
           ),
@@ -502,144 +770,105 @@ class _AssignedWorkShellState extends State<AssignedWorkShell>
     );
   }
 
-  Widget _dateChip(MaterialLocalizations localizations, DateTime date) {
+  Widget _dateChip(
+    MaterialLocalizations localizations,
+    DateTime date,
+    NeomorphicPalette palette,
+  ) {
     final selected = _selected != null && sameDay(date, _selected!);
-    final foreground = selected ? Colors.white : AppColors.navy;
+    final radius = BorderRadius.circular(16);
     return Semantics(
       selected: selected,
       child: Tooltip(
         message: localizations.formatFullDate(date),
-        child: TextButton(
-          onPressed: () => _selectDate(date),
-          style: TextButton.styleFrom(
-            backgroundColor: selected ? WorkerColors.blue : Colors.white,
-            foregroundColor: foreground,
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            minimumSize: const Size(0, 56),
-            shape: const StadiumBorder(),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                '${date.day}',
-                style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w800,
+        child: DecoratedBox(
+          decoration: selected
+              ? BoxDecoration(
+                  borderRadius: radius,
+                  gradient: NeomorphicPalette.blueGradient,
+                )
+              : palette.raised(16),
+          child: TextButton(
+            onPressed: () => _selectDate(date),
+            style: TextButton.styleFrom(
+              foregroundColor: selected ? Colors.white : palette.ink,
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              minimumSize: const Size(0, 56),
+              shape: RoundedRectangleBorder(borderRadius: radius),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '${date.day}',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
-              ),
-              Text(
-                const [
-                  'Mon',
-                  'Tue',
-                  'Wed',
-                  'Thu',
-                  'Fri',
-                  'Sat',
-                  'Sun',
-                ][date.weekday - 1],
-                style: const TextStyle(fontSize: 11),
-              ),
-            ],
+                Text(
+                  const [
+                    'Mon',
+                    'Tue',
+                    'Wed',
+                    'Thu',
+                    'Fri',
+                    'Sat',
+                    'Sun',
+                  ][date.weekday - 1],
+                  style: const TextStyle(fontSize: 11),
+                ),
+              ],
+            ),
           ),
         ),
       ),
     );
   }
 
-  Widget _taskCard(AssignedWork order) {
+  Widget _taskCard(AssignedWork order, NeomorphicPalette palette) {
     final status = order.displayStatus;
-    final (ink, background) = switch (status) {
-      AssignedWorkStatus.assigned => (WorkerColors.deepBlue, WorkerColors.tint),
-      AssignedWorkStatus.overdue => (
-        const Color(0xFF9C2525),
-        const Color(0xFFFFE4E4),
-      ),
-      AssignedWorkStatus.inProgress => (
-        const Color(0xFF825000),
-        const Color(0xFFFFEECF),
-      ),
-      AssignedWorkStatus.submitted => (
-        const Color(0xFF5936A9),
-        const Color(0xFFF1E9FF),
-      ),
-      AssignedWorkStatus.completed => (
-        const Color(0xFF146345),
-        const Color(0xFFDDF6E9),
-      ),
-    };
-    return Card(
-      elevation: 0,
-      color: Colors.white,
-      margin: const EdgeInsets.only(bottom: 10),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => _open(order),
-        child: Padding(
-          padding: const EdgeInsets.all(13),
-          child: Row(
+    final content = Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (order.locations.isNotEmpty)
-                      Text(
-                        order.locations.join(' · '),
-                        style: const TextStyle(
-                          color: AppColors.muted,
-                          fontSize: 12,
-                        ),
-                      ),
-                    Text(
-                      order.title,
-                      style: const TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                    Text(
-                      assignedWorkTime(order),
-                      style: const TextStyle(
-                        color: AppColors.muted,
-                        fontSize: 12,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    DecoratedBox(
-                      decoration: ShapeDecoration(
-                        color: background,
-                        shape: const StadiumBorder(),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 4,
-                        ),
-                        child: Text(
-                          status.label,
-                          style: TextStyle(
-                            color: ink,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+              if (order.locations.isNotEmpty)
+                Text(
+                  order.locations.join(' · '),
+                  style: TextStyle(color: palette.muted, fontSize: 12),
                 ),
+              Text(
+                order.title,
+                style: const TextStyle(fontWeight: FontWeight.w800),
               ),
-              const Icon(
-                Icons.chevron_right,
-                color: WorkerColors.blue,
-                size: 18,
+              Text(
+                assignedWorkTime(order),
+                style: TextStyle(color: palette.muted, fontSize: 12),
               ),
+              const SizedBox(height: 6),
+              AssignedWorkStatusBadge(status: status),
             ],
           ),
         ),
+        Icon(Icons.chevron_right, color: palette.link, size: 18),
+      ],
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: NeomorphicPanel(
+        palette: palette,
+        onTap: () => _open(order),
+        child: content,
       ),
     );
   }
 
-  Iterable<Widget> _timeline(List<AssignedWork> orders) sync* {
+  Iterable<Widget> _timeline(
+    List<AssignedWork> orders,
+    NeomorphicPalette palette,
+  ) sync* {
     DateTime? previous;
     for (final order in orders) {
       if (_selected == null &&
@@ -662,129 +891,90 @@ class _AssignedWorkShellState extends State<AssignedWorkShell>
               padding: const EdgeInsets.only(top: 14),
               child: Text(
                 timeLabel(order.starts),
-                style: const TextStyle(color: AppColors.muted, fontSize: 12),
+                style: TextStyle(color: palette.muted, fontSize: 12),
               ),
             ),
           ),
-          Expanded(child: _taskCard(order)),
+          Expanded(child: _taskCard(order, palette)),
         ],
       );
     }
   }
 
-  Widget _tasks() => FutureBuilder<List<AssignedWork>>(
-    future: _orders,
-    builder: (context, snapshot) {
-      final orders = [...?snapshot.data]
-        ..sort((a, b) => a.starts.compareTo(b.starts));
-      return RefreshIndicator(
-        onRefresh: _reload,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(
-            18,
-            7,
-            18,
-            16 + MediaQuery.paddingOf(context).bottom,
-          ),
-          children: [
-            if (_tab == 0) ...[
-              if (snapshot.connectionState == ConnectionState.done &&
-                  !snapshot.hasError)
-                _homeSummary(context, orders),
-              SectionHeading(
-                'Today’s assignments',
-                action: TextButton(
-                  onPressed: () => _selectTab(1),
-                  child: const Text('View all tasks'),
-                ),
+  Widget _tasks(NeomorphicPalette palette, {required bool home}) =>
+      FutureBuilder<List<AssignedWork>>(
+        future: _orders,
+        builder: (context, snapshot) {
+          final orders = [...?snapshot.data]
+            ..sort((a, b) => a.starts.compareTo(b.starts));
+          return RefreshIndicator(
+            onRefresh: _reload,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: EdgeInsets.fromLTRB(
+                18,
+                7,
+                18,
+                16 + MediaQuery.paddingOf(context).bottom,
               ),
-            ] else ...[
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: _chooseDate,
-                      icon: const Icon(Icons.calendar_today_outlined, size: 17),
-                      label: Text(
-                        _selected == null ? 'All dates' : dateLabel(_selected!),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+              children: [
+                if (home) ...[
+                  if (snapshot.connectionState == ConnectionState.done &&
+                      !snapshot.hasError)
+                    _homeSummary(context, orders, palette),
+                  SectionHeading(
+                    'Today’s assignments',
+                    action: TextButton(
+                      onPressed: () => _selectTab(1),
+                      style: TextButton.styleFrom(
+                        foregroundColor: palette.link,
                       ),
+                      child: const Text('View all tasks'),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  ChoiceChip(
-                    label: const Text('Today'),
-                    selected: _selected == malaysiaToday(),
-                    onSelected: (_) => _selectDate(malaysiaToday()),
+                ] else ...[
+                  _scheduleControls(context, palette),
+                  SectionHeading(
+                    _selected == null ? 'Schedule' : dateLabel(_selected!),
                   ),
-                  const SizedBox(width: 6),
-                  Tooltip(
-                    message: 'Show all dates',
-                    child: ChoiceChip(
-                      label: const Text('All'),
-                      selected: _selected == null,
-                      onSelected: (_) => _selectDate(null),
+                  Text(
+                    'Malaysia time',
+                    style: TextStyle(color: palette.muted, fontSize: 12),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                if (snapshot.connectionState != ConnectionState.done)
+                  const LinearProgressIndicator(
+                    semanticsLabel: 'Loading assigned tasks',
+                  )
+                else if (snapshot.hasError)
+                  EmptyState(
+                    title: 'Could not load assigned tasks',
+                    message: 'Refresh to try again.',
+                    messageColor: palette.muted,
+                  )
+                else if (orders.isEmpty)
+                  EmptyState(
+                    title: 'No assigned tasks',
+                    messageColor: palette.muted,
+                    illustration: const Image(
+                      image: AssetImage('assets/tasks/empty-tasks.png'),
+                      width: 126,
+                      height: 112,
+                      fit: BoxFit.contain,
+                      excludeFromSemantics: true,
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  IconButton(
-                    tooltip: 'Previous day',
-                    onPressed: () => _moveDate(-1),
-                    icon: const Icon(Icons.chevron_left),
-                  ),
-                  Expanded(child: _dateStrip(context)),
-                  IconButton(
-                    tooltip: 'Next day',
-                    onPressed: () => _moveDate(1),
-                    icon: const Icon(Icons.chevron_right),
-                  ),
-                ],
-              ),
-              SectionHeading(
-                _selected == null ? 'Schedule' : dateLabel(_selected!),
-              ),
-              const Text(
-                'Malaysia time',
-                style: TextStyle(color: AppColors.muted, fontSize: 12),
-              ),
-              const SizedBox(height: 12),
-            ],
-            if (snapshot.connectionState != ConnectionState.done)
-              const LinearProgressIndicator(
-                semanticsLabel: 'Loading assigned tasks',
-              )
-            else if (snapshot.hasError)
-              const EmptyState(
-                title: 'Could not load assigned tasks',
-                message: 'Refresh to try again.',
-              )
-            else if (orders.isEmpty)
-              EmptyState(
-                title: 'No assigned tasks',
-                illustration: const Image(
-                  image: AssetImage('assets/tasks/empty-tasks.png'),
-                  width: 126,
-                  height: 112,
-                  fit: BoxFit.contain,
-                  excludeFromSemantics: true,
-                ),
-                message: _date == null
-                    ? 'Approved work orders will appear here.'
-                    : 'There are no approved assignments for this date.',
-              )
-            else if (_tab == 0)
-              for (final order in orders) _taskCard(order)
-            else
-              ..._timeline(orders),
-          ],
-        ),
+                    message: _date == null
+                        ? 'Approved work orders will appear here.'
+                        : 'There are no approved assignments for this date.',
+                  )
+                else if (home)
+                  for (final order in orders) _taskCard(order, palette)
+                else
+                  ..._timeline(orders, palette),
+              ],
+            ),
+          );
+        },
       );
-    },
-  );
 }

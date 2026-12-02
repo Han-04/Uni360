@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../../core/widgets/curved_back_button.dart';
+import '../../shared/account/presentation/account_access_layout.dart';
 import 'corrective_widgets.dart';
 
 final _campusEmail = RegExp(
@@ -37,9 +37,11 @@ class CorrectiveAccessScreen extends StatefulWidget {
     super.key,
     required this.client,
     required this.register,
+    required this.darkAppearance,
   });
   final SupabaseClient client;
   final bool register;
+  final ValueNotifier<bool> darkAppearance;
 
   @override
   State<CorrectiveAccessScreen> createState() => _CorrectiveAccessScreenState();
@@ -52,6 +54,7 @@ class _CorrectiveAccessScreenState extends State<CorrectiveAccessScreen> {
   final _id = TextEditingController();
   final _password = TextEditingController();
   bool _busy = false;
+  bool _obscure = true;
   String? _notice;
 
   @override
@@ -126,101 +129,114 @@ class _CorrectiveAccessScreenState extends State<CorrectiveAccessScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      leading: CurvedBackButton.forRoute(context),
-      title: Text(
-        widget.register ? 'Create a reporter account' : 'Forgot password',
-      ),
-    ),
-    body: SafeArea(
-      child: Form(
-        key: _form,
-        child: ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            CorrectiveHero(
-              title: widget.register
-                  ? 'Report campus faults'
-                  : 'Recover your account',
-              subtitle: widget.register
-                  ? 'Use your TAR UMT email to register as a campus reporter.'
-                  : 'Enter the email associated with your Uni360 account.',
-              icon: widget.register ? Icons.person_add_alt : Icons.lock_reset,
-            ),
-            correctiveGap(20),
-            if (widget.register) ...[
-              TextFormField(
-                controller: _name,
-                enabled: !_busy,
-                maxLength: 120,
-                textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(labelText: 'Full name'),
-                validator: (value) =>
-                    (value?.trim().length ?? 0) < 2 ? 'Enter your name.' : null,
-              ),
-              TextFormField(
-                controller: _id,
-                enabled: !_busy,
-                maxLength: 40,
-                textCapitalization: TextCapitalization.characters,
-                decoration: const InputDecoration(
-                  labelText: 'Student or staff ID',
-                ),
-                validator: (value) =>
-                    _campusId.hasMatch(value?.trim().toUpperCase() ?? '')
-                    ? null
-                    : 'Enter a valid campus ID.',
-              ),
-            ],
+  Widget build(BuildContext context) => AccountAccessLayout(
+    page: widget.register
+        ? AccountAccessPage.signUp
+        : AccountAccessPage.recoverPassword,
+    darkAppearance: widget.darkAppearance,
+    onBack: () => Navigator.maybePop(context),
+    builder: (_, style) => _accessForm(style),
+  );
+
+  Widget _accessForm(AccountAccessStyle style) => Form(
+    key: _form,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (widget.register) ...[
+          style.fieldSurface(
             TextFormField(
-              controller: _emailField,
+              controller: _name,
               enabled: !_busy,
-              keyboardType: TextInputType.emailAddress,
-              decoration: InputDecoration(
-                labelText: widget.register ? 'TAR UMT email' : 'Email',
-              ),
+              maxLength: 120,
+              textCapitalization: TextCapitalization.words,
+              textInputAction: TextInputAction.next,
+              decoration: style
+                  .fieldDecoration('Full name', Icons.person_outline_rounded)
+                  .copyWith(counterText: ''),
               validator: (value) =>
-                  (widget.register ? _campusEmail : _email).hasMatch(
-                    value?.trim() ?? '',
-                  )
+                  (value?.trim().length ?? 0) < 2 ? 'Enter your name.' : null,
+            ),
+          ),
+          const SizedBox(height: 10),
+          style.fieldSurface(
+            TextFormField(
+              controller: _id,
+              enabled: !_busy,
+              maxLength: 40,
+              textCapitalization: TextCapitalization.characters,
+              textInputAction: TextInputAction.next,
+              decoration: style
+                  .fieldDecoration('Student or staff ID', Icons.badge_outlined)
+                  .copyWith(counterText: ''),
+              validator: (value) =>
+                  _campusId.hasMatch(value?.trim().toUpperCase() ?? '')
                   ? null
-                  : (widget.register
-                        ? 'Enter your TAR UMT email.'
-                        : 'Enter your email.'),
+                  : 'Enter a valid campus ID.',
             ),
-            if (widget.register) ...[
-              correctiveGap(),
-              TextFormField(
-                controller: _password,
-                enabled: !_busy,
-                obscureText: true,
-                maxLength: 72,
-                decoration: const InputDecoration(labelText: 'Password'),
-                validator: (value) => (value?.length ?? 0) < 8
-                    ? 'Use at least eight characters.'
-                    : null,
-              ),
-            ],
-            correctiveGap(18),
-            FilledButton(
-              onPressed: _busy ? null : _submit,
-              child: Text(
-                _busy
-                    ? 'Please wait'
-                    : widget.register
-                    ? 'Create account'
-                    : 'Send recovery link',
-              ),
+          ),
+          const SizedBox(height: 10),
+        ],
+        style.fieldSurface(
+          _emailInput(
+            style.fieldDecoration(
+              widget.register ? 'TAR UMT email' : 'Email',
+              Icons.mail_outline_rounded,
             ),
-            if (_notice case final notice?) ...[
-              correctiveGap(),
-              CorrectiveMessage(notice),
-            ],
-          ],
+          ),
         ),
-      ),
+        if (widget.register) ...[
+          const SizedBox(height: 10),
+          style.fieldSurface(
+            TextFormField(
+              controller: _password,
+              enabled: !_busy,
+              obscureText: _obscure,
+              maxLength: 72,
+              onFieldSubmitted: (_) => _submit(),
+              decoration: style
+                  .fieldDecoration('Password', Icons.lock_outline_rounded)
+                  .copyWith(
+                    counterText: '',
+                    suffixIcon: style.passwordToggle(
+                      obscured: _obscure,
+                      onPressed: () => setState(() => _obscure = !_obscure),
+                    ),
+                  ),
+              validator: (value) => (value?.length ?? 0) < 8
+                  ? 'Use at least eight characters.'
+                  : null,
+            ),
+          ),
+        ],
+        const SizedBox(height: 18),
+        AccountAccessButton(
+          onPressed: _busy ? null : _submit,
+          label: widget.register ? 'Create account' : 'Send recovery link',
+        ),
+        if (_notice case final notice?) ...[
+          const SizedBox(height: 16),
+          Semantics(
+            liveRegion: true,
+            child: style.secondarySurface(
+              Padding(padding: const EdgeInsets.all(14), child: Text(notice)),
+            ),
+          ),
+        ],
+      ],
     ),
+  );
+
+  Widget _emailInput(InputDecoration decoration) => TextFormField(
+    controller: _emailField,
+    enabled: !_busy,
+    keyboardType: TextInputType.emailAddress,
+    textInputAction: widget.register ? TextInputAction.next : null,
+    decoration: decoration,
+    validator: (value) =>
+        (widget.register ? _campusEmail : _email).hasMatch(value?.trim() ?? '')
+        ? null
+        : (widget.register ? 'Enter your TAR UMT email.' : 'Enter your email.'),
   );
 }
 

@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/link.dart';
 
-import '../../core/widgets/curved_back_button.dart';
-
-import '../../core/theme/app_theme.dart';
+import '../../core/theme/neomorphic_theme.dart';
 import '../../core/widgets/common.dart';
 import 'worker_profile_repository.dart';
 
@@ -13,11 +11,15 @@ class WorkerProfileSection extends StatefulWidget {
     required this.workerId,
     required this.load,
     required this.details,
+    required this.palette,
+    this.darkAppearance,
   });
 
   final String workerId;
   final WorkerProfileLoader? load;
   final Widget Function(String jobRole) details;
+  final NeomorphicPalette palette;
+  final ValueNotifier<bool>? darkAppearance;
 
   @override
   State<WorkerProfileSection> createState() => _WorkerProfileSectionState();
@@ -51,13 +53,14 @@ class _WorkerProfileSectionState extends State<WorkerProfileSection> {
         children: [
           widget.details(jobRole),
           const SizedBox(height: 14),
-          SurfaceCard(
+          NeomorphicPanel(
+            palette: widget.palette,
             padding: const EdgeInsets.all(6),
             child: Column(
               children: [
                 for (final type in _CredentialType.values)
                   ListTile(
-                    leading: Icon(type.icon, color: WorkerColors.blue),
+                    leading: Icon(type.icon),
                     title: Text(type.title),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () => _open(context, type),
@@ -71,52 +74,44 @@ class _WorkerProfileSectionState extends State<WorkerProfileSection> {
   );
 
   void _open(BuildContext context, _CredentialType type) {
-    final theme = Theme.of(context);
     Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => Theme(
-          data: theme,
-          child: StatefulBuilder(
-            builder: (context, setPageState) => Scaffold(
-              appBar: AppBar(
-                leading: CurvedBackButton.forRoute(context),
-                title: Text(type.title),
-              ),
-              body: SafeArea(
-                child: FutureBuilder<WorkerProfile?>(
-                  future: _profile,
-                  builder: (context, snapshot) => switch ((
-                    snapshot.connectionState,
-                    snapshot.hasError,
-                  )) {
-                    (ConnectionState.waiting, _) => const Center(
-                      child: CircularProgressIndicator(),
-                    ),
-                    (_, true) => Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            'Could not load your ${type.title.toLowerCase()}.',
-                          ),
-                          TextButton(
-                            onPressed: () {
-                              setState(
-                                () => _profile = widget.load?.call(
-                                  widget.workerId,
-                                ),
-                              );
-                              setPageState(() {});
-                            },
-                            child: const Text('Try again'),
-                          ),
-                        ],
-                      ),
-                    ),
-                    _ => _CredentialList(type: type, profile: snapshot.data),
-                  },
+        builder: (_) => NeomorphicPage(
+          title: type.title,
+          darkAppearance: widget.darkAppearance,
+          builder: (_, palette) => StatefulBuilder(
+            builder: (context, setPageState) => FutureBuilder<WorkerProfile?>(
+              future: _profile,
+              builder: (context, snapshot) => switch ((
+                snapshot.connectionState,
+                snapshot.hasError,
+              )) {
+                (ConnectionState.waiting, _) => const Center(
+                  child: CircularProgressIndicator(),
                 ),
-              ),
+                (_, true) => Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('Could not load your ${type.title.toLowerCase()}.'),
+                      TextButton(
+                        onPressed: () {
+                          setState(
+                            () => _profile = widget.load?.call(widget.workerId),
+                          );
+                          setPageState(() {});
+                        },
+                        child: const Text('Try again'),
+                      ),
+                    ],
+                  ),
+                ),
+                _ => _CredentialList(
+                  type: type,
+                  profile: snapshot.data,
+                  palette: palette,
+                ),
+              },
             ),
           ),
         ),
@@ -135,10 +130,15 @@ enum _CredentialType {
 }
 
 class _CredentialList extends StatelessWidget {
-  const _CredentialList({required this.type, required this.profile});
+  const _CredentialList({
+    required this.type,
+    required this.profile,
+    required this.palette,
+  });
 
   final _CredentialType type;
   final WorkerProfile? profile;
+  final NeomorphicPalette palette;
 
   @override
   Widget build(BuildContext context) {
@@ -151,7 +151,7 @@ class _CredentialList extends StatelessWidget {
         : [
             for (final certificate
                 in profile?.certifications ?? const <WorkerCertification>[])
-              _CertificationTile(certificate: certificate),
+              _CertificationTile(certificate: certificate, palette: palette),
           ];
     return ListView(
       padding: const EdgeInsets.all(18),
@@ -161,6 +161,7 @@ class _CredentialList extends StatelessWidget {
             title: skills ? 'No skills yet' : 'No certifications yet',
             message:
                 '${type.title} will appear here once your administrator adds them.',
+            messageColor: palette.muted,
             illustration: const Image(
               image: AssetImage('assets/workforce/empty-credentials.png'),
               width: 120,
@@ -170,9 +171,13 @@ class _CredentialList extends StatelessWidget {
             ),
           )
         else
-          SurfaceCard(
+          NeomorphicPanel(
+            palette: palette,
             padding: const EdgeInsets.all(6),
-            child: Column(children: rows),
+            child: ListTileTheme(
+              iconColor: palette.link,
+              child: Column(children: rows),
+            ),
           ),
       ],
     );
@@ -180,9 +185,10 @@ class _CredentialList extends StatelessWidget {
 }
 
 class _CertificationTile extends StatelessWidget {
-  const _CertificationTile({required this.certificate});
+  const _CertificationTile({required this.certificate, required this.palette});
 
   final WorkerCertification certificate;
+  final NeomorphicPalette palette;
 
   @override
   Widget build(BuildContext context) {
@@ -212,7 +218,7 @@ class _CertificationTile extends StatelessWidget {
                         IconButton(
                           tooltip: 'View certificate document',
                           icon: const Icon(Icons.description_outlined),
-                          color: WorkerColors.blue,
+                          color: palette.link,
                           onPressed: () =>
                               _openDocument(context, loadDocumentUrl),
                         ),

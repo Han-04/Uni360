@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'admin_data.dart';
+import 'admin_day_timetable.dart';
 import 'admin_widgets.dart';
 
 class AdminAvailability extends StatefulWidget {
@@ -8,9 +9,11 @@ class AdminAvailability extends StatefulWidget {
     super.key,
     required this.data,
     required this.workerId,
+    required this.workerName,
   });
   final AdminData data;
   final String workerId;
+  final String workerName;
 
   @override
   State<AdminAvailability> createState() => _AdminAvailabilityState();
@@ -44,7 +47,7 @@ class _AdminAvailabilityState extends State<AdminAvailability> {
       )
       .eq('worker_id', workerId)
       .isFilter('cancelled_at', null)
-      .gte('scheduled_for', midnight(date))
+      .gt('due_at', midnight(date))
       .lt('scheduled_for', midnight(date.add(const Duration(days: 1))))
       .order('scheduled_for', ascending: true);
 
@@ -183,16 +186,20 @@ class _AdminAvailabilityState extends State<AdminAvailability> {
                   ? " · Available"
                   : ""}',
           child: TextButton(
-            onPressed: leave ? null : () => showDay(date),
+            onPressed: () => showDay(date),
             style: TextButton.styleFrom(
               padding: EdgeInsets.zero,
-              backgroundColor: day == date && !leave
+              backgroundColor: leave
+                  ? const Color(0xFFFFE8A4)
+                  : day == date
                   ? const Color(0xFFACE0D8)
                   : available
                   ? const Color(0xFFE2F5ED)
                   : null,
-              disabledBackgroundColor: leave ? const Color(0xFFFFE8A4) : null,
-              disabledForegroundColor: leave ? const Color(0xFF513800) : null,
+              foregroundColor: leave ? const Color(0xFF513800) : null,
+              side: leave && day == date
+                  ? const BorderSide(color: Color(0xFF876100))
+                  : null,
             ),
             child: Text('${date.day}'),
           ),
@@ -237,6 +244,14 @@ class _AdminAvailabilityState extends State<AdminAvailability> {
             final selected = await showTimePicker(
               context: context,
               initialTime: time,
+              builder: (context, child) => Theme(
+                data: Theme.of(context).copyWith(
+                  timePickerTheme: TimePickerTheme.of(
+                    context,
+                  ).copyWith(cancelButtonStyle: AdminCommandButton.pickerStyle),
+                ),
+                child: child!,
+              ),
             );
             if (selected != null) {
               values[key] = DateTime.utc(
@@ -395,31 +410,44 @@ class _AdminAvailabilityState extends State<AdminAvailability> {
                   AdminHeading('Assigned tasks · ${isoDate(selected)}'),
                   AdminLoad(
                     tasks!,
-                    (orders) => AdminTable(
-                      ['Task', 'Location', 'Time', 'Status', 'Worked time'],
-                      [
-                        for (final row in orders)
+                    (orders) => Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        AdminTable(
+                          ['Task', 'Location', 'Time', 'Status', 'Worked time'],
                           [
-                            adminCell(row['title']),
-                            adminCell(orderLocation(row)),
-                            adminCell(scheduleTime(row)),
-                            adminCell(orderStatus(row)),
-                            if (row['preventive_work_completion']
-                                case final AdminRow completion)
-                              adminAction(
-                                completion['actual_minutes'] == null
-                                    ? 'Record worked time'
-                                    : 'Worked ${completion['actual_minutes']} min · Edit',
-                                () => workedTime(row, completion),
-                              )
-                            else
-                              adminCell(null),
+                            for (final row in orders)
+                              [
+                                adminCell(row['title']),
+                                adminCell(orderLocation(row)),
+                                adminCell(scheduleTime(row)),
+                                adminCell(orderStatus(row)),
+                                if (row['preventive_work_completion']
+                                    case final AdminRow completion)
+                                  adminAction(
+                                    completion['actual_minutes'] == null
+                                        ? 'Record worked time'
+                                        : 'Worked ${completion['actual_minutes']} min · Edit',
+                                    () => workedTime(row, completion),
+                                  )
+                                else
+                                  adminCell(null),
+                              ],
                           ],
+                          empty: _noAssignedTasksMessage,
+                          emptyIllustration:
+                              'assets/workforce/no-assigned-task.png',
+                          darkHeading: true,
+                        ),
+                        const SizedBox(height: 12),
+                        AdminDayTimetable(
+                          key: ValueKey(selected),
+                          date: selected,
+                          workerName: widget.workerName,
+                          orders: orders,
+                          onLeave: onLeave(selected, rows),
+                        ),
                       ],
-                      empty: _noAssignedTasksMessage,
-                      emptyIllustration:
-                          'assets/workforce/no-assigned-task.png',
-                      darkHeading: true,
                     ),
                     retry: () => showDay(selected),
                   ),

@@ -1,14 +1,21 @@
 import 'package:flutter/material.dart';
 
-import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
 import '../account_controller.dart';
 import '../account_repository.dart';
+import 'account_access_layout.dart';
 import 'admin_portal_button.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key, required this.controller, this.openAccess});
+  const LoginScreen({
+    super.key,
+    required this.controller,
+    required this.darkAppearance,
+    this.openAccess,
+  });
+
   final AccountController controller;
+  final ValueNotifier<bool> darkAppearance;
   final void Function(BuildContext context, bool register)? openAccess;
 
   @override
@@ -40,9 +47,9 @@ class _LoginScreenState extends State<LoginScreen> {
       if (mounted) setState(() => _error = error.message);
     } on Exception {
       if (mounted) {
-        setState(
-          () => _error = 'Could not load your account. Try again or contact your administrator.',
-        );
+        setState(() {
+          _error = 'Could not load your account. Try again or contact your administrator.';
+        });
       }
     }
   }
@@ -51,200 +58,147 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.controller,
     builder: (context, _) {
+      final open = widget.openAccess;
+      final welcome = open != null && !_signInForm;
       final busy = widget.controller.busy;
       final message = _error ?? widget.controller.sessionMessage;
-      if (widget.openAccess case final open? when !_signInForm) {
-        return Scaffold(
-          body: SafeArea(
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 460),
-                child: ListView(
-                  shrinkWrap: true,
-                  padding: const EdgeInsets.all(24),
-                  children: [
-                    const Align(
-                      alignment: Alignment.centerLeft,
-                      child: CircleAvatar(
-                        radius: 34,
-                        backgroundColor: AppColors.navy,
-                        child: Icon(
-                          Icons.shield_outlined,
-                          color: Colors.white,
-                          size: 36,
-                        ),
-                      ),
+      return AccountAccessLayout(
+        page: welcome ? AccountAccessPage.welcome : AccountAccessPage.signIn,
+        darkAppearance: widget.darkAppearance,
+        onBack: open != null && !welcome ? _returnToWelcome : null,
+        builder: (context, style) => welcome
+            ? _welcomeActions(context, open, message, style)
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _loginForm(context, busy, message, style),
+                  const SizedBox(height: 23),
+                  Center(
+                    child: style.secondarySurface(
+                      AdminPortalButton(style: style.secondaryButtonStyle),
                     ),
-                    const SizedBox(height: 24),
-                    Text(
-                      'Welcome to Uni360',
-                      style: Theme.of(context).textTheme.headlineMedium,
-                    ),
-                    const SizedBox(height: 10),
-                    const Text(
-                      'Report campus faults, follow repairs and manage maintenance work.',
-                    ),
-                    const SizedBox(height: 24),
-                    if (message != null) ...[
-                      InfoBanner(message, warning: true),
-                      const SizedBox(height: 12),
-                    ],
-                    FilledButton(
-                      onPressed: () => setState(() => _signInForm = true),
-                      child: const Text('Sign in'),
-                    ),
-                    TextButton(
-                      onPressed: () => open(context, true),
-                      child: const Text('Create a reporter account'),
-                    ),
-                    const SizedBox(height: 12),
-                    const AdminPortalButton(),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-      }
-      return Scaffold(
-        appBar: widget.openAccess == null
-            ? null
-            : AppBar(
-                leading: BackButton(
-                  onPressed: busy
-                      ? () {}
-                      : () => setState(() {
-                          _password.clear();
-                          _error = null;
-                          _signInForm = false;
-                        }),
-                ),
-              ),
-        body: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(24),
-              child: AutofillGroup(
-                child: Form(
-                  key: _form,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const Align(
-                        alignment: Alignment.centerLeft,
-                        child: CircleAvatar(
-                          radius: 32,
-                          backgroundColor: AppColors.navy,
-                          child: Icon(
-                            Icons.shield_outlined,
-                            color: Colors.white,
-                            size: 34,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 24),
-                      const Text(
-                        'Uni360',
-                        style: TextStyle(
-                          fontSize: 36,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      const SizedBox(height: 24),
-                      const Text(
-                        'Sign in to your account',
-                        style: TextStyle(
-                          fontSize: 23,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        'Use the email and password assigned to your Uni360 account.',
-                        style: TextStyle(color: AppColors.muted),
-                      ),
-                      const SizedBox(height: 24),
-                      TextFormField(
-                        controller: _email,
-                        enabled: !busy,
-                        keyboardType: TextInputType.emailAddress,
-                        textInputAction: TextInputAction.next,
-                        autofillHints: const [
-                          AutofillHints.username,
-                          AutofillHints.email,
-                        ],
-                        autocorrect: false,
-                        decoration: const InputDecoration(
-                          labelText: 'Email',
-                          prefixIcon: Icon(Icons.email_outlined),
-                        ),
-                        validator: (value) =>
-                            RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
-                                .hasMatch(value?.trim() ?? '')
-                            ? null
-                            : 'Enter a valid email address.',
-                      ),
-                      const SizedBox(height: 16),
-                      TextFormField(
-                        controller: _password,
-                        enabled: !busy,
-                        obscureText: _obscure,
-                        autofillHints: const [AutofillHints.password],
-                        onFieldSubmitted: (_) => _login(),
-                        decoration: InputDecoration(
-                          labelText: 'Password',
-                          prefixIcon: const Icon(Icons.lock_outline),
-                          suffixIcon: IconButton(
-                            tooltip: _obscure
-                                ? 'Show password'
-                                : 'Hide password',
-                            onPressed: () =>
-                                setState(() => _obscure = !_obscure),
-                            icon: Icon(
-                              _obscure
-                                  ? Icons.visibility_outlined
-                                  : Icons.visibility_off_outlined,
-                            ),
-                          ),
-                        ),
-                        validator: (value) => value == null || value.isEmpty
-                            ? 'Enter your password.'
-                            : null,
-                      ),
-                      const SizedBox(height: 20),
-                      if (message != null) ...[
-                        InfoBanner(message, warning: true),
-                        const SizedBox(height: 12),
-                      ],
-                      FilledButton(
-                        onPressed: busy ? null : _login,
-                        child: Text(busy ? 'Please wait…' : 'Sign in'),
-                      ),
-                      const SizedBox(height: 16),
-                      if (widget.openAccess case final open?) ...[
-                        TextButton(
-                          onPressed: busy ? null : () => open(context, false),
-                          child: const Text('Forgot password'),
-                        ),
-                        TextButton(
-                          onPressed: busy ? null : () => open(context, true),
-                          child: const Text('Create a reporter account'),
-                        ),
-                      ] else
-                        const Text(
-                          'Forgot your password? Contact your administrator.',
-                          style: TextStyle(color: AppColors.muted),
-                        ),
-                      const SizedBox(height: 24),
-                      const AdminPortalButton(),
-                    ],
                   ),
-                ),
+                ],
               ),
-            ),
-          ),
-        ),
       );
     },
+  );
+
+  void _returnToWelcome() {
+    if (widget.controller.busy) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _password.clear();
+      _obscure = true;
+      _error = null;
+      _signInForm = false;
+    });
+  }
+
+  Widget _welcomeActions(
+    BuildContext context,
+    void Function(BuildContext, bool) open,
+    String? message,
+    AccountAccessStyle style,
+  ) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      if (message != null) ...[
+        InfoBanner(message, warning: true),
+        const SizedBox(height: 12),
+      ],
+      AccountAccessButton(onPressed: () => setState(() => _signInForm = true)),
+      const SizedBox(height: 16),
+      style.secondarySurface(
+        OutlinedButton.icon(
+          style: style.secondaryButtonStyle,
+          onPressed: () => open(context, true),
+          icon: const Icon(Icons.person_add_alt_outlined, size: 20),
+          label: const Text('Sign Up'),
+        ),
+      ),
+    ],
+  );
+
+  Widget _loginForm(
+    BuildContext context,
+    bool busy,
+    String? message,
+    AccountAccessStyle style,
+  ) => AutofillGroup(
+    child: Form(
+      key: _form,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          style.fieldSurface(
+            TextFormField(
+              controller: _email,
+              enabled: !busy,
+              keyboardType: TextInputType.emailAddress,
+              textInputAction: TextInputAction.next,
+              autofillHints: const [
+                AutofillHints.username,
+                AutofillHints.email,
+              ],
+              autocorrect: false,
+              decoration: style.fieldDecoration(
+                'Email',
+                Icons.person_outline_rounded,
+              ),
+              validator: (value) =>
+                  RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
+                      .hasMatch(value?.trim() ?? '')
+                  ? null
+                  : 'Enter a valid email address.',
+            ),
+          ),
+          const SizedBox(height: 10),
+          style.fieldSurface(
+            TextFormField(
+              controller: _password,
+              enabled: !busy,
+              obscureText: _obscure,
+              autofillHints: const [AutofillHints.password],
+              onFieldSubmitted: (_) => _login(),
+              decoration: style
+                  .fieldDecoration('Password', Icons.lock_outline_rounded)
+                  .copyWith(
+                    suffixIcon: style.passwordToggle(
+                      obscured: _obscure,
+                      onPressed: () => setState(() => _obscure = !_obscure),
+                    ),
+                  ),
+              validator: (value) => value == null || value.isEmpty
+                  ? 'Enter your password.'
+                  : null,
+            ),
+          ),
+          if (widget.openAccess case final open?)
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: TextButton(
+                onPressed: busy ? null : () => open(context, false),
+                style: TextButton.styleFrom(foregroundColor: style.link),
+                child: const Text('Forgot password'),
+              ),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Text(
+                'Forgot your password? Contact your administrator.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: style.muted),
+              ),
+            ),
+          if (message != null) ...[
+            InfoBanner(message, warning: true),
+            const SizedBox(height: 12),
+          ],
+          AccountAccessButton(onPressed: busy ? null : _login),
+        ],
+      ),
+    ),
   );
 }

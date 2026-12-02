@@ -1,8 +1,12 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
-import 'admin_catalog.dart'
-    show facilityPaths, isToilet, namedOptions, taskCategory;
+import '../../../core/widgets/worker_calendar_dialog.dart';
+import 'admin_catalog.dart' show isToilet, namedOptions, taskCategory;
 import 'admin_data.dart';
+import 'admin_task_template_form.dart';
 import 'admin_widgets.dart';
 
 const _frequency = {'daily': 'Daily', 'weekly': 'Weekly', 'monthly': 'Monthly'};
@@ -28,36 +32,75 @@ Widget _timeFields(
   bool multiple = true,
 }) {
   final times = values['times'] as List<String?>;
+  void addTime() {
+    times.add(null);
+    refresh();
+  }
+
+  Future<void> pickTime(int index, String? time) async {
+    final parts = time?.split(':');
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: parts == null
+          ? const TimeOfDay(hour: 8, minute: 0)
+          : TimeOfDay(hour: int.parse(parts[0]), minute: int.parse(parts[1])),
+      initialEntryMode: TimePickerEntryMode.input,
+      helpText: 'Start time · Malaysia time',
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
+        child: Theme(
+          data: Theme.of(context).copyWith(
+            timePickerTheme: TimePickerThemeData(
+              backgroundColor: Colors.white,
+              elevation: 24,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(24),
+              ),
+              helpTextStyle: Theme.of(context).textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w700),
+              hourMinuteTextColor: WidgetStateColor.resolveWith(
+                (states) => states.contains(WidgetState.selected)
+                    ? Colors.white
+                    : Colors.black,
+              ),
+              hourMinuteColor: WidgetStateColor.resolveWith(
+                (states) => states.contains(WidgetState.selected)
+                    ? Colors.black
+                    : const Color(0xFFF1F3F6),
+              ),
+              dialHandColor: Colors.black,
+              cancelButtonStyle: AdminCommandButton.pickerStyle,
+              confirmButtonStyle: TextButton.styleFrom(
+                foregroundColor: Colors.white,
+                backgroundColor: Colors.black,
+              ),
+            ),
+          ),
+          child: child!,
+        ),
+      ),
+    );
+    if (picked != null && context.mounted) {
+      times[index] =
+          '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}:00';
+      refresh();
+    }
+  }
+
   return Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       const Text('Start times (Malaysia time)'),
       for (final (index, time) in times.indexed)
         Padding(
-          padding: const EdgeInsets.only(top: 6),
+          padding: const EdgeInsets.only(top: 12),
           child: Wrap(
             spacing: 6,
             children: [
-              OutlinedButton.icon(
-                onPressed: () async {
-                  final parts = time?.split(':');
-                  final picked = await showTimePicker(
-                    context: context,
-                    initialTime: parts == null
-                        ? const TimeOfDay(hour: 8, minute: 0)
-                        : TimeOfDay(
-                            hour: int.parse(parts[0]),
-                            minute: int.parse(parts[1]),
-                          ),
-                  );
-                  if (picked != null) {
-                    times[index] =
-                        '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}:00';
-                    refresh();
-                  }
-                },
-                icon: const Icon(Icons.schedule),
-                label: Text(_localTime(time)),
+              AdminCommandButton(
+                onPressed: () => pickTime(index, time),
+                icon: Icons.schedule,
+                label: _localTime(time),
               ),
               if (multiple && times.length > 1)
                 IconButton(
@@ -72,13 +115,87 @@ Widget _timeFields(
           ),
         ),
       if (multiple)
-        TextButton(
-          onPressed: () {
-            times.add(null);
-            refresh();
-          },
-          child: const Text('Add time'),
+        Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: AdminCommandButton(
+            label: 'Add time',
+            icon: Icons.add,
+            onPressed: addTime,
+          ),
         ),
+    ],
+  );
+}
+
+DateTime _dateOnly(DateTime date) =>
+    DateTime.utc(date.year, date.month, date.day);
+
+Future<DateTime?> _pickScheduleDate(
+  BuildContext context, {
+  required bool end,
+  required DateTime? selected,
+  DateTime? earliest,
+  bool Function(DateTime)? selectableDay,
+  String? help,
+}) async {
+  final firstDate = earliest ?? DateTime.utc(1900);
+  // Allow a first repeat even when the start is at the upper limit.
+  final lastDate = end ? DateTime.utc(2200, 1, 31) : DateTime.utc(2200);
+  DateTime local(DateTime date) => DateTime(date.year, date.month, date.day);
+  final picked = await showDialog<DateTime>(
+    context: context,
+    builder: (context) {
+      final theme = adminCatalogDialogTheme(context);
+      return DialogTheme(
+        data: theme,
+        child: WorkerCalendarDialog(
+          title: end ? 'Choose end date' : 'Choose start date',
+          today: local(adminToday()),
+          selected:
+              selected != null &&
+                  !_dateOnly(selected).isBefore(firstDate) &&
+                  !_dateOnly(selected).isAfter(lastDate)
+              ? local(selected)
+              : null,
+          initialDate: local(firstDate),
+          firstDate: local(firstDate),
+          lastDate: local(lastDate),
+          selectableDay: selectableDay == null
+              ? null
+              : (day) => selectableDay(_dateOnly(day)),
+          accentColor: Colors.black,
+          backgroundColor: theme.backgroundColor!,
+          footer: help == null ? null : Text(help),
+        ),
+      );
+    },
+  );
+  return picked == null ? null : _dateOnly(picked);
+}
+
+Widget _scheduleDateFields(
+  DateTime first,
+  DateTime? last,
+  ValueChanged<bool> choose, {
+  VoidCallback? clearEnd,
+}) {
+  final endLabel = clearEnd == null ? 'Ends on' : 'Ends on (optional)';
+  return Wrap(
+    spacing: 12,
+    runSpacing: 12,
+    children: [
+      AdminCommandButton(
+        label: 'Starts on · ${isoDate(first)}',
+        icon: Icons.event_outlined,
+        onPressed: () => choose(false),
+      ),
+      AdminCommandButton(
+        label: '$endLabel · ${last == null ? 'Choose date' : isoDate(last)}',
+        icon: Icons.event_outlined,
+        onPressed: () => choose(true),
+      ),
+      if (clearEnd != null && last != null)
+        AdminCommandButton(label: 'Clear end date', onPressed: clearEnd),
     ],
   );
 }
@@ -88,10 +205,12 @@ class AdminFacilitySchedules extends StatefulWidget {
     super.key,
     required this.data,
     required this.facility,
+    required this.facilityPath,
     required this.back,
   });
   final AdminData data;
   final AdminRow facility;
+  final String facilityPath;
   final VoidCallback back;
 
   @override
@@ -102,18 +221,19 @@ class _AdminFacilitySchedulesState extends State<AdminFacilitySchedules> {
   AdminData get data => widget.data;
   AdminRow get facility => widget.facility;
   late var listing = load();
+  bool assigning = false;
 
   Future<(List<AdminRow>, List<AdminRow>)> load() async {
     final rows = await Future.wait([
       data
           .table('preventive_task_plan')
           .select(
-            'is_active,preventive_task_definition(id,title,is_active),preventive_schedule(id,frequency,starts_on,ends_on,local_time,is_active)',
+            'is_active,preventive_task_definition(id,title,is_active),preventive_schedule(id,frequency,starts_on,ends_on,local_time,is_active,fixed_monthly_interval)',
           )
           .eq('facility_id', facility['id']),
       data
           .table('preventive_task_definition')
-          .select('id,title')
+          .select(taskFields)
           .eq('is_active', true)
           .order('title', ascending: true),
     ]);
@@ -133,64 +253,85 @@ class _AdminFacilitySchedulesState extends State<AdminFacilitySchedules> {
             '${b['template']['title']} ${b['local_time']}',
           ),
         );
-    return (slots, rows[1]);
+    return (
+      slots,
+      [
+        for (final template in rows[1])
+          if (template['is_active'] == true &&
+              (taskCategory(template) != 'Toilet Cleaning' ||
+                  isToilet(facility)))
+            template,
+      ],
+    );
   }
 
   void reload() {
     final next = load();
     setState(() {
+      assigning = false;
       listing = next;
     });
   }
 
-  Future<void> edit(List<AdminRow> templates, [AdminRow? slot]) async {
+  Future<void> edit(AdminRow slot) async {
     final saved = await adminForm(
       context,
-      slot == null ? 'Assign task template' : 'Edit schedule time',
+      'Edit schedule time',
       {
-        'frequency': slot?['frequency'] ?? 'daily',
-        'first': slot == null
-            ? adminToday()
-            : DateTime.parse(slot['starts_on'] as String),
-        'last': slot?['ends_on'] == null
+        'frequency': slot['frequency'],
+        'first': DateTime.parse(slot['starts_on'] as String),
+        'last': slot['ends_on'] == null
             ? null
-            : DateTime.parse(slot!['ends_on'] as String),
-        'times': <String?>[slot?['local_time'] as String?],
+            : DateTime.parse(slot['ends_on'] as String),
+        'times': <String?>[slot['local_time'] as String?],
       },
       (values, refresh) => [
-        if (slot == null)
+        const SizedBox(height: 10),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Text(slot['template']['title'] as String),
+        ),
+        AdminPanel('Dates and times', [
           adminSelect(
             values,
-            'template',
-            'Task template',
-            namedOptions(templates, name: 'title'),
+            'frequency',
+            'Repeat',
+            _frequency,
             refresh,
             required: true,
-          )
-        else
-          Text(slot['template']['title'] as String),
-        adminSelect(
-          values,
-          'frequency',
-          'Repeat',
-          _frequency,
-          refresh,
-          required: true,
-        ),
-        adminDate(context, values, 'first', 'Starts on', refresh),
-        adminDate(
-          context,
-          values,
-          'last',
-          'Ends on (optional)',
-          refresh,
-          clearable: true,
-        ),
-        if (values['frequency'] == 'weekly')
-          const Text('Repeats on the weekday of the start date.'),
-        if (values['frequency'] == 'monthly')
-          const Text('Repeats on the day of the month of the start date.'),
-        _timeFields(context, values, refresh, multiple: slot == null),
+          ),
+          if (values['frequency'] != 'daily') ...[
+            Text(switch (values['frequency']) {
+              'weekly' => 'Repeats on the weekday of the start date.',
+              'monthly' when slot['fixed_monthly_interval'] == true =>
+                'Repeats every 30 days from the start date.',
+              _ => 'Repeats on the day of the month of the start date.',
+            }),
+            const SizedBox(height: 12),
+          ],
+          _scheduleDateFields(
+            values['first'] as DateTime,
+            values['last'] as DateTime?,
+            (end) async {
+              final key = end ? 'last' : 'first';
+              final picked = await _pickScheduleDate(
+                context,
+                end: end,
+                selected: values[key] as DateTime?,
+                earliest: end ? _dateOnly(values['first'] as DateTime) : null,
+              );
+              if (picked == null || !mounted) return;
+              values[key] = picked;
+              refresh();
+            },
+            clearEnd: () {
+              values['last'] = null;
+              refresh();
+            },
+          ),
+          const SizedBox(height: 16),
+          _timeFields(context, values, refresh, multiple: false),
+        ]),
       ],
       (values) async {
         final first = values['first'] as DateTime;
@@ -204,16 +345,18 @@ class _AdminFacilitySchedulesState extends State<AdminFacilitySchedules> {
           'save_preventive_facility_schedule',
           params: {
             'target_facility': facility['id'],
-            'target_template': slot?['template']['id'] ?? values['template'],
+            'target_template': slot['template']['id'],
             'repeat_frequency': values['frequency'],
             'first_date': isoDate(first),
             'last_date': last == null ? null : isoDate(last),
             'times': _times(values),
-            'replaced_schedule': slot?['id'],
+            'replaced_schedule': slot['id'],
           },
         );
       },
       action: 'Save schedule',
+      dialogTheme: adminCatalogDialogTheme(context),
+      useCommandButton: true,
     );
     if (saved && mounted) {
       reload();
@@ -222,11 +365,10 @@ class _AdminFacilitySchedulesState extends State<AdminFacilitySchedules> {
   }
 
   Future<void> _deactivateRecord(AdminRow slot) async {
-    final saved = await adminConfirm(
+    final saved = await adminDeactivate(
       context,
       'Deactivate schedule time?',
       '${slot['template']['title']} at ${_localTime(slot['local_time'])} will stop recurring. Existing work orders will be kept.',
-      'Deactivate',
       () => data.write(
         data
             .table('preventive_schedule')
@@ -245,9 +387,17 @@ class _AdminFacilitySchedulesState extends State<AdminFacilitySchedules> {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      adminBackAction('Facilities', widget.back),
+      if (!assigning) adminBackAction('Facilities', widget.back),
       AdminLoad(listing, (result) {
         final (slots, templates) = result;
+        if (assigning) {
+          return AdminRangeSchedule.forFacility(
+            data: data,
+            location: (id: facility['id'] as String, path: widget.facilityPath),
+            templates: templates,
+            back: reload,
+          );
+        }
         final active = facility['effective_active'] == true;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -256,11 +406,12 @@ class _AdminFacilitySchedulesState extends State<AdminFacilitySchedules> {
               '${facility['name']} schedules',
               subtitle: 'Malaysia time',
               actions: [
-                FilledButton(
+                AdminCommandButton(
+                  label: 'Assign task template',
+                  icon: Icons.event_available_outlined,
                   onPressed: active && templates.isNotEmpty
-                      ? () => edit(templates)
+                      ? () => setState(() => assigning = true)
                       : null,
-                  child: const Text('Assign task template'),
                 ),
               ],
             ),
@@ -269,7 +420,9 @@ class _AdminFacilitySchedulesState extends State<AdminFacilitySchedules> {
                 'Activate the facility and its parent locations to add schedules.',
               ),
             if (active && templates.isEmpty)
-              const Text('Create an active task template first.'),
+              const Text(
+                'No active task templates are available for this location.',
+              ),
             AdminTable(
               ['Task template', 'Repeats', 'Time', 'Starts', 'Ends', 'Actions'],
               [
@@ -284,9 +437,7 @@ class _AdminFacilitySchedulesState extends State<AdminFacilitySchedules> {
                     adminCell(slot['ends_on']),
                     adminCommandRow([
                       if (active && slot['template']['is_active'] == true)
-                        AdminCommandButton.edit(
-                          onPressed: () => edit(templates, slot),
-                        ),
+                        AdminCommandButton.edit(onPressed: () => edit(slot)),
                       AdminCommandButton.deactivate(
                         onPressed: () => _deactivateRecord(slot),
                       ),
@@ -307,11 +458,23 @@ class AdminRangeSchedule extends StatefulWidget {
   const AdminRangeSchedule({
     super.key,
     required this.data,
-    required this.template,
+    required AdminRow this.template,
     required this.back,
-  });
+  }) : location = null,
+       templates = const [];
+
+  const AdminRangeSchedule.forFacility({
+    super.key,
+    required this.data,
+    required ({String id, String path}) this.location,
+    required this.templates,
+    required this.back,
+  }) : template = null;
+
   final AdminData data;
-  final AdminRow template;
+  final AdminRow? template;
+  final ({String id, String path})? location;
+  final List<AdminRow> templates;
   final VoidCallback back;
 
   @override
@@ -319,111 +482,328 @@ class AdminRangeSchedule extends StatefulWidget {
 }
 
 class _AdminRangeScheduleState extends State<AdminRangeSchedule> {
+  static const _locationPageSize = 50;
+
   AdminData get data => widget.data;
-  AdminRow get template => widget.template;
-  late var facilities = data.facilities();
+  late final templates = {
+    for (final template in widget.templates) template['id'] as String: template,
+  };
+  AdminRow? get template => widget.template ?? templates[values['template']];
+  late Future<ScheduleLocationPage> locations = _loadLocations();
+  int locationPage = 0;
+  String appliedSearch = '';
+  Timer? searchDebounce;
+  bool selectingAll = false;
+  bool topLevelOnly = false;
+  bool groupedPatrol = false;
   AdminRow? parameters, draft;
   int? approved;
+  String? approvedPatrolPlan;
 
   final _form = GlobalKey<FormState>();
   late final values = <String, dynamic>{
     'first': adminToday(),
     'frequency': 'daily',
-    'work_minutes': template['duration_minutes'],
+    'work_minutes': widget.template?['duration_minutes'],
     'times': <String?>[null],
     'building': '',
   };
-  final selected = <String>{};
+  final selected = <String, ({String path, bool topLevel})>{};
+  final _checklistDrafts = <String, List<AdminChecklistStep>>{};
   bool busy = false;
   String? error;
 
-  List<Widget> fields(List<AdminRow> rows, Map<String, String> paths) {
-    void refresh() => setState(() {});
-    final toilets = taskCategory(template) == 'Toilet Cleaning';
-    final available = {
-      for (final row in rows)
-        if (row['effective_active'] == true && (!toilets || isToilet(row)))
-          row['id'] as String: paths[row['id']]!,
-    };
-    final ordered = available.keys.toList()
-      ..sort((a, b) => available[a]!.compareTo(available[b]!));
-    final buildings =
-        available.values.map((path) => path.split(' / ').first).toSet().toList()
-          ..sort();
-    final search = fieldText(values, 'search').toLowerCase();
-    final building = fieldText(values, 'building');
-    final matched = ordered.where((id) {
-      final name = available[id]!;
-      return (building.isEmpty || name.split(' / ').first == building) &&
-          name.toLowerCase().contains(search);
-    }).toList();
-    final count = matched.where(selected.contains).length;
-    return [
-      Text(toilets ? 'Toilets to clean' : 'Facilities'),
-      TextFormField(
-        initialValue: fieldText(values, 'search'),
-        decoration: const InputDecoration(
-          labelText: 'Search by building, floor or room',
+  List<String> _templateChecklist(AdminRow task) =>
+      (task['checklist'] as List? ?? const []).cast<String>();
+
+  List<AdminChecklistStep> _checklistFor(AdminRow task) =>
+      _checklistDrafts.putIfAbsent(
+        task['id'] as String,
+        () => [
+          for (final item in _templateChecklist(task)) AdminChecklistStep(item),
+        ],
+      );
+
+  String _reviewEndpoint(AdminRow input) => groupedPatrol
+      ? 'review_security_patrol_route'
+      : input.containsKey('checklist_override')
+      ? 'review_preventive_range_with_checklist'
+      : 'review_preventive_range';
+
+  bool get _toiletsOnly => taskCategory(widget.template!) == 'Toilet Cleaning';
+  bool get _canGroupPatrol {
+    final task = widget.template;
+    return task != null &&
+        (taskCategory(task).trim().toLowerCase() == 'security patrol' ||
+            (task['title'] as String).trim().toLowerCase() ==
+                'security patrol');
+  }
+
+  String get _building => fieldText(values, 'building');
+  String get _locationSearch => fieldText(values, 'search');
+
+  Iterable<MapEntry<String, ({String path, bool topLevel})>>
+  get _eligibleSelections =>
+      selected.entries.where((entry) => !topLevelOnly || entry.value.topLevel);
+
+  ({String path, bool topLevel}) _locationSelection(AdminRow row) =>
+      (path: row['path'] as String, topLevel: row['is_top_level'] == true);
+
+  Future<ScheduleLocationPage> _loadLocations() => data.scheduleLocations(
+    search: appliedSearch,
+    building: _building,
+    toiletsOnly: _toiletsOnly,
+    page: locationPage,
+    topLevelOnly: topLevelOnly,
+  );
+
+  void _showLocationPage(int page) {
+    searchDebounce?.cancel();
+    setState(() {
+      appliedSearch = _locationSearch;
+      locationPage = page;
+      locations = _loadLocations();
+    });
+  }
+
+  void _searchLocations(String value) {
+    searchDebounce?.cancel();
+    setState(() => values['search'] = value);
+    searchDebounce = Timer(
+      const Duration(milliseconds: 300),
+      () => _showLocationPage(0),
+    );
+  }
+
+  Future<void> _toggleAllLocations() async {
+    if (selectingAll) return;
+    final filter = (appliedSearch, _building, topLevelOnly);
+    setState(() => selectingAll = true);
+    try {
+      final matches = await data.allScheduleLocations(
+        search: filter.$1,
+        building: filter.$2,
+        toiletsOnly: _toiletsOnly,
+        topLevelOnly: filter.$3,
+      );
+      if (!mounted || filter != (_locationSearch, _building, topLevelOnly)) {
+        return;
+      }
+      final matching = {
+        for (final row in matches) row['id'] as String: _locationSelection(row),
+      };
+      setState(() {
+        if (matching.keys.every(selected.containsKey)) {
+          matching.keys.forEach(selected.remove);
+        } else {
+          selected.addAll(matching);
+        }
+      });
+    } catch (error) {
+      if (mounted) adminMessage(context, adminError(error));
+    } finally {
+      if (mounted) setState(() => selectingAll = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    searchDebounce?.cancel();
+    super.dispose();
+  }
+
+  DateTime get _first => values['first'] as DateTime;
+  DateTime? get _last => values['last'] as DateTime?;
+
+  int get _repeatDays => switch ((groupedPatrol, values['frequency'])) {
+    (false, 'weekly') => 7,
+    (false, 'monthly') => 30,
+    _ => 1,
+  };
+
+  String? get _repeatHelp => _repeatDays == 1
+      ? null
+      : 'Repeats every $_repeatDays days. Choose an end date on a repeat day.';
+
+  bool _validEnd(DateTime date) {
+    final days = date.difference(_first).inDays;
+    if (_repeatDays == 1) return days >= 0;
+    return days >= _repeatDays && days % _repeatDays == 0;
+  }
+
+  void _refreshDates() => setState(() {
+    if (_last case final last? when !_validEnd(last)) values['last'] = null;
+    error = null;
+  });
+
+  DateTime get _earliestEnd =>
+      _first.add(Duration(days: _repeatDays == 1 ? 0 : _repeatDays));
+
+  Future<void> _chooseDate({required bool end}) async {
+    final picked = await _pickScheduleDate(
+      context,
+      end: end,
+      selected: end ? _last : _first,
+      earliest: end ? _earliestEnd : null,
+      selectableDay: end ? _validEnd : null,
+      help: end ? _repeatHelp : null,
+    );
+    if (picked == null || !mounted) return;
+    values[end ? 'last' : 'first'] = picked;
+    _refreshDates();
+  }
+
+  Widget _locations() => FutureBuilder<ScheduleLocationPage>(
+    future: locations,
+    builder: (context, snapshot) {
+      final waiting =
+          snapshot.connectionState != ConnectionState.done ||
+          appliedSearch != _locationSearch;
+      final result = waiting ? null : snapshot.data;
+      final rows = result?.rows ?? const <AdminRow>[];
+      final total = result?.total ?? 0;
+      final term = appliedSearch.toLowerCase();
+      final building = _building;
+      final eligibleSelections = _eligibleSelections.toList();
+      final selectedMatches = eligibleSelections.where((entry) {
+        final path = entry.value.path;
+        return (building.isEmpty ||
+                path == building ||
+                path.startsWith('$building / ')) &&
+            path.toLowerCase().contains(term);
+      }).length;
+      final bool? allSelected = selectedMatches == 0
+          ? false
+          : selectedMatches == total
+          ? true
+          : null;
+
+      return AdminPanel(_toiletsOnly ? 'Toilets to clean' : 'Facilities', [
+        TextFormField(
+          initialValue: _locationSearch,
+          decoration: const InputDecoration(
+            labelText: 'Search by building, floor or room',
+          ),
+          onChanged: _searchLocations,
         ),
-        onChanged: (value) {
-          values['search'] = value;
-          refresh();
-        },
-      ),
-      const SizedBox(height: 8),
-      adminSelect(values, 'building', 'Building or site', {
-        '': 'All locations',
-        for (final name in buildings) name: name,
-      }, refresh),
-      CheckboxListTile(
-        title: const Text('Select all results'),
-        contentPadding: EdgeInsets.zero,
-        controlAffinity: ListTileControlAffinity.leading,
-        tristate: true,
-        value: count == 0
-            ? false
-            : count == matched.length
-            ? true
-            : null,
-        onChanged: matched.isEmpty
-            ? null
-            : (_) {
-                if (count == matched.length) {
-                  selected.removeAll(matched);
-                } else {
-                  selected.addAll(matched);
-                }
-                refresh();
-              },
-      ),
-      Text('${matched.length} shown · ${selected.length} selected'),
-      SizedBox(
-        height: 185,
-        child: ListView(
-          primary: false,
-          children: [
-            for (final id in matched)
-              CheckboxListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                controlAffinity: ListTileControlAffinity.leading,
-                title: Text(available[id]!),
-                value: selected.contains(id),
-                onChanged: (checked) {
-                  if (checked == true) {
-                    selected.add(id);
-                  } else {
-                    selected.remove(id);
-                  }
-                  refresh();
+        const SizedBox(height: 14),
+        adminSelect(values, 'building', 'Building or site', {
+          '': 'All locations',
+          for (final name in snapshot.data?.buildings ?? const <String>[])
+            name: name,
+        }, () => _showLocationPage(0)),
+        if (!_toiletsOnly)
+          CheckboxListTile(
+            title: const Text('Top-level facilities only'),
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            value: topLevelOnly,
+            onChanged: selectingAll
+                ? null
+                : (checked) {
+                    topLevelOnly = checked == true;
+                    _showLocationPage(0);
+                  },
+          ),
+        if (_canGroupPatrol)
+          CheckboxListTile(
+            title: const Text('Schedule as one Security Patrol route'),
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            value: groupedPatrol,
+            onChanged: (checked) {
+              groupedPatrol = checked == true;
+              _refreshDates();
+            },
+          ),
+        CheckboxListTile(
+          title: const Text('Select all results'),
+          contentPadding: EdgeInsets.zero,
+          controlAffinity: ListTileControlAffinity.leading,
+          tristate: true,
+          value: allSelected,
+          onChanged: total == 0 || selectingAll
+              ? null
+              : (_) => _toggleAllLocations(),
+        ),
+        if (waiting || selectingAll) const LinearProgressIndicator(),
+        if (!waiting && snapshot.hasError) ...[
+          Text(adminError(snapshot.error!)),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: () => _showLocationPage(locationPage),
+              child: const Text('Retry'),
+            ),
+          ),
+        ],
+        if (result != null) ...[
+          Text(
+            '${rows.length} of $total results · ${eligibleSelections.length} selected',
+          ),
+          const SizedBox(height: 8),
+          if (rows.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Text('No facilities match these filters.'),
+            )
+          else
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 200),
+              child: ListView.builder(
+                itemCount: rows.length,
+                padding: EdgeInsets.zero,
+                shrinkWrap: true,
+                primary: false,
+                itemBuilder: (context, index) {
+                  final row = rows[index];
+                  final id = row['id'] as String;
+                  final path = row['path'] as String;
+                  return CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    title: Text(path),
+                    value: selected.containsKey(id),
+                    onChanged: selectingAll
+                        ? null
+                        : (checked) => setState(() {
+                            if (checked == true) {
+                              selected[id] = _locationSelection(row);
+                            } else {
+                              selected.remove(id);
+                            }
+                          }),
+                  );
                 },
               ),
-          ],
-        ),
-      ),
-      adminSelect(values, 'frequency', 'Repeat', _frequency, refresh),
-      adminDate(context, values, 'first', 'Starts on', refresh),
-      adminDate(context, values, 'last', 'Ends on', refresh),
+            ),
+          if (locationPage > 0 || total > _locationPageSize)
+            AdminPager(
+              page: locationPage,
+              next: (locationPage + 1) * _locationPageSize < total,
+              change: _showLocationPage,
+            ),
+        ],
+      ]);
+    },
+  );
+
+  Widget _timing() => AdminPanel('Dates and times', [
+    if (groupedPatrol) ...[
+      const Text('Hourly · 60 minutes per round · 11 rounds per day'),
+      const SizedBox(height: 8),
+      const Text('08:00–12:00 and 13:00–20:00 · Malaysia time'),
+      const SizedBox(height: 16),
+      _scheduleDateFields(_first, _last, (end) => _chooseDate(end: end)),
+    ] else ...[
+      adminSelect(values, 'frequency', 'Repeat', _frequency, _refreshDates),
+      if (_repeatHelp case final help?) ...[
+        Text(help),
+        const SizedBox(height: 12),
+      ],
+      _scheduleDateFields(_first, _last, (end) => _chooseDate(end: end)),
+      const SizedBox(height: 16),
       adminText(
         values,
         'work_minutes',
@@ -432,42 +812,56 @@ class _AdminRangeScheduleState extends State<AdminRangeSchedule> {
         minimumNumber: 1,
         maximumNumber: 720,
       ),
-      _timeFields(context, values, refresh),
-      const Text(
-        'Tasks can be staggered after each start time to fit available shifts.',
-      ),
-    ];
-  }
+      _timeFields(context, values, () => setState(() {})),
+    ],
+  ]);
 
   Future<void> generate() async {
-    if (busy || !_form.currentState!.validate()) return;
+    final task = template;
+    if (busy ||
+        selectingAll ||
+        task == null ||
+        !_form.currentState!.validate()) {
+      return;
+    }
     FocusScope.of(context).unfocus();
     setState(() {
       busy = true;
       error = null;
     });
     try {
-      if (selected.isEmpty) {
+      final targets = switch (widget.location) {
+        final location? => [location.id],
+        null => _eligibleSelections.map((entry) => entry.key).toList(),
+      };
+      if (targets.isEmpty) {
         throw const FormatException('Select at least one location.');
       }
-      final first = values['first'] as DateTime;
-      final last = values['last'] as DateTime?;
-      if (last == null || last.isBefore(first)) {
-        throw const FormatException(
-          'Choose an end date on or after the start date.',
+      final last = _last;
+      if (last == null || !_validEnd(last)) {
+        throw FormatException(
+          _repeatHelp ?? 'Choose an end date on or after the start date.',
         );
       }
+      final checklist = widget.location == null
+          ? null
+          : [for (final step in _checklistFor(task)) step.text.trim()];
       final input = {
-        'target_facilities': selected.toList(),
-        'target_template': template['id'],
-        'repeat_frequency': values['frequency'],
-        'first_date': isoDate(first),
+        'target_facilities': targets,
+        'target_template': task['id'],
+        'first_date': isoDate(_first),
         'last_date': isoDate(last),
-        'times': _times(values),
-        'work_minutes': int.parse(fieldText(values, 'work_minutes')),
+        if (!groupedPatrol) ...{
+          'repeat_frequency': values['frequency'],
+          'times': _times(values),
+          'work_minutes': int.parse(fieldText(values, 'work_minutes')),
+        },
+        if (checklist != null &&
+            !listEquals(checklist, _templateChecklist(task)))
+          'checklist_override': checklist,
       };
       final result = await data.client.rpc(
-        'review_preventive_range',
+        _reviewEndpoint(input),
         params: input,
       ) as AdminRow;
       if (mounted) {
@@ -475,6 +869,7 @@ class _AdminRangeScheduleState extends State<AdminRangeSchedule> {
           draft = result;
           parameters = input;
           approved = null;
+          approvedPatrolPlan = null;
         });
         Scrollable.maybeOf(context)?.position.jumpTo(0);
       }
@@ -485,122 +880,211 @@ class _AdminRangeScheduleState extends State<AdminRangeSchedule> {
     }
   }
 
-  Widget scheduleForm(List<AdminRow> rows, Map<String, String> paths) =>
-      ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 760),
-        child: Card(
-          color: Colors.white,
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Form(
-              key: _form,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  IgnorePointer(
-                    ignoring: busy,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: fields(rows, paths),
-                    ),
+  Widget _schedulePanels(AdminRow task) {
+    const gap = 20.0;
+    final timing = KeyedSubtree(key: ValueKey(task['id']), child: _timing());
+    if (widget.location != null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: gap,
+        children: [
+          AdminChecklistEditor(
+            key: ValueKey(('checklist', task['id'])),
+            title: 'Checklist',
+            steps: _checklistFor(task),
+            refresh: () => setState(() {}),
+          ),
+          timing,
+        ],
+      );
+    }
+
+    final locations = _locations();
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final sideBySide = width >= 880;
+        final locationsWidth = sideBySide ? (width - gap) * .55 : width;
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: [
+            SizedBox(width: locationsWidth, child: locations),
+            SizedBox(
+              width: sideBySide ? width - gap - locationsWidth : width,
+              child: timing,
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget scheduleForm() => ConstrainedBox(
+    constraints: BoxConstraints(
+      maxWidth: widget.location == null ? double.infinity : 760,
+    ),
+    child: Form(
+      key: _form,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          IgnorePointer(
+            ignoring: busy,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (widget.location != null)
+                  adminSelect(
+                    values,
+                    'template',
+                    'Task template',
+                    namedOptions(widget.templates, name: 'title'),
+                    () => setState(() {
+                      values['work_minutes'] = template?['duration_minutes'];
+                      error = null;
+                    }),
+                    required: true,
                   ),
-                  if (error case final message?)
-                    Text(
-                      message,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    ),
-                  const SizedBox(height: 16),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: FilledButton(
-                      onPressed: busy ? null : generate,
-                      child: Text(busy ? 'Generating…' : 'Auto Schedule'),
-                    ),
-                  ),
-                ],
-              ),
+                if (template case final task?) _schedulePanels(task),
+              ],
             ),
           ),
+          if (error case final message?)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(
+                message,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+          const SizedBox(height: 16),
+          Align(
+            alignment: Alignment.centerRight,
+            child: AdminCommandButton(
+              onPressed: busy || selectingAll || template == null
+                  ? null
+                  : generate,
+              icon: Icons.auto_awesome_outlined,
+              label: busy ? 'Generating…' : 'Auto Schedule',
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _content() {
+    final input = parameters;
+    final result = draft;
+    final location = widget.location;
+    final checklist = input?['checklist_override'] as List<String>?;
+    final routeLocations = <String>[
+      if (groupedPatrol && input != null)
+        for (final id in (input['target_facilities'] as List).cast<String>())
+          if (selected[id] case final facility?) facility.path,
+    ]..sort();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        AdminHeading(
+          input != null
+              ? 'Review auto schedule'
+              : location != null
+              ? 'Assign task template'
+              : 'Schedule task',
+          subtitle: [
+            if (input != null || location == null) template!['title'] as String,
+            if (location != null) location.path,
+          ].join(' · '),
+          actions: [
+            if (input != null)
+              OutlinedButton(
+                onPressed: () => setState(() {
+                  parameters = null;
+                  draft = null;
+                  approved = null;
+                  approvedPatrolPlan = null;
+                }),
+                child: const Text('Edit schedule'),
+              ),
+          ],
         ),
-      );
+        if (input == null) scheduleForm(),
+        if (input != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              '${input['first_date']} to ${input['last_date']} · Malaysia time',
+            ),
+          ),
+        if (input != null && location != null && approved == null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: AdminTaskChecklist(
+              items: checklist ?? _templateChecklist(template!),
+            ),
+          ),
+        if (routeLocations.isNotEmpty && approved == null)
+          ExpansionTile(
+            title: Text('Route locations · ${routeLocations.length} selected'),
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(routeLocations.join(', ')),
+              ),
+            ],
+          ),
+        if (result != null && approved == null)
+          _ScheduleDraft(
+            key: ObjectKey(result),
+            draft: result,
+            location: (row) =>
+                location?.path ?? selected[row['facility_id']]?.path,
+            approve: (reviewed, verified) async {
+              final value = await data.client.rpc(
+                _reviewEndpoint(input!),
+                params: {
+                  ...input,
+                  'reviewed': checklist == null
+                      ? reviewed
+                      : {'rows': reviewed, 'checklist': checklist},
+                  'verified': verified,
+                },
+              );
+              if (!groupedPatrol) return value as int;
+              final result = value as AdminRow;
+              approvedPatrolPlan = result['plan_id'] as String?;
+              return result['approved'] as int;
+            },
+            published: (count) => setState(() => approved = count),
+          ),
+        if (approved case final count?) ...[
+          Text('$count assignments approved.'),
+          _ScheduledTasks(
+            data: data,
+            first: DateTime.parse(input!['first_date'] as String),
+            last: DateTime.parse(input['last_date'] as String),
+            template: input['target_template'] as String,
+            facilities: groupedPatrol
+                ? null
+                : (input['target_facilities'] as List).cast<String>(),
+            patrolPlan: approvedPatrolPlan,
+          ),
+        ],
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      adminBackAction('Task templates', widget.back),
-      AdminLoad(
-        facilities,
-        (rows) {
-          final paths = facilityPaths(rows);
-          final input = parameters;
-          final result = draft;
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              AdminHeading(
-                input == null ? 'Schedule task' : 'Review auto schedule',
-                subtitle: template['title'] as String,
-                actions: [
-                  if (input != null)
-                    OutlinedButton(
-                      onPressed: () => setState(() {
-                        parameters = null;
-                        draft = null;
-                        approved = null;
-                      }),
-                      child: const Text('Edit schedule'),
-                    ),
-                ],
-              ),
-              if (input == null) scheduleForm(rows, paths),
-              if (input != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Text(
-                    '${input['first_date']} to ${input['last_date']} · Malaysia time',
-                  ),
-                ),
-              if (result != null && approved == null)
-                _ScheduleDraft(
-                  key: ObjectKey(result),
-                  draft: result,
-                  location: (row) => paths[row['facility_id']],
-                  approve: (reviewed, verified) => data.client
-                      .rpc(
-                        'review_preventive_range',
-                        params: {
-                          ...input!,
-                          'reviewed': reviewed,
-                          'verified': verified,
-                        },
-                      )
-                      .then((value) => value as int),
-                  published: (count) => setState(() => approved = count),
-                ),
-              if (approved case final count?) ...[
-                Text('$count assignments approved.'),
-                _ScheduledTasks(
-                  data: data,
-                  first: DateTime.parse(input!['first_date'] as String),
-                  last: DateTime.parse(input['last_date'] as String),
-                  template: input['target_template'] as String,
-                  facilities: (input['target_facilities'] as List)
-                      .cast<String>(),
-                ),
-              ],
-            ],
-          );
-        },
-        retry: () {
-          final next = data.facilities();
-          setState(() {
-            facilities = next;
-          });
-        },
+      adminBackAction(
+        widget.location == null ? 'Task templates' : 'Facility schedules',
+        widget.back,
       ),
+      _content(),
     ],
   );
 }
@@ -612,12 +1096,14 @@ class _ScheduledTasks extends StatefulWidget {
     this.last,
     this.template,
     this.facilities,
+    this.patrolPlan,
   });
   final AdminData data;
   final DateTime first;
   final DateTime? last;
   final String? template;
   final List<String>? facilities;
+  final String? patrolPlan;
 
   @override
   State<_ScheduledTasks> createState() => _ScheduledTasksState();
@@ -645,6 +1131,9 @@ class _ScheduledTasksState extends State<_ScheduledTasks> {
       }
       if (widget.facilities case final ids?) {
         query = query.inFilter('preventive_task_plan.facility_id', ids);
+      }
+      if (widget.patrolPlan case final plan?) {
+        query = query.eq('plan_id', plan);
       }
       return query
           .order('scheduled_for', ascending: true)
@@ -689,7 +1178,11 @@ class _ScheduledTasksState extends State<_ScheduledTasks> {
                   [
                     adminCell(isoDate(adminDay(row['scheduled_for']))),
                     adminCell(row['title']),
-                    adminCell(orderLocation(row)),
+                    adminCell(
+                      widget.patrolPlan != null
+                          ? 'Patrol route (${adminRows(row['preventive_work_order_target']).length} facilities)'
+                          : orderLocation(row),
+                    ),
                     adminCell(scheduleTime(row)),
                     adminCell(
                       row['worker_id'] == null

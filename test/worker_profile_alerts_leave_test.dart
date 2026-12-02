@@ -125,10 +125,16 @@ void main() {
         find.byType(TextFormField).at(1),
         TestAccounts.password,
       );
-      await tester.tap(find.text('Sign in'));
+      await tester.tap(find.text('Login'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Use dark appearance'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('My tasks'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Notifications'));
       await tester.pumpAndSettle();
+      final inbox = find.widgetWithText(AppBar, 'Notifications');
+      expect(Theme.of(tester.element(inbox)).brightness, Brightness.dark);
       expect(find.text('Task approved'), findsOneWidget);
       expect(find.text('Test Administrator'), findsOneWidget);
       final message = find.text('Toilet Cleaning was approved.');
@@ -147,13 +153,19 @@ void main() {
       await tester.tap(find.text('Task approved'));
       await tester.pumpAndSettle();
       expect(alerts.read, true);
-      expect(find.text('Notification'), findsOneWidget);
+      final detail = find.text('Notification');
+      expect(detail, findsOneWidget);
+      expect(Theme.of(tester.element(detail)).brightness, Brightness.dark);
       expect(
         tester.widget<SelectableText>(find.byType(SelectableText)).data,
         'Toilet Cleaning was approved.',
       );
+      await tester.tap(find.byTooltip('Use light appearance'));
+      await tester.pumpAndSettle();
+      expect(Theme.of(tester.element(detail)).brightness, Brightness.light);
       await tester.pageBack();
       await tester.pumpAndSettle();
+      expect(Theme.of(tester.element(inbox)).brightness, Brightness.light);
       for (final text in notificationText) {
         expect(tester.widget<Text>(text).style?.fontWeight, FontWeight.w400);
       }
@@ -163,27 +175,45 @@ void main() {
       expect(find.text('Notification'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      final myTasks = find.text('My work orders');
+      expect(Theme.of(tester.element(myTasks)).brightness, Brightness.light);
 
       await tester.tap(find.text('Profile'));
       await tester.pumpAndSettle();
+      final profile = find.text('My profile');
+      expect(Theme.of(tester.element(profile)).brightness, Brightness.light);
+      await tester.tap(find.byTooltip('Use dark appearance'));
+      await tester.pumpAndSettle();
+      expect(Theme.of(tester.element(profile)).brightness, Brightness.dark);
       expect(find.byType(TextFormField), findsNothing);
       expect(find.text('Date availability'), findsNothing);
       expect(find.text('Active'), findsOneWidget);
       await tester.ensureVisible(find.text('Update Profile'));
       await tester.tap(find.text('Update Profile'));
       await tester.pumpAndSettle();
+      final editProfile = find.text('Edit profile');
+      expect(Theme.of(tester.element(editProfile)).brightness, Brightness.dark);
       expect(find.text('Choose profile photo'), findsOneWidget);
       await tester.enterText(
         find.byType(TextFormField).at(0),
         'Updated Worker',
       );
       await tester.enterText(find.byType(TextFormField).at(1), '0123456789');
+      await tester.tap(find.byTooltip('Use light appearance'));
+      await tester.pumpAndSettle();
+      expect(
+        Theme.of(tester.element(editProfile)).brightness,
+        Brightness.light,
+      );
       await tester.ensureVisible(find.text('Update Profile'));
       await tester.tap(find.text('Update Profile'));
       await tester.pumpAndSettle();
       expect(accounts.profile.name, 'Updated Worker');
       expect(accounts.profile.phone, '0123456789');
       expect(find.byType(TextFormField), findsNothing);
+      expect(Theme.of(tester.element(profile)).brightness, Brightness.light);
 
       await tester.scrollUntilVisible(find.text('Apply for leave'), 160);
       await tester.tap(find.text('Apply for leave'));

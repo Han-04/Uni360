@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/neomorphic_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/curved_back_button.dart';
@@ -42,41 +43,44 @@ class WorkerLeaveEntry extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 14),
-    child: SurfaceCard(
-      padding: const EdgeInsets.all(6),
-      child: Column(
-        children: [
-          ListTile(
-            leading: const Icon(
-              Icons.event_busy_outlined,
-              color: WorkerColors.blue,
+  Widget build(BuildContext context) {
+    final palette = NeomorphicPalette(
+      Theme.of(context).brightness == Brightness.dark,
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: NeomorphicPanel(
+        palette: palette,
+        padding: const EdgeInsets.all(6),
+        child: Column(
+          children: [
+            ListTile(
+              leading: Icon(Icons.event_busy_outlined, color: palette.link),
+              title: const Text('Apply for leave'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _apply(context),
             ),
-            title: const Text('Apply for leave'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => _apply(context),
-          ),
-          ListTile(
-            leading: const Icon(Icons.history, color: WorkerColors.blue),
-            title: const Text('Leave history'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.of(context).push<void>(
-              MaterialPageRoute(
-                builder: (context) => Theme(
-                  data: buildWorkerTheme(Theme.of(context)),
-                  child: _LeaveHistory(
-                    workerId: workerId,
-                    repository: repository,
+            ListTile(
+              leading: Icon(Icons.history, color: palette.link),
+              title: const Text('Leave history'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (context) => Theme(
+                    data: buildWorkerTheme(Theme.of(context)),
+                    child: _LeaveHistory(
+                      workerId: workerId,
+                      repository: repository,
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _LeaveHistory extends StatefulWidget {

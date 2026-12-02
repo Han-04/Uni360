@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../data/patrol_route.dart';
 import 'admin_data.dart';
+import 'admin_patrol_map.dart';
 import 'admin_widgets.dart';
 
 class AdminApprovals extends StatefulWidget {
@@ -16,7 +18,7 @@ class _AdminApprovalsState extends State<AdminApprovals> {
   int page = 0;
   String? selected;
   late var listing = load();
-  Future<(AdminRow, List<String?>)>? submission;
+  Future<(AdminRow, List<String?>, PatrolRoute?)>? submission;
   Map<String, AdminRow> workers = {};
 
   Future<List<AdminRow>> load() async {
@@ -41,12 +43,14 @@ class _AdminApprovalsState extends State<AdminApprovals> {
     });
   }
 
-  Future<(AdminRow, List<String?>)> loadSubmission(String id) async {
+  Future<(AdminRow, List<String?>, PatrolRoute?)> loadSubmission(
+    String id,
+  ) async {
     final row = await data.withCatalogWorkOrders(
       (query) async =>
           query.eq('id', id).eq('status', 'submitted').maybeSingle(),
       fields:
-          '$orderFields,submitted_at,instructions,checklist,checked_items,worker_notes,location_verified_at,preventive_work_evidence(path)',
+          '$orderFields,submitted_at,instructions,checklist,checked_items,worker_notes,location_verified_at,requires_patrol_route,preventive_work_evidence(path)',
     );
     if (row == null) {
       throw const FormatException('This task is no longer awaiting review.');
@@ -62,7 +66,11 @@ class _AdminApprovalsState extends State<AdminApprovals> {
         }
       }),
     );
-    return (row, evidence);
+    final route = row['requires_patrol_route'] == true
+        ? await PatrolRouteRepository(data.client)
+              .load(id, row['worker_id'] as String)
+        : null;
+    return (row, evidence, route);
   }
 
   void open(String id) => setState(() {
@@ -139,7 +147,7 @@ class _AdminApprovalsState extends State<AdminApprovals> {
     ),
   );
 
-  Widget detail(AdminRow row, List<String?> evidence) {
+  Widget detail(AdminRow row, List<String?> evidence, PatrolRoute? route) {
     final checklist = (row['checklist'] as List).cast<String>();
     final checked = (row['checked_items'] as List).cast<int>();
     return Column(
@@ -165,6 +173,13 @@ class _AdminApprovalsState extends State<AdminApprovals> {
         Text('Submitted ${malaysiaStamp(row['submitted_at'])} · Malaysia time'),
         if (row['location_verified_at'] case final String verified)
           Text('Campus location verified ${malaysiaStamp(verified)}'),
+        if (row['requires_patrol_route'] == true) ...[
+          const SizedBox(height: 20),
+          if (route != null)
+            AdminPatrolMap(route: route)
+          else
+            const Text('No GPS route is available for this patrol.'),
+        ],
         const SizedBox(height: 18),
         Text(row['instructions'] as String),
         const SizedBox(height: 18),
@@ -213,7 +228,7 @@ class _AdminApprovalsState extends State<AdminApprovals> {
         adminBackAction('Task approvals', close),
         AdminLoad(
           submission!,
-          ((AdminRow, List<String?>) result) => detail(result.$1, result.$2),
+          (result) => detail(result.$1, result.$2, result.$3),
           retry: () => open(id),
         ),
       ] else ...[

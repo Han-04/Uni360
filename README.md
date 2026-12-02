@@ -27,7 +27,7 @@ Both modules use the same facilities, zones, workers, skills and shifts. Prevent
 
 ## Try the Preventive workflow
 
-1. Open **Air-conditioning service** from Home or My tasks.
+1. Open **Air-conditioner service** from Home or My tasks.
 2. Select **Verify location & check in**, verify the demo location, simulate a matching QR scan, then start the work timer.
 3. Complete the checklist. Open **Capture evidence** and add at least two sample captures.
 4. Add notes, confirm the work, then **Submit for review**. Status becomes **Under review** until administrator approval.

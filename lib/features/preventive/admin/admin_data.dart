@@ -1,6 +1,16 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 typedef AdminRow = Map<String, dynamic>;
+typedef FacilityPage = ({
+  List<AdminRow> trail,
+  List<AdminRow> rows,
+  bool hasNext,
+});
+typedef ScheduleLocationPage = ({
+  List<AdminRow> rows,
+  List<String> buildings,
+  int total,
+});
 
 List<AdminRow> adminRows(Object? value) =>
     (value as List? ?? const []).cast<AdminRow>();
@@ -11,6 +21,7 @@ const taskFields =
     'id,title,category,zone_id,instructions,required_job_role,checklist,is_active,duration_minutes';
 const orderFields =
     'id,title,worker_id,scheduled_for,due_at,status,preventive_work_order_target(facility_path)';
+const _workerDirectoryPageSize = 25;
 
 String adminError(Object error) => switch (error) {
   PostgrestException(:final code, :final message)
@@ -44,32 +55,10 @@ class AdminData {
           },
         },
       );
-      final rows = adminRows(result['rows']);
-      final paths = {
-        for (final row in rows)
-          if (row['profile_photo_path'] case final String path) path,
+      return {
+        ...result,
+        'rows': await withWorkerPhotoUrls(adminRows(result['rows'])),
       };
-      if (paths.isEmpty) return result;
-
-      try {
-        final signed = await client.storage
-            .from('account-photos')
-            .createSignedUrlsResult(paths.toList(), 300);
-        final urls = {
-          for (final url in signed.whereType<SignedUrlSuccess>())
-            url.path: url.signedUrl,
-        };
-        return {
-          ...result,
-          'rows': [
-            for (final row in rows)
-              {...row, 'profile_photo_url': urls[row['profile_photo_path']]},
-          ],
-        };
-      } on StorageException {
-        // The account list can still show initials if photos are unavailable.
-        return result;
-      }
     }
     try {
       final response = await client.functions.invoke(
@@ -117,6 +106,78 @@ class AdminData {
   Future<List<AdminRow>> facilities() =>
       all(table('preventive_facility').select(facilityFields), 'name', 'id');
 
+  Future<FacilityPage> facilityPage(
+    List<String> trail,
+    String search,
+    int page,
+  ) async {
+    final result = await client.rpc<AdminRow>(
+      'preventive_facility_page',
+      params: {
+        'parent_trail': trail,
+        'search_text': search,
+        'page_number': page,
+      },
+    );
+    return (
+      trail: adminRows(result['trail']),
+      rows: adminRows(result['rows']),
+      hasNext: result['hasNext'] == true,
+    );
+  }
+
+  Future<Set<String>> facilityBranch(String id) async {
+    final rows = await client.rpc<List<dynamic>>(
+      'preventive_facility_branch_ids',
+      params: {'target_facility': id},
+    );
+    if (rows.isEmpty) {
+      throw const FormatException('This location is no longer available.');
+    }
+    return rows.cast<String>().toSet();
+  }
+
+  Future<ScheduleLocationPage> scheduleLocations({
+    required String search,
+    required String building,
+    required bool toiletsOnly,
+    required int page,
+    required bool topLevelOnly,
+  }) async {
+    final result = await client.rpc<AdminRow>(
+      'preventive_schedule_locations',
+      params: {
+        'search_text': search,
+        'building_name': building,
+        'toilets_only': toiletsOnly,
+        'page_number': page,
+        'top_level_only': topLevelOnly,
+      },
+    );
+    return (
+      rows: adminRows(result['rows']),
+      buildings: (result['buildings'] as List).cast<String>(),
+      total: result['total'] as int,
+    );
+  }
+
+  Future<List<AdminRow>> allScheduleLocations({
+    required String search,
+    required String building,
+    required bool toiletsOnly,
+    required bool topLevelOnly,
+  }) => client
+      .rpc<List<dynamic>>(
+        'preventive_schedule_location_matches',
+        params: {
+          'search_text': search,
+          'building_name': building,
+          'toilets_only': toiletsOnly,
+          'top_level_only': topLevelOnly,
+        },
+      )
+      .then(adminRows);
+
   Future<void> saveFacility(AdminRow values, {String? id}) {
     final facilities = table('preventive_facility');
     return write(
@@ -126,8 +187,56 @@ class AdminData {
     );
   }
 
+  Future<void> deleteFacilityBranch(String id, Set<String> reviewedIds) async {
+    await client.rpc<int>(
+      'delete_preventive_facility_branch',
+      params: {
+        'target_facility': id,
+        'expected_facilities': reviewedIds.toList(),
+      },
+    );
+  }
+
   Future<List<AdminRow>> zones() =>
       all(table('preventive_zone').select('id,name'), 'name', 'id');
+
+  Future<Map<String, List<String>>> taskCategories() async {
+    final rows = await all(
+      table('preventive_task_category').select('id,name,default_checklist'),
+      'name',
+      'id',
+    );
+    return {
+      for (final row in rows)
+        row['name'] as String: (row['default_checklist'] as List)
+            .cast<String>(),
+    };
+  }
+
+  Future<void> createTaskCategory(String name, List<String> checklist) async {
+    try {
+      await write(
+        table('preventive_task_category')
+            .insert({'name': name, 'default_checklist': checklist}),
+      );
+    } on PostgrestException catch (error) {
+      if (error.code == '23505') {
+        throw const FormatException(
+          'A task category with this name already exists.',
+        );
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> saveTaskTemplate(AdminRow values, {String? id}) {
+    final templates = table('preventive_task_definition');
+    return write(
+      id == null
+          ? templates.insert(values)
+          : templates.update(values).eq('id', id),
+    );
+  }
 
   Future<T> withCatalogWorkOrders<T>(
     Future<T> Function(PostgrestFilterBuilder<PostgrestList> query) read, {
@@ -206,19 +315,51 @@ class AdminData {
     String search = '',
     int page = 0,
     String? jobRole,
-  }) async => adminRows(
-    await client.rpc(
-      'workforce_directory',
-      params: {
-        'search_text': search,
-        'start_at': page * 25,
-        'job_role_filter': jobRole,
-      },
-    ),
-  );
+    int pageSize = _workerDirectoryPageSize,
+  }) async {
+    assert(pageSize > 0 && pageSize <= _workerDirectoryPageSize);
+    final rows = await client
+        .rpc(
+          'workforce_directory',
+          params: {
+            'search_text': search,
+            'start_at': page * pageSize,
+            'job_role_filter': jobRole,
+          },
+        )
+        .limit(pageSize + 1);
+    return adminRows(rows);
+  }
 
   Future<List<String>> workerJobRoles() async =>
       (await client.rpc<List<dynamic>>('workforce_job_roles')).cast<String>();
+
+  Future<List<AdminRow>> withWorkerPhotoUrls(List<AdminRow> rows) async {
+    final paths = {
+      for (final row in rows)
+        if (row['profile_photo_path'] case final String path) path,
+    };
+    if (paths.isEmpty) return rows;
+
+    try {
+      final signed = await client.storage
+          .from('account-photos')
+          .createSignedUrlsResult(paths.toList(), 300);
+      final urls = {
+        for (final url in signed.whereType<SignedUrlSuccess>())
+          url.path: url.signedUrl,
+      };
+      return [
+        for (final row in rows)
+          if (urls[row['profile_photo_path']] case final url?)
+            {...row, 'profile_photo_url': url}
+          else
+            row,
+      ];
+    } on StorageException {
+      return rows;
+    }
+  }
 
   Future<String?> workerPhotoUrl(String? path) async {
     if (path == null) return null;
@@ -235,10 +376,10 @@ class AdminData {
     final result = <String, AdminRow>{};
     for (var page = 0; ; page++) {
       final batch = await workers(page: page);
-      for (final worker in batch.take(25)) {
+      for (final worker in batch.take(_workerDirectoryPageSize)) {
         result[worker['worker_id'] as String] = worker;
       }
-      if (batch.length <= 25) return result;
+      if (batch.length <= _workerDirectoryPageSize) return result;
     }
   }
 }

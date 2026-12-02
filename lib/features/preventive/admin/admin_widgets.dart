@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/widgets/curved_back_button.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../shared/account/presentation/profile_avatar.dart';
 import 'admin_data.dart';
 import 'pointer_hover_fill.dart';
 
@@ -11,6 +12,7 @@ export 'admin_filter_menu.dart';
 const _tableCardElevation = 5.0;
 const _tableCardShadow = Color(0x52172940);
 const adminEmptyTasksAsset = 'assets/tasks/empty-tasks.png';
+const _deactivateAsset = 'assets/tasks/deactivate.png';
 
 class AdminHeading extends StatelessWidget {
   const AdminHeading(
@@ -169,6 +171,46 @@ class AdminTable extends StatelessWidget {
   }
 }
 
+class AdminPanel extends StatelessWidget {
+  const AdminPanel(this.title, this.fields, {super.key});
+
+  final String title;
+  final List<Widget> fields;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    margin: EdgeInsets.zero,
+    color: Colors.white,
+    surfaceTintColor: Colors.transparent,
+    shadowColor: const Color(0x40182942),
+    elevation: 4,
+    clipBehavior: Clip.antiAlias,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ColoredBox(
+          color: Colors.black,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+            child: Text(
+              title,
+              style: Theme.of(context).textTheme.titleSmall
+                  ?.copyWith(color: Colors.white),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: fields,
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
 class AdminSectionCard extends StatelessWidget {
   const AdminSectionCard(
     this.title, {
@@ -236,6 +278,21 @@ Widget adminCell(Object? value) => ConstrainedBox(
     maxLines: 2,
     overflow: TextOverflow.ellipsis,
   ),
+);
+
+Widget adminWorkerNameCell(AdminRow row) => Row(
+  mainAxisSize: MainAxisSize.min,
+  children: [
+    ExcludeSemantics(
+      child: ProfileAvatar(
+        name: row['full_name'] as String,
+        dimension: 36,
+        photoUrl: row['profile_photo_url'] as String?,
+      ),
+    ),
+    const SizedBox(width: 12),
+    Flexible(child: adminCell(row['full_name'])),
+  ],
 );
 
 Widget adminActions(List<Widget> children) =>
@@ -314,6 +371,32 @@ class AdminCommandButton extends StatelessWidget {
           WidgetState.any: Colors.transparent,
         }),
       );
+
+  // Flutter's built-in pickers supply their own TextButton widgets.
+  static final pickerStyle = _style.copyWith(
+    minimumSize: const WidgetStatePropertyAll(Size(64, 36)),
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    shape: WidgetStatePropertyAll(
+      RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+    ),
+    foregroundBuilder: (context, states, child) {
+      if (child == null) return const SizedBox.shrink();
+      Widget label(Color color) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+        child: Center(
+          widthFactor: 1,
+          heightFactor: 1,
+          child: DefaultTextStyle.merge(
+            style: TextStyle(color: color),
+            child: child,
+          ),
+        ),
+      );
+      return states.contains(WidgetState.disabled)
+          ? label(_disabledForeground)
+          : PointerHoverFill(minHeight: 36, content: label);
+    },
+  );
 
   Widget _content(Color color) => Padding(
     padding: icon == null
@@ -431,6 +514,20 @@ typedef AdminFormBody = List<Widget> Function(
   VoidCallback refresh,
 );
 
+DialogThemeData adminCatalogDialogTheme(BuildContext context) =>
+    DialogThemeData(
+      backgroundColor: const Color(0xF7F5F7FA),
+      surfaceTintColor: Colors.transparent,
+      shadowColor: const Color(0x86182942),
+      elevation: 26,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+        side: const BorderSide(color: Colors.white70),
+      ),
+      titleTextStyle: Theme.of(context).textTheme.headlineSmall
+          ?.copyWith(fontWeight: FontWeight.w800),
+    );
+
 Future<bool> adminForm(
   BuildContext context,
   String title,
@@ -438,11 +535,29 @@ Future<bool> adminForm(
   AdminFormBody fields,
   Future<void> Function(AdminRow values) save, {
   String action = 'Save changes',
+  DialogThemeData? dialogTheme,
+  bool useCommandButton = false,
+  String? illustration,
+  IconData? actionIcon,
 }) async =>
     await showDialog<bool>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => _AdminForm(title, action, initial, fields, save),
+      builder: (_) {
+        final form = _AdminForm(
+          title,
+          action,
+          initial,
+          fields,
+          save,
+          useCommandButton: useCommandButton,
+          illustration: illustration,
+          actionIcon: actionIcon,
+        );
+        return dialogTheme == null
+            ? form
+            : DialogTheme(data: dialogTheme, child: form);
+      },
     ) ??
     false;
 
@@ -452,12 +567,18 @@ class _AdminForm extends StatefulWidget {
     this.action,
     this.initial,
     this.fields,
-    this.save,
-  );
+    this.save, {
+    required this.useCommandButton,
+    this.illustration,
+    this.actionIcon,
+  });
   final String title, action;
   final AdminRow initial;
   final AdminFormBody fields;
   final Future<void> Function(AdminRow) save;
+  final bool useCommandButton;
+  final String? illustration;
+  final IconData? actionIcon;
 
   @override
   State<_AdminForm> createState() => _AdminFormState();
@@ -492,7 +613,23 @@ class _AdminFormState extends State<_AdminForm> {
   Widget build(BuildContext context) => PopScope(
     canPop: !busy,
     child: AlertDialog(
-      title: Text(widget.title),
+      title: switch (widget.illustration) {
+        final asset? => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Image.asset(
+              asset,
+              width: 100,
+              height: 86,
+              fit: BoxFit.contain,
+              excludeFromSemantics: true,
+            ),
+            const SizedBox(height: 4),
+            Text(widget.title, textAlign: TextAlign.center),
+          ],
+        ),
+        null => Text(widget.title),
+      },
       content: SizedBox(
         width: 560,
         child: SingleChildScrollView(
@@ -525,14 +662,21 @@ class _AdminFormState extends State<_AdminForm> {
         ),
       ),
       actions: [
-        TextButton(
+        AdminCommandButton(
           onPressed: busy ? null : () => Navigator.pop(context),
-          child: const Text('Cancel'),
+          label: 'Cancel',
         ),
-        FilledButton(
-          onPressed: busy ? null : submit,
-          child: Text(widget.action),
-        ),
+        if (widget.useCommandButton)
+          AdminCommandButton(
+            label: widget.action,
+            icon: widget.actionIcon,
+            onPressed: busy ? null : submit,
+          )
+        else
+          FilledButton(
+            onPressed: busy ? null : submit,
+            child: Text(widget.action),
+          ),
       ],
     ),
   );
@@ -635,6 +779,13 @@ Future<DateTime?> pickAdminDate(BuildContext context, DateTime date) =>
       initialDate: date,
       firstDate: DateTime(1900),
       lastDate: DateTime(2200),
+      builder: (context, child) => Theme(
+        data: Theme.of(context).copyWith(
+          datePickerTheme: DatePickerTheme.of(context)
+              .copyWith(cancelButtonStyle: AdminCommandButton.pickerStyle),
+        ),
+        child: child!,
+      ),
     );
 
 Widget adminDate(
@@ -700,6 +851,25 @@ Future<bool> adminConfirm(
   action: action,
 );
 
+Future<bool> adminDeactivate(
+  BuildContext context,
+  String title,
+  String description,
+  Future<void> Function() save, {
+  String action = 'Deactivate',
+}) => adminForm(
+  context,
+  title,
+  {},
+  (_, _) => [Text(description, textAlign: TextAlign.center)],
+  (_) => save(),
+  action: action,
+  dialogTheme: adminCatalogDialogTheme(context),
+  useCommandButton: true,
+  illustration: _deactivateAsset,
+  actionIcon: Icons.block_outlined,
+);
+
 void adminMessage(BuildContext context, String message) {
   final wide = MediaQuery.sizeOf(context).width >= 820;
   ScaffoldMessenger.of(context).showSnackBar(
@@ -714,26 +884,35 @@ void adminMessage(BuildContext context, String message) {
 Future<void> adminDetails(
   BuildContext context,
   String title,
-  List<Widget> body,
-) => showDialog<void>(
+  List<Widget> body, {
+  bool catalogStyle = false,
+}) => showDialog<void>(
   context: context,
-  builder: (context) => AlertDialog(
-    title: Text(title),
-    content: SizedBox(
-      width: 560,
-      child: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: body,
+  builder: (context) {
+    void close() => Navigator.pop(context);
+    final dialog = AlertDialog(
+      title: Text(title),
+      content: SizedBox(
+        width: 560,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: catalogStyle
+                ? CrossAxisAlignment.stretch
+                : CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: body,
+          ),
         ),
       ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Close'),
-      ),
-    ],
-  ),
+      actions: [
+        if (catalogStyle)
+          AdminCommandButton(onPressed: close, label: 'Close')
+        else
+          TextButton(onPressed: close, child: const Text('Close')),
+      ],
+    );
+    return catalogStyle
+        ? DialogTheme(data: adminCatalogDialogTheme(context), child: dialog)
+        : dialog;
+  },
 );

@@ -143,7 +143,7 @@ class MockPreventiveRepository implements PreventiveRepository {
     _orders = [
       task(
         'PM-2026-0101',
-        'Air-conditioning service',
+        'Air-conditioner service',
         0,
         0,
         9,
@@ -257,7 +257,7 @@ class MockPreventiveRepository implements PreventiveRepository {
       WorkerNotification(
         id: 'N2',
         title: 'New preventive assignment',
-        message: 'Air-conditioning service is on your schedule today.',
+        message: 'Air-conditioner service is on your schedule today.',
         at: at(0, 7),
         workOrderId: 'PM-2026-0101',
       ),
