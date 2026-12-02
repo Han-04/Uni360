@@ -125,6 +125,26 @@ class CorrectiveDetail {
   }
 }
 
+String correctiveStatusExplanation(CorrectiveIncident incident) {
+  if (incident.withdrawn) return 'The reporter withdrew this report.';
+  return switch (incident.status) {
+    'reported' => 'Campus operations will review the report.',
+    'needs_info' =>
+      'Campus operations asked the reporter for more information.',
+    'inspection' => 'An inspection was requested before the next decision.',
+    'approved' => 'The report is approved and waiting for a worker.',
+    'assigned' || 'acknowledged' => 'A worker has been assigned to the repair.',
+    'checked_in' || 'in_progress' => 'The worker is handling the repair.',
+    'submitted' => 'The worker submitted evidence for final review.',
+    'rework' => 'Campus operations asked the worker to do more work.',
+    'resolved' => 'Campus operations verified the completed repair.',
+    'escalated' || 'external' => 'Campus operations is arranging further help.',
+    'merged' => 'This report was linked to another case for tracking.',
+    'rejected' || 'dismissed' => 'Campus operations closed the case. See the incident history for the decision.',
+    _ => 'See the incident history for more information.',
+  };
+}
+
 class CorrectiveRepository {
   CorrectiveRepository(this.client, {this._actorId});
   final SupabaseClient client;
@@ -138,6 +158,18 @@ class CorrectiveRepository {
 
   Future<CorrectiveRow> catalog() async =>
       await client.rpc('corrective_catalog') as CorrectiveRow;
+
+  Future<String?> helpIntent(String question, List<String> topics) async {
+    final response = await client.functions
+        .invoke(
+          'corrective-assistant',
+          body: {'question': question, 'topics': topics},
+        )
+        .timeout(const Duration(seconds: 15));
+    final data = response.data;
+    final intent = data is Map ? data['intent'] : null;
+    return intent is String && topics.contains(intent) ? intent : null;
+  }
 
   Future<List<CorrectiveRow>> categories() =>
       _maintenance.from('corrective_category').select().order('name');

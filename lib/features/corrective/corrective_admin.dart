@@ -7,8 +7,11 @@ import 'package:qr/qr.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/widgets/worker_bottom_navigation.dart';
 import '../preventive/admin/admin_widgets.dart';
 import 'corrective_analytics.dart';
+import 'corrective_assistant.dart';
+import 'corrective_assistant_avatar.dart';
 import 'corrective_case_pdf.dart';
 import 'corrective_categories_screen.dart';
 import 'corrective_notifications.dart';
@@ -35,10 +38,12 @@ class CorrectiveAdmin extends StatefulWidget {
     required this.repository,
     required this.administratorId,
     this.page = CorrectiveAdminPage.incidents,
+    this.onNavigate,
   });
   final CorrectiveRepository repository;
   final String administratorId;
   final CorrectiveAdminPage page;
+  final ValueChanged<CorrectiveAdminPage>? onNavigate;
 
   @override
   State<CorrectiveAdmin> createState() => _CorrectiveAdminState();
@@ -159,7 +164,123 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
 
   void _open(String id) => setState(() => _selected = id);
 
-  void _showNotifications() {
+  Future<void> _assistant() async {
+    final action = await showCorrectiveAssistant(
+      context,
+      repository: widget.repository,
+      loadIncidents: _request,
+      topics: const {
+        CorrectiveHelpTopic.review: 'Open review queue',
+        CorrectiveHelpTopic.dispatch: 'Open assignment queue',
+        CorrectiveHelpTopic.completion: 'Open evidence queue',
+        CorrectiveHelpTopic.assignment: null,
+        CorrectiveHelpTopic.report: 'Start a report',
+      },
+    );
+    if (!mounted) return;
+    if (action?.incidentId case final id?) {
+      _open(id);
+      return;
+    }
+    final topic = action?.topic;
+    final page = switch (topic) {
+      CorrectiveHelpTopic.review => CorrectiveAdminPage.intake,
+      CorrectiveHelpTopic.dispatch => CorrectiveAdminPage.dispatch,
+      CorrectiveHelpTopic.completion => CorrectiveAdminPage.evidence,
+      _ => null,
+    };
+    if (page != null) widget.onNavigate?.call(page);
+    if (topic == CorrectiveHelpTopic.report) _report();
+  }
+
+  static const _workQueueStatuses = {
+    CorrectiveAdminPage.intake: {'reported', 'needs_info', 'inspection'},
+    CorrectiveAdminPage.dispatch: {'approved', 'escalated', 'external'},
+    CorrectiveAdminPage.evidence: {'submitted'},
+  };
+
+  bool _matchesWorkQueue(
+    CorrectiveIncident incident,
+    CorrectiveAdminPage page,
+  ) =>
+      !incident.archived &&
+      !incident.closed &&
+      (_workQueueStatuses[page]?.contains(incident.status) ?? false);
+
+  Widget _workSummary(List<CorrectiveIncident> rows) {
+    final cards = [
+      for (final (page, label) in const [
+        (CorrectiveAdminPage.intake, 'Reports to review'),
+        (CorrectiveAdminPage.dispatch, 'Repairs to assign'),
+        (CorrectiveAdminPage.evidence, 'Completed work to check'),
+      ])
+        (
+          label,
+          rows.where((incident) => _matchesWorkQueue(incident, page)).length,
+          page.icon,
+          () => widget.onNavigate?.call(page),
+        ),
+      (
+        'Overdue incidents',
+        rows.where((incident) => incident.overdue).length,
+        Icons.schedule_outlined,
+        () => setState(() {
+          _query.clear();
+          _scope = 'overdue';
+          _urgency = _categoryFilter = _facilityFilter = null;
+          _dateFilter = null;
+        }),
+      ),
+    ];
+    return LayoutBuilder(
+      builder: (context, size) {
+        const gap = 10.0;
+        final columns = size.maxWidth >= 920
+            ? 4
+            : size.maxWidth >= 440
+            ? 2
+            : 1;
+        final width = (size.maxWidth - (columns - 1) * gap) / columns;
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: [
+            for (final (label, count, icon, open) in cards)
+              SizedBox(
+                width: width,
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 12,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    backgroundColor: Colors.white,
+                  ),
+                  onPressed: open,
+                  child: Row(
+                    children: [
+                      Icon(icon, size: 19),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(label)),
+                      const SizedBox(width: 8),
+                      Text(
+                        '$count',
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  void _showNotifications(List<CorrectiveIncident> incidents) {
     showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -169,6 +290,7 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
           height: 400,
           child: CorrectiveNotifications(
             repository: widget.repository,
+            incidents: incidents,
             scrollable: true,
             openIncident: (id) {
               Navigator.of(dialogContext).pop();
@@ -191,16 +313,12 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
     return rows.where((incident) {
       final status = incident.status;
       final matches = switch (widget.page) {
-        CorrectiveAdminPage.intake =>
-          !incident.archived &&
-              !incident.closed &&
-              {'reported', 'needs_info', 'inspection'}.contains(status),
-        CorrectiveAdminPage.dispatch =>
-          !incident.archived &&
-              !incident.closed &&
-              {'approved', 'escalated', 'external'}.contains(status),
-        CorrectiveAdminPage.evidence =>
-          !incident.archived && !incident.closed && status == 'submitted',
+        CorrectiveAdminPage.intake ||
+        CorrectiveAdminPage.dispatch ||
+        CorrectiveAdminPage.evidence => _matchesWorkQueue(
+          incident,
+          widget.page,
+        ),
         _ when _scope == 'all' => true,
         _ when _scope == 'archive' => incident.archived,
         _ when _scope == 'withdrawn' => incident.withdrawn,
@@ -329,8 +447,13 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
                   icon: const Icon(Icons.add),
                   label: const Text('Report an incident'),
                 ),
+              OutlinedButton.icon(
+                onPressed: _assistant,
+                icon: const CorrectiveAssistantAvatar(size: 24),
+                label: const Text('Ask Uni'),
+              ),
               IconButton(
-                onPressed: _showNotifications,
+                onPressed: () => _showNotifications(rows),
                 tooltip: 'Corrective updates',
                 icon: const Icon(Icons.notifications_outlined),
               ),
@@ -341,6 +464,12 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
               ),
             ],
           ),
+          if (page == CorrectiveAdminPage.incidents &&
+              !loading &&
+              widget.onNavigate != null) ...[
+            _workSummary(rows),
+            correctiveGap(),
+          ],
           CorrectivePanel(
             padding: const EdgeInsets.all(16),
             child: Column(
@@ -520,7 +649,42 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
   }
 
   @override
-  Widget build(BuildContext context) => FutureBuilder(
+  Widget build(BuildContext context) {
+    final content = _content();
+    final navigate = widget.onNavigate;
+    if (navigate == null || _reportOpen) return content;
+    const pages = [
+      (CorrectiveAdminPage.incidents, 'Incidents'),
+      (CorrectiveAdminPage.intake, 'Review'),
+      (CorrectiveAdminPage.dispatch, 'Assign'),
+      (CorrectiveAdminPage.evidence, 'Verify'),
+      (CorrectiveAdminPage.analytics, 'Analytics'),
+    ];
+    return Column(
+      children: [
+        Expanded(child: content),
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 590),
+            child: WorkerBottomNavigation(
+              key: const ValueKey('corrective-admin-footer'),
+              destinations: [
+                for (final (page, label) in pages)
+                  WorkerDestination(label, page.icon),
+              ],
+              selectedIndex: pages.indexWhere(
+                (entry) => entry.$1 == widget.page,
+              ),
+              onDestinationSelected: (index) => navigate(pages[index].$1),
+              accent: Theme.of(context).colorScheme.primary,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _content() => FutureBuilder(
     future: _list,
     builder: (context, snapshot) {
       if (_reportOpen) {

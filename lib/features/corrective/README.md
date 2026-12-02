@@ -36,6 +36,14 @@ Supabase combines the finding with the text assessment and hazard rules. A descr
 
 When photo analysis is skipped, unavailable or rate-limited, Uni360 uses the description. Videos are checked for duration and kept in Uni360 storage for staff review. Android voice input uses the device's system speech recognizer. Notifications are delivered in-app.
 
+## Maintenance assistant
+
+Open **Ask Uni** from the reporter's bottom bar, the robot button in the worker workspace, or an admin queue. Ask for the latest report, enter a reference such as **CM-0123**, or ask a follow-up about its status, recorded target, or outcome. Case answers use records available to the signed-in account. The assistant remembers the last case discussed while the dialog is open.
+
+Topic chips show built-in guidance and shortcuts. For questions the app cannot match locally, the authenticated `corrective-assistant` Edge Function sends the typed question to OpenRouter. It uses the existing `Uni360_OPENROUTER` secret with `google/gemma-4-26b-a4b-it:free` and a zero-price limit. The model selects a guide topic. Case records, photos and user IDs stay in Uni360.
+
+The built-in topics work when the model is unavailable. The mobile report form offers editable common-fault starters and a shortcut to reuse your last report location if the facility is still available. Profile includes **Maintenance display settings**, which stores larger text and the default open-incident view on the current device.
+
 ## Verify
 
 Run [verify_corrective_maintenance.sql](../../../supabase/verify_corrective_maintenance.sql) in Supabase SQL Editor after deployment. It checks QR lookup, required evidence, pending edits and withdrawals, triage, role-based access, intake approval, dispatch, check-in, closure, archive and linked-case feedback. Test fixtures are rolled back.

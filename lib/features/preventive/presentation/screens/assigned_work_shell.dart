@@ -8,7 +8,6 @@ import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/neomorphic_theme.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../core/widgets/common.dart';
-import '../../../../core/widgets/worker_bottom_navigation.dart';
 import '../../../../shared/account/account_controller.dart';
 import '../../../../shared/account/presentation/account_profile_screen.dart';
 import '../../data/assigned_work_repository.dart';

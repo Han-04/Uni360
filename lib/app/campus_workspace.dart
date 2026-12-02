@@ -1,12 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../core/theme/app_theme.dart';
-import '../core/widgets/curved_back_button.dart';
 import '../core/theme/neomorphic_theme.dart';
-import '../features/corrective/corrective_admin.dart';
 import '../features/corrective/corrective_mobile.dart';
 import '../features/corrective/corrective_repository.dart';
 import '../features/corrective/corrective_widgets.dart';
@@ -14,6 +13,7 @@ import '../features/workforce/worker_profile_repository.dart';
 import '../shared/account/account.dart';
 import '../shared/account/account_controller.dart';
 import '../shared/account/presentation/account_profile_screen.dart';
+import '../shared/account/presentation/admin_portal_button.dart';
 
 class CampusWorkspace extends StatefulWidget {
   const CampusWorkspace({
@@ -157,7 +157,7 @@ class _CampusWorkspaceState extends State<CampusWorkspace> {
         onOpen: _corrective,
         palette: palette,
       ),
-      if (widget.preventive case final preventive?)
+      if (widget.preventive != null)
         _ModuleTile(
           title: 'Preventive Maintenance',
           description:
@@ -181,7 +181,14 @@ class _CampusWorkspaceState extends State<CampusWorkspace> {
           children: [
             Icon(Icons.shield_outlined, color: palette?.link ?? AppColors.teal),
             const SizedBox(width: 8),
-            const Text('Uni360', style: TextStyle(fontWeight: FontWeight.w800)),
+            const Flexible(
+              child: Text(
+                'Uni360',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
+            ),
           ],
         ),
         actions: [
@@ -220,7 +227,6 @@ class _CampusWorkspaceState extends State<CampusWorkspace> {
                         12,
                         wide ? 32 : 20,
                         30,
-
                       ),
                       children: [
                         if (palette == null)
@@ -272,7 +278,9 @@ class _CampusWorkspaceState extends State<CampusWorkspace> {
                               return Padding(
                                 padding: const EdgeInsets.only(bottom: 16),
                                 child: FilledButton.icon(
-                                  onPressed: () => _corrective(tab: 2),
+                                  onPressed: () => _corrective(
+                                    tab: CorrectiveMobileTab.updates,
+                                  ),
                                   icon: const Icon(
                                     Icons.notifications_active_outlined,
                                   ),
@@ -367,38 +375,20 @@ class _ModuleTile extends StatelessWidget {
       const SizedBox(width: 13),
       Expanded(
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               title,
               style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
             ),
-            const SizedBox(width: 13),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  correctiveGap(5),
-                  Text(
-                    onOpen == null ? disabledLabel ?? description : description,
-                    style: TextStyle(
-                      color: palette?.muted ?? AppColors.muted,
-                      height: 1.35,
-                    ),
-                  ),
-                ],
+            correctiveGap(5),
+            Text(
+              onOpen == null ? disabledLabel ?? description : description,
+              style: TextStyle(
+                color: palette?.muted ?? AppColors.muted,
+                height: 1.35,
               ),
-            ),
-            const Padding(
-              padding: EdgeInsets.only(top: 7, left: 3),
-              child: Icon(Icons.chevron_right),
             ),
           ],
         ),

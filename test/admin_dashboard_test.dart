@@ -684,7 +684,7 @@ void main() {
         },
       ],
     );
-    await enterAdmin(tester, AccountRole.administrator, data: data);
+    await _enterAdmin(tester, AccountRole.administrator, data: data);
     await tester.tap(find.text('Workforce management'));
     await tester.pumpAndSettle();
     await tester.tap(
@@ -735,7 +735,7 @@ void main() {
     const photoUrl = 'https://example.invalid/worker-photo.png';
     final admin = _TestAdministration()
       ..workerPhotos['EMP-GARDEN-01'] = photoUrl;
-    await enterAdmin(tester, AccountRole.administrator, data: admin);
+    await _enterAdmin(tester, AccountRole.administrator, data: admin);
     await tester.tap(find.text('Workforce management'));
     await tester.pumpAndSettle();
     final workforce = tester.widget<DataTable>(find.byType(DataTable));
@@ -839,7 +839,7 @@ void main() {
             'job_role': index.isEven ? 'Cleaner' : 'Gardener',
           },
       ]);
-    await enterAdmin(tester, AccountRole.administrator, data: data);
+    await _enterAdmin(tester, AccountRole.administrator, data: data);
 
     int rowCount() =>
         tester.widget<DataTable>(find.byType(DataTable)).rows.length;
@@ -1104,7 +1104,7 @@ void main() {
         'is_active': true,
         'effective_active': true,
       });
-    await enterAdmin(tester, AccountRole.administrator, data: admin);
+    await _enterAdmin(tester, AccountRole.administrator, data: admin);
     await tester.tap(find.text('Facilities').first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('DK C ›'));
@@ -1180,7 +1180,7 @@ void main() {
               'effective_active': false,
             },
         ]);
-      await enterAdmin(tester, AccountRole.administrator, data: admin);
+      await _enterAdmin(tester, AccountRole.administrator, data: admin);
       await tester.tap(find.text('Facilities').first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Block D ›'));
@@ -1327,7 +1327,7 @@ void main() {
     'Task checklist uses saved categories, editable steps and worker roles',
     (tester) async {
       final admin = _TestAdministration(emptyLists: true);
-      await enterAdmin(tester, AccountRole.administrator, data: admin);
+      await _enterAdmin(tester, AccountRole.administrator, data: admin);
       await tester.tap(find.text('Schedule Task'));
       await tester.pumpAndSettle();
       final create = find.widgetWithText(
@@ -1506,7 +1506,7 @@ void main() {
           'is_active': true,
         },
       ]);
-    await enterAdmin(tester, AccountRole.administrator, data: data);
+    await _enterAdmin(tester, AccountRole.administrator, data: data);
     await tester.tap(find.text('Facilities'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(AdminCommandButton, 'Schedules'));
@@ -1632,7 +1632,7 @@ void main() {
             'effective_active': true,
           },
       ]);
-    await enterAdmin(tester, AccountRole.administrator, data: data);
+    await _enterAdmin(tester, AccountRole.administrator, data: data);
     await tester.tap(find.text('Facilities'));
     await tester.pumpAndSettle();
     expect(

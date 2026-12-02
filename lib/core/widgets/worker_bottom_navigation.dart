@@ -5,11 +5,17 @@ import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 
 class WorkerDestination {
-  const WorkerDestination(this.label, this.icon, {this.unread = false});
+  const WorkerDestination(
+    this.label,
+    this.icon, {
+    this.unread = false,
+    this.art,
+  });
 
   final String label;
   final IconData icon;
   final bool unread;
+  final Widget? art;
 }
 
 class WorkerBottomNavigation extends StatelessWidget {
@@ -19,12 +25,14 @@ class WorkerBottomNavigation extends StatelessWidget {
     required this.selectedIndex,
     required this.onDestinationSelected,
     this.centerAction,
+    this.accent = WorkerColors.deepBlue,
   });
 
   final List<WorkerDestination> destinations;
   final int selectedIndex;
   final ValueChanged<int> onDestinationSelected;
   final VoidCallback? centerAction;
+  final Color accent;
 
   @override
   Widget build(BuildContext context) => SafeArea(
@@ -61,26 +69,16 @@ class WorkerBottomNavigation extends StatelessWidget {
                 height: 72,
                 child: Row(
                   children: [
-                    if (centerAction case final report?) ...[
-                      _group(context, 0, destinations.length - 2),
-                      IconButton.filled(
-                        tooltip: 'Report an incident',
-                        onPressed: report,
-                        style: IconButton.styleFrom(
-                          fixedSize: const Size.square(48),
-                          backgroundColor: WorkerColors.blue,
-                          foregroundColor: Colors.white,
-                        ),
-                        icon: const Icon(Icons.add_rounded, size: 28),
-                      ),
-                      _group(
-                        context,
-                        destinations.length - 2,
-                        destinations.length,
-                      ),
-                    ] else
-                      for (var index = 0; index < destinations.length; index++)
-                        _tab(context, index, destinations[index]),
+                    for (
+                      var index = 0;
+                      index < destinations.length;
+                      index++
+                    ) ...[
+                      if (centerAction case final report?
+                          when index == destinations.length ~/ 2)
+                        _reportSlot(report),
+                      _tab(context, index, destinations[index]),
+                    ],
                   ],
                 ),
               ),
@@ -91,12 +89,36 @@ class WorkerBottomNavigation extends StatelessWidget {
     ),
   );
 
-  Widget _group(BuildContext context, int start, int end) => Expanded(
-    child: Row(
-      children: [
-        for (var index = start; index < end; index++)
-          _tab(context, index, destinations[index]),
-      ],
+  Widget _reportSlot(VoidCallback report) => Expanded(
+    child: Tooltip(
+      message: 'Report an incident',
+      child: InkWell(
+        onTap: report,
+        child: const Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircleAvatar(
+                radius: 19,
+                backgroundColor: WorkerColors.blue,
+                foregroundColor: Colors.white,
+                child: Icon(Icons.add_rounded, size: 25),
+              ),
+              SizedBox(height: 3),
+              Text(
+                'Report',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: WorkerColors.deepBlue,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     ),
   );
 
@@ -105,7 +127,7 @@ class WorkerBottomNavigation extends StatelessWidget {
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 200);
-    final color = selected ? WorkerColors.deepBlue : AppColors.navy;
+    final color = selected ? accent : AppColors.navy;
     void select() => onDestinationSelected(index);
     return Expanded(
       child: Semantics(
@@ -153,7 +175,9 @@ class WorkerBottomNavigation extends StatelessWidget {
                     children: [
                       Badge(
                         isLabelVisible: destination.unread,
-                        child: Icon(destination.icon, size: 22, color: color),
+                        child:
+                            destination.art ??
+                            Icon(destination.icon, size: 22, color: color),
                       ),
                       const SizedBox(height: 3),
                       Text(

@@ -524,6 +524,10 @@ class _WorkspaceState extends State<_Workspace> {
                           repository: corrective,
                           administratorId: widget.account.id,
                           page: correctivePage!,
+                          onNavigate: (page) => setState(() {
+                            if (correctivePage == page) _correctiveSelection++;
+                            correctivePage = page;
+                          }),
                         )
                       : index == 2
                       ? section

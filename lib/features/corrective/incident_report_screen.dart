@@ -15,16 +15,32 @@ import 'corrective_widgets.dart';
 
 typedef IncidentReportResult = ({String id, bool openDetails});
 
+enum _FaultStarter {
+  leak('Water leak', 'Water is leaking at this location.'),
+  lighting('Light fault', 'The light at this location is faulty.'),
+  cooling(
+    'Air conditioning fault',
+    'The air conditioning is not working properly.',
+  ),
+  furniture('Damaged furniture', 'Furniture at this location is damaged.'),
+  cleaning('Cleaning issue', 'This area needs cleaning.');
+
+  const _FaultStarter(this.title, this.description);
+  final String title, description;
+}
+
 class IncidentReportScreen extends StatefulWidget {
   const IncidentReportScreen(
     this.repository, {
     super.key,
     this.pending,
+    this.recentLocation,
     this.administrator = false,
     this.onExit,
   });
   final CorrectiveRepository repository;
   final CorrectiveIncident? pending;
+  final CorrectiveIncident? recentLocation;
   final bool administrator;
   final ValueChanged<IncidentReportResult?>? onExit;
 
@@ -42,6 +58,9 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
   late final String _id = widget.pending?.id ?? widget.repository.newId();
   late Future<CorrectiveRow> _catalog = widget.repository.catalog();
   late String? _facility = widget.pending?.facilityId;
+  int _facilitySearchVersion = 0;
+  _FaultStarter? _starter;
+  String? _suggestedLocation;
   String? _error, _stagedPath, _qr;
   Uint8List? _photo;
   Uint8List? _video;
@@ -55,6 +74,97 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
       !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS);
+
+  void _chooseStarter(_FaultStarter starter) => setState(() {
+    final previous = _starter;
+    if (_title.text.trim().isEmpty || _title.text == previous?.title) {
+      _title.text = starter.title;
+    }
+    if (_description.text.trim().isEmpty ||
+        _description.text == previous?.description) {
+      _description.text = starter.description;
+    }
+    _starter = starter;
+  });
+
+  void _useRecentLocation(CorrectiveIncident incident) => setState(() {
+    if (_facility != incident.facilityId) _clearSuggestedLocation();
+    _facility = incident.facilityId;
+    _qr = null;
+    _facilitySearchVersion++;
+    _suggestLocation(incident.location);
+  });
+
+  void _clearSuggestedLocation() {
+    if (_location.text == _suggestedLocation) _location.clear();
+    _suggestedLocation = null;
+  }
+
+  void _suggestLocation(String value) {
+    if (_location.text.trim().isNotEmpty || value.trim().length < 3) return;
+    _location.text = value;
+    _suggestedLocation = value;
+  }
+
+  Widget _facilitySearch(List<CorrectiveRow> locations) {
+    String label(CorrectiveRow row) => row['label'] as String;
+    final selected = locations
+        .where((row) => row['id'] == _facility)
+        .firstOrNull;
+    return Autocomplete<CorrectiveRow>(
+      key: ValueKey(_facilitySearchVersion),
+      initialValue: TextEditingValue(
+        text: selected == null ? '' : label(selected),
+      ),
+      displayStringForOption: label,
+      optionsMaxHeight: 220,
+      optionsViewOpenDirection: OptionsViewOpenDirection.mostSpace,
+      optionsBuilder: (value) {
+        final query = value.text.trim().toLowerCase();
+        if (query.isEmpty) return const [];
+        final terms = query.split(RegExp(r'\s+'));
+        return locations
+            .where((row) {
+              final path = '${label(row)} ${row['zone'] ?? ''}'.toLowerCase();
+              return terms.every(path.contains);
+            })
+            .take(20)
+            .toList();
+      },
+      onSelected: (row) => setState(() {
+        final facilityId = row['id'] as String;
+        if (_facility != facilityId) {
+          _qr = null;
+          _clearSuggestedLocation();
+        }
+        _facility = facilityId;
+      }),
+      fieldViewBuilder: (context, controller, focus, submit) => TextFormField(
+        controller: controller,
+        focusNode: focus,
+        enabled: !_busy,
+        textInputAction: TextInputAction.search,
+        onFieldSubmitted: (_) => submit(),
+        onChanged: (_) {
+          if (_facility != null) {
+            setState(() {
+              _facility = null;
+              _qr = null;
+              _clearSuggestedLocation();
+            });
+          }
+        },
+        decoration: const InputDecoration(
+          labelText: 'Facility or asset',
+          hintText: 'Search for a building, room or asset',
+          prefixIcon: Icon(Icons.search),
+        ),
+        validator: (_) => _facility == null
+            ? 'Select a facility from the search results.'
+            : null,
+      ),
+    );
+  }
 
   void _exit(IncidentReportResult? result) {
     if (widget.onExit case final exit?) {
@@ -136,12 +246,14 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
       final locations = correctiveRows((await _catalog)['facilities']);
       if (mounted) {
         setState(() {
+          if (_facility != facility) _clearSuggestedLocation();
           _facility = facility;
           _qr = code;
+          _facilitySearchVersion++;
           if (_location.text.trim().isEmpty) {
             for (final row in locations) {
               if (row['id'] == facility) {
-                _location.text = (row['label'] as String).split(' / ').last;
+                _suggestLocation((row['label'] as String).split(' / ').last);
                 break;
               }
             }
@@ -412,6 +524,8 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
                 'Select an existing campus facility.',
               }.contains(message)) {
             _facility = null;
+            _facilitySearchVersion++;
+            _clearSuggestedLocation();
             _qr = null;
             _catalog = widget.repository.catalog();
             _error = 'This location is no longer available. Select another facility to continue.';
@@ -497,6 +611,42 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
                         'No active facilities are available. Ask an administrator to check the campus catalog.',
                       ),
                     if (locations.isNotEmpty || widget.pending != null) ...[
+                      if (widget.pending == null) ...[
+                        const CorrectiveHeading('Start with a common fault'),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            for (final starter in _FaultStarter.values)
+                              ChoiceChip(
+                                label: Text(starter.title),
+                                selected: _starter == starter,
+                                onSelected: _busy
+                                    ? null
+                                    : (_) => _chooseStarter(starter),
+                              ),
+                          ],
+                        ),
+                        correctiveGap(),
+                        if (widget.recentLocation case final recent?
+                            when locations.any(
+                              (row) => row['id'] == recent.facilityId,
+                            )) ...[
+                          OutlinedButton.icon(
+                            onPressed: _busy
+                                ? null
+                                : () => _useRecentLocation(recent),
+                            icon: const Icon(Icons.history),
+                            label: Text(
+                              'Use last location: ${recent.facility}',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          correctiveGap(),
+                        ],
+                      ],
                       if (_nativeCamera && widget.pending == null) ...[
                         FilledButton.tonalIcon(
                           onPressed: _busy ? null : _scan,
@@ -516,33 +666,7 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
                       if (widget.pending case final report?)
                         Text(report.facility)
                       else
-                        DropdownButtonFormField<String>(
-                          key: ValueKey(_facility),
-                          initialValue: _facility,
-                          isExpanded: true,
-                          decoration: const InputDecoration(
-                            labelText: 'Facility or asset',
-                          ),
-                          items: locations
-                              .map(
-                                (row) => DropdownMenuItem<String>(
-                                  value: row['id'] as String,
-                                  child: Text(
-                                    '${row['label']} · ${row['zone']}',
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              )
-                              .toList(),
-                          onChanged: _busy
-                              ? null
-                              : (value) => setState(() {
-                                  if (_facility != value) _qr = null;
-                                  _facility = value;
-                                }),
-                          validator: (value) =>
-                              value == null ? 'Select a facility.' : null,
-                        ),
+                        _facilitySearch(locations),
                       correctiveGap(),
                       TextFormField(
                         controller: _location,
