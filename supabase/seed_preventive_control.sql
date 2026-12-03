@@ -1,29 +1,6 @@
 -- Demo data. Run after all migrations and demo account setup.
 begin;
 
-insert into public.preventive_zone (id, name) values
-  ('36000000-0000-4000-8000-000000000001', 'Engineering Block'),
-  ('36000000-0000-4000-8000-000000000002', 'Residential Campus')
-on conflict (id) do nothing;
-
-do $$
-declare
-  demo_admin uuid;
-begin
-  select a.user_id into strict demo_admin
-  from public.account a join auth.users u on u.id = a.user_id
-  where a.role = 'administrator' and a.is_active and u.email = 'admin@uni360.example';
-
-  insert into maintenance_api.preventive_zone_admin (zone_id, administrator_id)
-    values ('36000000-0000-4000-8000-000000000001', demo_admin)
-    on conflict do nothing;
-end;
-$$;
-
-insert into uni360_private.facility_access_scope (facility_id, zone_id)
-values ('36000000-0000-4000-8000-000000000016', '36000000-0000-4000-8000-000000000002')
-on conflict (facility_id) do nothing;
-
 insert into public.preventive_facility (id, parent_id, name, facility_type, metadata) values
   ('36000000-0000-4000-8000-000000000016', null, 'Hostel Courtyard', 'outdoor_area', '{}')
 on conflict (id) do nothing;
@@ -43,9 +20,9 @@ values
     array['Check for standing water', 'Record affected locations', 'Submit site notes'])
 on conflict (id) do nothing;
 
-insert into public.preventive_task_plan (id, task_definition_id, facility_id, zone_id, campaign_name) values
+insert into public.preventive_task_plan (id, task_definition_id, facility_id, campaign_name) values
   ('36000000-0000-4000-8000-000000000033', '36000000-0000-4000-8000-000000000023',
-    null, null, 'Monthly Campus Mosquito Control')
+    null, 'Monthly Campus Mosquito Control')
 on conflict (id) do nothing;
 
 insert into maintenance_api.preventive_campaign_target (plan_id, facility_id) values

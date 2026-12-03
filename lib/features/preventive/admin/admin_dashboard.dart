@@ -14,7 +14,9 @@ import 'admin_approvals.dart';
 import 'admin_catalog.dart';
 import 'admin_data.dart';
 import 'admin_leave_requests.dart';
+import 'admin_overview.dart';
 import 'admin_overdue_tasks.dart';
+import 'admin_scheduling.dart';
 import 'admin_workforce.dart';
 
 class AdminDashboard extends StatelessWidget {
@@ -314,30 +316,29 @@ class _Workspace extends StatefulWidget {
   State<_Workspace> createState() => _WorkspaceState();
 }
 
+enum _AdminSection {
+  overview('Overview', Icons.dashboard_outlined),
+  accounts('Account management', Icons.manage_accounts_outlined),
+  workforce('Workforce management', Icons.groups_outlined),
+  facilities('Facilities', Icons.apartment_outlined),
+  scheduling('Schedule Task', Icons.event_available_outlined),
+  approvals('Task approvals', Icons.fact_check_outlined),
+  leave('Leave requests', Icons.event_busy_outlined),
+  overdue('Overdue tasks', Icons.warning_amber_rounded);
+
+  const _AdminSection(this.label, this.icon);
+
+  final String label;
+  final IconData icon;
+}
+
 class _WorkspaceState extends State<_Workspace> {
-  int index = 0;
+  _AdminSection selected = _AdminSection.overview;
+  AdminOverviewDestination? overviewSchedule;
   CorrectiveAdminPage? correctivePage;
   int _correctiveSelection = 0;
   int overdueCount = 0;
   Timer? overdueTimer;
-  static const labels = [
-    'Account management',
-    'Workforce management',
-    'Facilities',
-    'Schedule Task',
-    'Task approvals',
-    'Leave requests',
-    'Overdue tasks',
-  ];
-  static const icons = [
-    Icons.manage_accounts_outlined,
-    Icons.groups_outlined,
-    Icons.apartment_outlined,
-    Icons.event_available_outlined,
-    Icons.fact_check_outlined,
-    Icons.event_busy_outlined,
-    Icons.warning_amber_rounded,
-  ];
 
   @override
   void initState() {
@@ -366,6 +367,28 @@ class _WorkspaceState extends State<_Workspace> {
     }
   }
 
+  void select(_AdminSection section, {AdminOverviewDestination? schedule}) {
+    setState(() {
+      selected = section;
+      overviewSchedule = schedule;
+    });
+    if (section == _AdminSection.overdue) unawaited(refreshOverdueCount());
+  }
+
+  void openOverviewDestination(AdminOverviewDestination destination) {
+    switch (destination) {
+      case AdminOverviewDestination.scheduledToday:
+      case AdminOverviewDestination.coverage:
+        select(_AdminSection.scheduling, schedule: destination);
+      case AdminOverviewDestination.overdue:
+        select(_AdminSection.overdue);
+      case AdminOverviewDestination.approvals:
+        select(_AdminSection.approvals);
+      case AdminOverviewDestination.leave:
+        select(_AdminSection.leave);
+    }
+  }
+
   Widget sidebar({required bool compact}) => Material(
     color: AppColors.navy,
     child: SafeArea(
@@ -380,17 +403,18 @@ class _WorkspaceState extends State<_Workspace> {
             child: ListView(
               padding: const EdgeInsets.symmetric(horizontal: 10),
               children: [
-                for (var i = 0; i < labels.length; i++)
+                for (final section in _AdminSection.values)
                   ListTile(
-                    leading: i == 6 && overdueCount > 0
+                    leading:
+                        section == _AdminSection.overdue && overdueCount > 0
                         ? Badge.count(
                             count: overdueCount,
-                            child: Icon(icons[i], color: Colors.white70),
+                            child: Icon(section.icon, color: Colors.white70),
                           )
-                        : Icon(icons[i], color: Colors.white70),
-                    title: Text(labels[i]),
+                        : Icon(section.icon, color: Colors.white70),
+                    title: Text(section.label),
                     textColor: Colors.white,
-                    selected: correctivePage == null && i == index,
+                    selected: correctivePage == null && section == selected,
                     selectedColor: Colors.white,
                     selectedTileColor: Colors.white12,
                     shape: RoundedRectangleBorder(
@@ -398,10 +422,9 @@ class _WorkspaceState extends State<_Workspace> {
                     ),
                     onTap: () {
                       setState(() {
-                        index = i;
                         correctivePage = null;
                       });
-                      if (i == 6) unawaited(refreshOverdueCount());
+                      select(section);
                       if (compact) Navigator.of(context).pop();
                     },
                   ),
@@ -489,18 +512,46 @@ class _WorkspaceState extends State<_Workspace> {
       builder: (context, size) {
         final compact = size.maxWidth < 820;
         final padding = EdgeInsets.all(compact ? 16 : 32);
-        final section = switch (index) {
-          0 => DialogTheme(
+        final section = switch (selected) {
+          _AdminSection.overview => AdminOverview(
+            data: data,
+            open: openOverviewDestination,
+          ),
+          _AdminSection.accounts => DialogTheme(
             data: DialogTheme.of(context)
                 .copyWith(elevation: 28, shadowColor: const Color(0xA6142234)),
             child: AdminAccounts(data: data, superAdmin: superAdmin),
           ),
-          1 => AdminWorkforce(data: data),
-          2 => AdminFacilities(data: data, padding: padding),
-          3 => AdminTaskTemplates(data: data, superAdmin: superAdmin),
-          4 => AdminApprovals(data: data),
-          5 => AdminLeaveRequests(data: data),
-          _ => AdminOverdueTasks(data: data),
+          _AdminSection.workforce => AdminWorkforce(data: data),
+          _AdminSection.facilities => AdminFacilities(
+            data: data,
+            padding: padding,
+          ),
+          _AdminSection.scheduling when overviewSchedule != null => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextButton.icon(
+                onPressed: () => select(_AdminSection.overview),
+                icon: const Icon(Icons.arrow_back),
+                label: const Text('Back to Overview'),
+              ),
+              AdminScheduledTasks(
+                key: ValueKey(overviewSchedule),
+                data: data,
+                first: adminToday(),
+                last:
+                    overviewSchedule == AdminOverviewDestination.scheduledToday
+                    ? adminToday()
+                    : null,
+                coverageOnly:
+                    overviewSchedule == AdminOverviewDestination.coverage,
+              ),
+            ],
+          ),
+          _AdminSection.scheduling => AdminTaskTemplates(data: data),
+          _AdminSection.approvals => AdminApprovals(data: data),
+          _AdminSection.leave => AdminLeaveRequests(data: data),
+          _AdminSection.overdue => AdminOverdueTasks(data: data),
         };
         return Scaffold(
           appBar: AppBar(
@@ -529,10 +580,10 @@ class _WorkspaceState extends State<_Workspace> {
                             correctivePage = page;
                           }),
                         )
-                      : index == 2
+                      : selected == _AdminSection.facilities
                       ? section
                       : SingleChildScrollView(
-                          key: ValueKey(index),
+                          key: ValueKey((selected, overviewSchedule)),
                           padding: padding,
                           child: section,
                         ),

@@ -1,5 +1,11 @@
-import 'package:flutter/material.dart';
+import 'dart:typed_data';
 
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+
+import '../../../core/utils/photo_upload.dart';
+import '../../../shared/account/presentation/profile_avatar.dart';
+import '../../../shared/account/supabase_account_repository.dart';
 import 'admin_data.dart';
 import 'admin_widgets.dart';
 
@@ -36,6 +42,7 @@ class _AdminAccountsState extends State<AdminAccounts> {
 
   Future<void> edit([AdminRow? row]) async {
     final create = row == null;
+    final editAvatar = row != null && !widget.superAdmin;
     final saved = await adminForm(
       context,
       '${create ? "Create" : "Edit"} ${role.toLowerCase()}',
@@ -44,7 +51,8 @@ class _AdminAccountsState extends State<AdminAccounts> {
         'employeeId': row?['employee_id'],
         'phone': row?['phone'],
       },
-      (values, _) => [
+      (values, refresh) => [
+        if (editAvatar) _avatarFields(row, values, refresh),
         adminText(
           values,
           'name',
@@ -76,9 +84,13 @@ class _AdminAccountsState extends State<AdminAccounts> {
           if (create) 'email': fieldText(values, 'email'),
           if (create) 'password': values['password'],
           if (!create) 'id': row['user_id'],
+          if (values['avatar'] case final Uint8List photo) 'avatar': photo,
+          if (values['removeAvatar'] == true) 'removeAvatar': true,
         });
       },
       action: create ? 'Create account' : 'Save changes',
+      dialogTheme: create ? null : adminCatalogDialogTheme(context),
+      useCommandButton: !create,
     );
     if (saved && mounted) {
       if (create) {
@@ -88,6 +100,98 @@ class _AdminAccountsState extends State<AdminAccounts> {
       }
       reload();
       adminMessage(context, create ? 'Account created.' : 'Account updated.');
+    }
+  }
+
+  Widget _avatarFields(AdminRow row, AdminRow values, VoidCallback refresh) {
+    final preview = values['avatar'] as Uint8List?;
+    final removed = values['removeAvatar'] == true;
+    final hasPhoto = row['profile_photo_path'] != null;
+    final choosing = values['choosingAvatar'] == true;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Profile avatar', style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 14,
+            runSpacing: 10,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              ProfileAvatar(
+                name: fieldText(values, 'name'),
+                dimension: 64,
+                photoUrl: removed ? null : row['profile_photo_url'] as String?,
+                preview: preview,
+              ),
+              AdminCommandButton(
+                label: preview != null || (hasPhoto && !removed)
+                    ? 'Change avatar'
+                    : 'Choose avatar',
+                icon: Icons.add_a_photo_outlined,
+                onPressed: choosing
+                    ? null
+                    : () => _chooseAvatar(values, refresh),
+              ),
+              if (preview != null || (hasPhoto && !removed))
+                AdminCommandButton(
+                  label: 'Remove avatar',
+                  icon: Icons.delete_outline,
+                  onPressed: choosing
+                      ? null
+                      : () {
+                          values.remove('avatar');
+                          values['removeAvatar'] = hasPhoto;
+                          values.remove('avatarError');
+                          refresh();
+                        },
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'JPG, PNG or WebP, up to 5 MB.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          if (values['avatarError'] case final String error)
+            Text(
+              error,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _chooseAvatar(AdminRow values, VoidCallback refresh) async {
+    values['choosingAvatar'] = true;
+    values.remove('avatarError');
+    refresh();
+    try {
+      final file = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1024,
+        maxHeight: 1024,
+        imageQuality: 85,
+        requestFullMetadata: false,
+      );
+      if (file == null) return;
+      if (await file.length() > SupabaseAccountRepository.maxPhotoBytes) {
+        throw const FormatException('Choose a photo up to 5 MB.');
+      }
+      final bytes = await file.readAsBytes();
+      photoUploadType(bytes);
+      values['avatar'] = bytes;
+      values.remove('removeAvatar');
+    } on FormatException catch (error) {
+      values['avatarError'] = error.message;
+    } on Exception {
+      values['avatarError'] = 'Could not open the photo. Try again.';
+    } finally {
+      values.remove('choosingAvatar');
+      refresh();
     }
   }
 

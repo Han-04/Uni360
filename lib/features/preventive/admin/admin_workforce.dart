@@ -178,7 +178,7 @@ class _WorkerProfileState extends State<_WorkerProfile> {
       data
           .table('worker_certification')
           .select(
-            'certification_id,certification_name,certification_no,expiry_date,document_path',
+            'certification_id,certification_name,certification_no,document_path',
           )
           .eq('worker_id', workerId)
           .order('certification_name', ascending: true)
@@ -248,6 +248,8 @@ class _WorkerProfileState extends State<_WorkerProfile> {
           'worker_id',
         );
       },
+      dialogTheme: adminCatalogDialogTheme(context),
+      useCommandButton: true,
     );
     if (saved && mounted) {
       reload();
@@ -273,6 +275,8 @@ class _WorkerProfileState extends State<_WorkerProfile> {
         );
       },
       action: 'Add skill',
+      dialogTheme: adminCatalogDialogTheme(context),
+      useCommandButton: true,
     );
     if (saved && mounted) {
       reload();
@@ -297,7 +301,7 @@ class _WorkerProfileState extends State<_WorkerProfile> {
     final saved = await adminForm(
       context,
       row == null ? 'Add certification' : 'Edit certification',
-      {...?row, 'expiry': DateTime.tryParse('${row?['expiry_date']}')},
+      row ?? {},
       (values, refresh) => [
         adminText(
           values,
@@ -307,15 +311,8 @@ class _WorkerProfileState extends State<_WorkerProfile> {
           max: 160,
         ),
         adminText(values, 'certification_no', 'Certificate ID', max: 120),
-        adminDate(
-          context,
-          values,
-          'expiry',
-          'Expiry date',
-          refresh,
-          clearable: true,
-        ),
-        OutlinedButton.icon(
+        AdminCommandButton(
+          expand: true,
           onPressed: () async {
             try {
               final file = await openFile(
@@ -337,15 +334,12 @@ class _WorkerProfileState extends State<_WorkerProfile> {
               refresh();
             }
           },
-          icon: const Icon(Icons.upload_file),
-          label: Text(
-            values['file'] is XFile
-                ? (values['file'] as XFile).name
-                : oldPath == null
-                ? 'Upload certificate'
-                : 'Replace document',
-            overflow: TextOverflow.ellipsis,
-          ),
+          icon: Icons.upload_file,
+          label: values['file'] is XFile
+              ? (values['file'] as XFile).name
+              : oldPath == null
+              ? 'Upload certificate'
+              : 'Replace document',
         ),
         const Text('JPG, PNG, WebP or PDF, up to 10 MB.'),
         if (values['file_error'] case final String error) Text(error),
@@ -371,9 +365,6 @@ class _WorkerProfileState extends State<_WorkerProfile> {
         final payload = {
           'certification_name': fieldText(values, 'certification_name'),
           'certification_no': optionalField(values, 'certification_no'),
-          'expiry_date': values['expiry'] == null
-              ? null
-              : isoDate(values['expiry'] as DateTime),
           'document_path': path,
         };
         final table = data.table('worker_certification');
@@ -397,6 +388,9 @@ class _WorkerProfileState extends State<_WorkerProfile> {
         }
         if (oldPath != null && oldPath != path) await removeDocument(oldPath);
       },
+      action: row == null ? 'Add certification' : 'Save changes',
+      dialogTheme: adminCatalogDialogTheme(context),
+      useCommandButton: true,
     );
     if (saved && mounted) {
       reload();
@@ -559,7 +553,7 @@ class _WorkerProfileState extends State<_WorkerProfile> {
                 ),
               ],
               child: AdminTable(
-                ['Name', 'Certificate ID', 'Expiry', 'Actions'],
+                ['Name', 'Certificate ID', 'Actions'],
                 [
                   for (final row in certificates)
                     [
@@ -576,7 +570,6 @@ class _WorkerProfileState extends State<_WorkerProfile> {
                             ),
                         ],
                       ),
-                      adminCell(row['expiry_date']),
                       adminAction(
                         'Edit certification',
                         () => editCertificate(row),

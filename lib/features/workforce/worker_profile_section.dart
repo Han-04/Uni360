@@ -193,38 +193,29 @@ class _CertificationTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final number = certificate.number;
-    final expiry = certificate.expiryDate;
     final loadDocumentUrl = certificate.loadDocumentUrl;
     return ListTile(
       leading: const Icon(Icons.workspace_premium_outlined),
       title: Text(certificate.name),
-      subtitle: number == null && expiry == null && loadDocumentUrl == null
+      subtitle: number == null && loadDocumentUrl == null
           ? null
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          : Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                if (number != null || loadDocumentUrl != null)
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          number == null
-                              ? 'Certificate document'
-                              : 'Certificate ID · $number',
-                        ),
-                      ),
-                      if (loadDocumentUrl != null)
-                        IconButton(
-                          tooltip: 'View certificate document',
-                          icon: const Icon(Icons.description_outlined),
-                          color: palette.link,
-                          onPressed: () =>
-                              _openDocument(context, loadDocumentUrl),
-                        ),
-                    ],
+                Flexible(
+                  child: Text(
+                    number == null
+                        ? 'Certificate document'
+                        : 'Certificate ID · $number',
                   ),
-                if (expiry != null) Text('Expires · $expiry'),
+                ),
+                if (loadDocumentUrl != null)
+                  IconButton(
+                    tooltip: 'View certificate document',
+                    icon: const Icon(Icons.description_outlined),
+                    color: palette.link,
+                    onPressed: () => _openDocument(context, loadDocumentUrl),
+                  ),
               ],
             ),
     );

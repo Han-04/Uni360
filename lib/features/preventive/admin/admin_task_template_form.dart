@@ -112,7 +112,6 @@ Future<bool> showTaskTemplateForm(
   required AdminData data,
   required Map<String, List<String>> categories,
   required List<String> workerRoles,
-  required String? zoneId,
   AdminRow? template,
   String? existingCategory,
 }) {
@@ -236,7 +235,6 @@ Future<bool> showTaskTemplateForm(
         'checklist': [for (final step in drafts[category]!) step.text.trim()],
         'required_job_role': optionalField(values, 'required_job_role'),
         'duration_minutes': int.parse(fieldText(values, 'duration_minutes')),
-        if (template == null) 'zone_id': zoneId,
       }, id: template?['id'] as String?);
     },
     action: template == null ? 'Create task checklist' : 'Save changes',

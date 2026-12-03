@@ -339,21 +339,25 @@ class AdminCommandButton extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.icon,
+    this.expand = false,
   });
 
   const AdminCommandButton.edit({super.key, required this.onPressed})
     : label = 'Edit',
-      icon = Icons.edit_outlined;
+      icon = Icons.edit_outlined,
+      expand = false;
 
   const AdminCommandButton.deactivate({
     super.key,
     required this.onPressed,
     this.icon = Icons.block_outlined,
-  }) : label = 'Deactivate';
+  }) : label = 'Deactivate',
+       expand = false;
 
   final String label;
   final VoidCallback? onPressed;
   final IconData? icon;
+  final bool expand;
 
   static const _disabledForeground = Color(0xFF666666);
   static final _style =
@@ -425,9 +429,12 @@ class AdminCommandButton extends StatelessWidget {
     onPressed: onPressed,
     style: _style,
     clipBehavior: Clip.antiAlias,
-    child: onPressed == null
-        ? _content(_disabledForeground)
-        : PointerHoverFill(minHeight: 52, content: _content),
+    child: SizedBox(
+      width: expand ? double.infinity : null,
+      child: onPressed == null
+          ? _content(_disabledForeground)
+          : PointerHoverFill(minHeight: 52, content: _content),
+    ),
   );
 }
 
@@ -787,46 +794,6 @@ Future<DateTime?> pickAdminDate(BuildContext context, DateTime date) =>
         child: child!,
       ),
     );
-
-Widget adminDate(
-  BuildContext context,
-  AdminRow values,
-  String key,
-  String label,
-  VoidCallback refresh, {
-  bool clearable = false,
-}) {
-  final date = values[key] as DateTime?;
-  return Padding(
-    padding: const EdgeInsets.only(bottom: 8),
-    child: Wrap(
-      spacing: 8,
-      children: [
-        OutlinedButton.icon(
-          onPressed: () async {
-            final picked = await pickAdminDate(context, date ?? adminToday());
-            if (picked != null) {
-              values[key] = DateTime.utc(picked.year, picked.month, picked.day);
-              refresh();
-            }
-          },
-          icon: const Icon(Icons.event_outlined),
-          label: Text(
-            '$label · ${date == null ? "Choose date" : isoDate(date)}',
-          ),
-        ),
-        if (clearable && date != null)
-          TextButton(
-            onPressed: () {
-              values[key] = null;
-              refresh();
-            },
-            child: const Text('Clear'),
-          ),
-      ],
-    ),
-  );
-}
 
 String fieldText(AdminRow values, String key) =>
     (values[key]?.toString() ?? '').trim();

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../../core/theme/neomorphic_theme.dart';
+import '../widgets/work_evidence_video.dart';
 
 class WorkEvidencePreview extends StatefulWidget {
   const WorkEvidencePreview({
@@ -8,11 +9,13 @@ class WorkEvidencePreview extends StatefulWidget {
     required this.loadPhotoUrl,
     required this.photoLabel,
     this.darkAppearance,
+    this.video = false,
   });
 
   final Future<String> Function() loadPhotoUrl;
   final String photoLabel;
   final ValueNotifier<bool>? darkAppearance;
+  final bool video;
 
   @override
   State<WorkEvidencePreview> createState() => _WorkEvidencePreviewState();
@@ -23,7 +26,7 @@ class _WorkEvidencePreviewState extends State<WorkEvidencePreview> {
 
   @override
   Widget build(BuildContext context) => NeomorphicPage(
-    title: 'Evidence photo',
+    title: widget.video ? 'Evidence video' : 'Evidence photo',
     darkAppearance: widget.darkAppearance,
     builder: (context, palette) => Padding(
       padding: const EdgeInsets.fromLTRB(18, 14, 18, 20),
@@ -44,10 +47,15 @@ class _WorkEvidencePreviewState extends State<WorkEvidencePreview> {
                       future: _photoUrl,
                       builder: (context, snapshot) {
                         if (snapshot.hasError) {
-                          return _message('Could not open the photo.');
+                          return _message(
+                            widget.video
+                                ? 'Could not open the video.'
+                                : 'Could not open the photo.',
+                          );
                         }
                         final url = snapshot.data;
                         if (url == null) return _loading(palette);
+                        if (widget.video) return WorkEvidenceVideo(url: url);
                         return Image.network(
                           url,
                           fit: BoxFit.contain,
@@ -82,7 +90,9 @@ class _WorkEvidencePreviewState extends State<WorkEvidencePreview> {
   Widget _loading(NeomorphicPalette palette) => Center(
     child: CircularProgressIndicator(
       color: palette.link,
-      semanticsLabel: 'Loading evidence photo',
+      semanticsLabel: widget.video
+          ? 'Loading evidence video'
+          : 'Loading evidence photo',
     ),
   );
 
@@ -92,7 +102,11 @@ class _WorkEvidencePreviewState extends State<WorkEvidencePreview> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const NeomorphicIconTile(Icons.broken_image_outlined),
+          NeomorphicIconTile(
+            widget.video
+                ? Icons.videocam_off_outlined
+                : Icons.broken_image_outlined,
+          ),
           const SizedBox(height: 14),
           Text(message, textAlign: TextAlign.center),
         ],

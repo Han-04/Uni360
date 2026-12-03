@@ -20,6 +20,8 @@ DateTime malaysiaToday() {
   return DateTime(now.year, now.month, now.day);
 }
 
+bool isEvidenceVideo(String path) => path.endsWith('.mp4');
+
 class AssignedWork {
   const AssignedWork({
     required this.id,
@@ -31,7 +33,7 @@ class AssignedWork {
     required this.checklist,
     this.status = AssignedWorkStatus.assigned,
     this.checkedItems = const {},
-    this.photoPaths = const [],
+    this.evidencePaths = const [],
     this.notes = '',
     this.feedback = '',
     this.locationVerifiedAt,
@@ -43,7 +45,7 @@ class AssignedWork {
   final List<String> locations, checklist;
   final AssignedWorkStatus status;
   final Set<int> checkedItems;
-  final List<String> photoPaths;
+  final List<String> evidencePaths;
   final String notes, feedback;
   final DateTime? locationVerifiedAt;
   final bool requiresPatrolRoute;
@@ -57,8 +59,8 @@ class AssignedWork {
         : status;
   }
 
-  bool get hasCameraPhoto =>
-      photoPaths.any((path) => path.split('/').last.startsWith('camera-'));
+  bool get hasCameraEvidence =>
+      evidencePaths.any((path) => path.split('/').last.startsWith('camera-'));
 }
 
 enum AssignedWorkStatus {
@@ -77,14 +79,10 @@ abstract interface class AssignedWorkActions {
   Future<void> start(String orderId);
   Future<void> checkItem(String orderId, int index, bool checked);
   Future<void> verifyLocation(String orderId, CampusPosition position);
-  Future<void> attachPhoto(
-    String workerId,
-    String orderId,
-    Uint8List bytes,
-    CampusPosition position,
-  );
+  Future<void> attachPhoto(String workerId, String orderId, Uint8List bytes);
+  Future<void> attachVideo(String workerId, String orderId, Uint8List bytes);
   Future<void> submit(String orderId, String notes, CampusPosition position);
-  Future<String> photoUrl(String path);
+  Future<String> evidenceUrl(String path);
 }
 
 class AssignedWorkRepository implements AssignedWorkActions {
@@ -95,7 +93,7 @@ class AssignedWorkRepository implements AssignedWorkActions {
     id,title,instructions,checklist,scheduled_for,due_at,status,checked_items,worker_notes,review_note,location_verified_at,requires_patrol_route,
     preventive_work_order_target(facility_path),preventive_work_evidence(path)
   ''';
-  static const maxPhotoBytes = 10485760;
+  static const maxEvidenceBytes = 10485760;
   static const _bucket = 'preventive-work-evidence';
 
   void _requireWorker(String workerId) {
@@ -168,7 +166,7 @@ class AssignedWorkRepository implements AssignedWorkActions {
         (status) => status.value == row['status'],
       ),
       checkedItems: (row['checked_items'] as List).cast<int>().toSet(),
-      photoPaths: (row['preventive_work_evidence'] as List)
+      evidencePaths: (row['preventive_work_evidence'] as List)
           .map((photo) => photo['path'] as String)
           .toList(),
       notes: row['worker_notes'] as String,
@@ -213,7 +211,6 @@ class AssignedWorkRepository implements AssignedWorkActions {
     String orderId,
     String action,
     CampusPosition position, {
-    String? photo,
     String? notes,
   }) async {
     final status = await _client.rpc<String>(
@@ -222,7 +219,6 @@ class AssignedWorkRepository implements AssignedWorkActions {
         'target_order': orderId,
         'action': action,
         ...position.toParams(),
-        'photo': photo,
         'notes': notes,
       },
     );
@@ -235,21 +231,32 @@ class AssignedWorkRepository implements AssignedWorkActions {
   }
 
   @override
-  Future<String> photoUrl(String path) =>
+  Future<String> evidenceUrl(String path) =>
       _client.storage.from(_bucket).createSignedUrl(path, 300);
 
   @override
-  Future<void> attachPhoto(
+  Future<void> attachPhoto(String workerId, String orderId, Uint8List bytes) =>
+      _attachEvidence(workerId, orderId, bytes, video: false);
+
+  @override
+  Future<void> attachVideo(String workerId, String orderId, Uint8List bytes) =>
+      _attachEvidence(workerId, orderId, bytes, video: true);
+
+  Future<void> _attachEvidence(
     String workerId,
     String orderId,
-    Uint8List bytes,
-    CampusPosition position,
-  ) async {
+    Uint8List bytes, {
+    required bool video,
+  }) async {
     _requireWorker(workerId);
-    if (bytes.isEmpty || bytes.length > maxPhotoBytes) {
-      throw const FormatException('Take a new photo under 10 MB.');
+    if (bytes.isEmpty || bytes.length > maxEvidenceBytes) {
+      throw FormatException(
+        video ? 'Record a video up to 10 MB.' : 'Take a photo up to 10 MB.',
+      );
     }
-    final (extension, mime) = photoUploadType(bytes);
+    final (extension, mime) = video
+        ? _videoUploadType(bytes)
+        : photoUploadType(bytes);
     final random = Random.secure();
     final key = List.generate(
       16,
@@ -264,14 +271,21 @@ class AssignedWorkRepository implements AssignedWorkActions {
     );
     try {
       _requireWorker(workerId);
-      await _campusAction(orderId, 'camera', position, photo: path);
+      await _action(orderId, 'attach', {'evidence_path': path});
     } catch (_) {
       try {
         await storage.remove([path]);
       } catch (_) {
-        // The server refuses to delete a photo already attached to an order.
+        // The server refuses to delete evidence already attached to an order.
       }
       rethrow;
     }
   }
+}
+
+(String, String) _videoUploadType(Uint8List bytes) {
+  if (bytes.length < 16 || String.fromCharCodes(bytes, 4, 8) != 'ftyp') {
+    throw const FormatException('Could not read this clip. Record it again.');
+  }
+  return ('mp4', 'video/mp4');
 }

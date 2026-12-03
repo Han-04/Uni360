@@ -161,16 +161,6 @@ class _FacilityPageState extends State<_FacilityPage> {
     AdminRow? parent,
     String? childType,
   }) async {
-    List<AdminRow> facilities = const [];
-    if (row != null) {
-      try {
-        facilities = await data.facilities();
-      } catch (error) {
-        if (mounted) adminMessage(context, adminError(error));
-        return;
-      }
-      if (!mounted) return;
-    }
     final metadata = Map<String, dynamic>.from(
       row?['metadata'] as Map? ?? const {},
     );
@@ -178,13 +168,6 @@ class _FacilityPageState extends State<_FacilityPage> {
     final addLabel = parent == null
         ? 'Create facility'
         : _addLabels[createType] ?? 'Add sub-location';
-    final parents = {
-      for (final item in facilities)
-        if (item['id'] != row?['id'] &&
-            (item['effective_active'] == true ||
-                item['id'] == row?['parent_id']))
-          item['id'] as String: item['name'] as String,
-    };
     final saved = await adminForm(
       context,
       row != null ? 'Edit facility' : addLabel,
@@ -192,7 +175,6 @@ class _FacilityPageState extends State<_FacilityPage> {
         'name': row?['name'],
         'facility_type': row?['facility_type'] ?? createType ?? 'room',
         _facilityTypeLabelKey: metadata[_facilityTypeLabelKey],
-        'parent_id': row?['parent_id'] ?? '',
         'toilet': false,
       },
       (values, refresh) => [
@@ -225,10 +207,9 @@ class _FacilityPageState extends State<_FacilityPage> {
             required: true,
           ),
         if (row != null)
-          adminSelect(values, 'parent_id', 'Parent facility', {
-            '': 'No parent',
-            ...parents,
-          }, refresh),
+          Text(
+            'Parent facility · ${row['parent_id'] == null ? 'No parent' : parent?['name'] ?? 'Current parent'}',
+          ),
         if (row == null && values['facility_type'] == 'room')
           adminCheck(values, 'toilet', 'Toilet room', refresh),
       ],
@@ -255,9 +236,7 @@ class _FacilityPageState extends State<_FacilityPage> {
           'name': fieldText(values, 'name'),
           'facility_type': type,
           'metadata': updatedMetadata,
-          'parent_id': row != null
-              ? optionalField(values, 'parent_id')
-              : parent?['id'],
+          if (row == null) 'parent_id': parent?['id'],
         };
         await data.saveFacility(payload, id: row?['id'] as String?);
       },
@@ -368,9 +347,16 @@ class _FacilityPageState extends State<_FacilityPage> {
                 when byId[parent?['parent_id']]?['facility_type'] == 'room' =>
               'Room property',
             'asset' => 'Facility property',
-            _ => 'Open a building to see its locations and properties.',
+            _ => 'Open a facility to see its locations and properties.',
           },
           actions: [
+            if (parent != null && currentType != 'asset')
+              AdminCommandButton(
+                label: 'Edit facility',
+                icon: Icons.edit_outlined,
+                onPressed: () =>
+                    edit(row: parent, parent: byId[parent['parent_id']]),
+              ),
             if (parent != null)
               AdminCommandButton(
                 label: 'Schedules for this location',
@@ -403,7 +389,10 @@ class _FacilityPageState extends State<_FacilityPage> {
                 adminCell(_facilityTypeLabel(parent!)),
                 _facilityStatusBadge(parent),
                 adminCommandRow([
-                  AdminCommandButton.edit(onPressed: () => edit(row: parent)),
+                  AdminCommandButton.edit(
+                    onPressed: () =>
+                        edit(row: parent, parent: byId[parent['parent_id']]),
+                  ),
                   if (parent['is_active'] == true)
                     AdminCommandButton.deactivate(
                       onPressed: () => _deactivateRecord(parent),
@@ -438,7 +427,9 @@ class _FacilityPageState extends State<_FacilityPage> {
                   adminCell(_facilityTypeLabel(row)),
                   _facilityStatusBadge(row),
                   adminCommandRow([
-                    AdminCommandButton.edit(onPressed: () => edit(row: row)),
+                    AdminCommandButton.edit(
+                      onPressed: () => edit(row: row, parent: parent),
+                    ),
                     AdminCommandButton(
                       label: 'Schedules',
                       icon: Icons.calendar_month_outlined,
@@ -504,13 +495,8 @@ class _FacilityPageState extends State<_FacilityPage> {
 }
 
 class AdminTaskTemplates extends StatefulWidget {
-  const AdminTaskTemplates({
-    super.key,
-    required this.data,
-    required this.superAdmin,
-  });
+  const AdminTaskTemplates({super.key, required this.data});
   final AdminData data;
-  final bool superAdmin;
 
   @override
   State<AdminTaskTemplates> createState() => _AdminTaskTemplatesState();
@@ -525,7 +511,7 @@ class _AdminTaskTemplatesState extends State<AdminTaskTemplates> {
   bool openingEditor = false;
   AdminRow? template;
 
-  Future<(List<AdminRow>, List<AdminRow>)> load() async {
+  Future<List<AdminRow>> load() async {
     var query = data.table('preventive_task_definition').select(taskFields);
     if (search.isNotEmpty) {
       final escaped = search.replaceAllMapped(
@@ -534,14 +520,10 @@ class _AdminTaskTemplatesState extends State<AdminTaskTemplates> {
       );
       query = query.ilike('title', '%$escaped%');
     }
-    final results = await Future.wait([
-      query
-          .order('title', ascending: true)
-          .order('id')
-          .range(page * 25, (page + 1) * 25),
-      data.zones(),
-    ]);
-    return (results[0], results[1]);
+    return query
+        .order('title', ascending: true)
+        .order('id')
+        .range(page * 25, (page + 1) * 25);
   }
 
   void reload() {
@@ -557,7 +539,7 @@ class _AdminTaskTemplatesState extends State<AdminTaskTemplates> {
     listing = load();
   });
 
-  Future<void> edit(String? zoneId, [AdminRow? row]) async {
+  Future<void> edit([AdminRow? row]) async {
     if (openingEditor) return;
     openingEditor = true;
     try {
@@ -571,7 +553,6 @@ class _AdminTaskTemplatesState extends State<AdminTaskTemplates> {
         data: data,
         categories: categories,
         workerRoles: workerRoles,
-        zoneId: zoneId,
         template: row,
         existingCategory: row == null ? null : taskCategory(row),
       );
@@ -614,12 +595,7 @@ class _AdminTaskTemplatesState extends State<AdminTaskTemplates> {
     if (template case final row?) {
       return AdminRangeSchedule(data: data, template: row, back: back);
     }
-    return AdminLoad(listing, (result) {
-      final (rows, zones) = result;
-      final campus = zones.where((zone) => zone['name'] == 'TAR UMT Campus');
-      final zoneId = widget.superAdmin
-          ? null
-          : (campus.firstOrNull ?? zones.firstOrNull)?['id'] as String?;
+    return AdminLoad(listing, (rows) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -634,9 +610,7 @@ class _AdminTaskTemplatesState extends State<AdminTaskTemplates> {
               ),
               AdminCommandButton(
                 label: 'Create Task Check List',
-                onPressed: zoneId != null || widget.superAdmin
-                    ? () => edit(zoneId)
-                    : null,
+                onPressed: edit,
               ),
             ],
           ),
@@ -668,7 +642,7 @@ class _AdminTaskTemplatesState extends State<AdminTaskTemplates> {
                         category: taskCategory(row),
                       ),
                     ),
-                    AdminCommandButton.edit(onPressed: () => edit(zoneId, row)),
+                    AdminCommandButton.edit(onPressed: () => edit(row)),
                     if (row['is_active'] == true) ...[
                       AdminCommandButton(
                         label: 'Schedule',
