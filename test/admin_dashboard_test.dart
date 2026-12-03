@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uni360/app/uni360_app.dart';
@@ -9,9 +11,11 @@ import 'package:uni360/features/preventive/admin/admin_approvals.dart';
 import 'package:uni360/features/preventive/admin/admin_catalog.dart';
 import 'package:uni360/features/preventive/admin/admin_data.dart';
 import 'package:uni360/features/preventive/admin/admin_day_timetable.dart';
+import 'package:uni360/features/preventive/admin/admin_overview_chart.dart';
 import 'package:uni360/features/preventive/admin/admin_schedule_review.dart';
 import 'package:uni360/features/preventive/admin/admin_scheduling.dart';
 import 'package:uni360/features/preventive/admin/admin_widgets.dart';
+import 'package:uni360/features/preventive/admin/pointer_hover_fill.dart';
 import 'package:uni360/shared/account/account.dart';
 import 'package:uni360/shared/account/presentation/profile_avatar.dart';
 
@@ -119,6 +123,56 @@ class _TestAdministration extends AdminData {
     'Toilet Cleaning': ['Clean fixtures'],
   };
   final taskTemplates = <AdminRow>[];
+  final trendRequests = <(String?, String?)>[];
+
+  @override
+  Future<AdminOverviewSnapshot> overview() async {
+    final today = DateTime.utc(2026, 12, 3);
+    return AdminOverviewSnapshot.fromRow({
+      'today': isoDate(today),
+      'counts': {
+        'scheduled_today': 6,
+        'overdue': 1,
+        'awaiting_approval': 2,
+        'needs_coverage': 3,
+      },
+      'task_queue': [
+        {
+          'kind': 'overdue',
+          'title': 'Washroom inspection',
+          'location': 'Block D',
+          'event_at': '2026-12-02T10:00:00Z',
+        },
+      ],
+    });
+  }
+
+  @override
+  Future<AdminOverviewTrend> overviewTrend({
+    String? buildingId,
+    String? taskType,
+  }) async {
+    trendRequests.add((buildingId, taskType));
+    final today = DateTime.utc(2026, 12, 3);
+    return AdminOverviewTrend.fromRow({
+      'buildings': [
+        {'id': 'block-d', 'name': 'Block D'},
+      ],
+      'task_types': ['Toilet Cleaning'],
+      'days': [
+        for (var day = 30; day > 0; day--)
+          {
+            'day': isoDate(today.subtract(Duration(days: day))),
+            'scheduled': buildingId != null && taskType != null
+                ? 1
+                : buildingId != null || taskType != null
+                ? 2
+                : 3,
+            'completed': buildingId == null ? 2 : 1,
+          },
+      ],
+    });
+  }
 
   @override
   SupabaseQueryBuilder table(String name) => _FixtureQuery(switch (name) {
@@ -197,6 +251,12 @@ class _TestAdministration extends AdminData {
       });
       return {};
     }
+    if (action == 'edit') {
+      final row = saved.singleWhere((row) => row['user_id'] == values['id']);
+      row['full_name'] = values['name'];
+      if (values['removeAvatar'] == true) row.remove('profile_photo_path');
+      return {};
+    }
     expect(action, 'list');
     final status = values['status'];
     final search = (values['search'] as String).toLowerCase();
@@ -218,7 +278,6 @@ class _TestAdministration extends AdminData {
       (row['full_name'] as String).toLowerCase().contains(term) ||
       (row['employee_id'] as String? ?? '').toLowerCase().contains(term);
 
-  @override
   Future<List<AdminRow>> facilities() async => [
     {
       'id': 'building',
@@ -226,7 +285,6 @@ class _TestAdministration extends AdminData {
       'facility_type': 'building',
       'is_active': true,
       'effective_active': true,
-      'zone_id': 'zone',
     },
     {
       'id': 'floor',
@@ -235,7 +293,6 @@ class _TestAdministration extends AdminData {
       'facility_type': 'floor',
       'is_active': true,
       'effective_active': true,
-      'zone_id': 'zone',
     },
     {
       'id': 'toilet',
@@ -245,7 +302,6 @@ class _TestAdministration extends AdminData {
       'metadata': {'room_type': 'toilet'},
       'is_active': true,
       'effective_active': true,
-      'zone_id': 'zone',
     },
     ...createdFacilities,
   ];
@@ -260,7 +316,6 @@ class _TestAdministration extends AdminData {
     final matches = [
       for (final row in all)
         if (row['parent_id'] == trail.lastOrNull &&
-            (trail.isNotEmpty || row['facility_type'] == 'building') &&
             (row['name'] as String).toLowerCase().contains(
               search.toLowerCase(),
             ))
@@ -354,11 +409,6 @@ class _TestAdministration extends AdminData {
     building,
   );
 
-  @override
-  Future<List<AdminRow>> zones() async => [
-    {'id': 'zone', 'name': 'Main Campus'},
-  ];
-
   DateTime? reviewDay;
 
   @override
@@ -390,6 +440,7 @@ class _TestAdministration extends AdminData {
           'worker_id': 'worker',
           'status': 'submitted',
           'scheduled_for': '2026-11-17T11:00:00+08:00',
+          'due_at': '2026-11-17T12:00:00+08:00',
           'submitted_at': '2026-11-17T11:45:00+08:00',
           'instructions': 'Clean the fixtures.',
           'checklist': ['Clean fixtures'],
@@ -462,10 +513,12 @@ class _WorkforceProfileFixture extends _TestAdministration {
   _WorkforceProfileFixture({
     this.availability = const [],
     this.orders = const [],
+    this.certifications = const [],
   });
 
   final List<AdminRow> availability;
   final List<AdminRow> orders;
+  final List<AdminRow> certifications;
 
   @override
   SupabaseQueryBuilder table(String name) => _FixtureQuery(switch (name) {
@@ -479,9 +532,8 @@ class _WorkforceProfileFixture extends _TestAdministration {
     ],
     'worker_availability' => availability,
     'preventive_work_order' => orders,
-    'worker_skill' ||
-    'worker_certification' ||
-    'preventive_work_completion' => [],
+    'worker_certification' => certifications,
+    'worker_skill' || 'preventive_work_completion' => [],
     _ => throw ArgumentError.value(name),
   });
 }
@@ -560,13 +612,129 @@ Future<void> enterAdmin(
 }
 
 void main() {
+  testWidgets(
+    'Overview opens first and updates the interactive work order trend',
+    (tester) async {
+      final data = _TestAdministration();
+      await enterAdmin(tester, AccountRole.administrator, data: data);
+      final sidebar = find.byType(ListTile);
+      expect(
+        (tester.widget<ListTile>(sidebar.first).title as Text).data,
+        'Overview',
+      );
+      expect(tester.widget<ListTile>(sidebar.first).selected, isTrue);
+      expect(find.text('Campus operations'), findsOneWidget);
+      expect(find.byIcon(Icons.running_with_errors_outlined), findsOneWidget);
+      for (final title in ['Needs attention', 'Task completion']) {
+        expect(
+          tester.widget<Text>(find.text(title)).style?.fontWeight,
+          FontWeight.w700,
+        );
+      }
+      expect(find.text('Item'), findsOneWidget);
+      expect(find.text('Status'), findsOneWidget);
+      expect(find.text('Washroom inspection'), findsOneWidget);
+      expect(find.text('Overdue'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Overdue')).dx,
+        greaterThan(tester.getTopLeft(find.text('Washroom inspection')).dx),
+      );
+      expect(find.text('14 of 21 completed'), findsOneWidget);
+
+      expect(
+        find.widgetWithText(AdminCommandButton, 'Refresh overview'),
+        findsOneWidget,
+      );
+      final range = find.widgetWithText(AdminFilterMenu, 'Date range');
+      await tester.tap(range);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(MenuItemButton, 'Last 30 days'));
+      await tester.pumpAndSettle();
+      expect(find.text('60 of 90 completed'), findsOneWidget);
+      final chart = find.descendant(
+        of: find.byType(AdminOverviewChart),
+        matching: find.byType(CustomPaint),
+      );
+      final firstPoint = tester.getTopLeft(chart) + const Offset(56, 55);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: firstPoint - const Offset(0, 80));
+      await mouse.moveTo(firstPoint);
+      await tester.pumpAndSettle();
+      final tooltip = find.descendant(
+        of: find.descendant(
+          of: find.byType(AdminOverviewChart),
+          matching: find.byType(CustomSingleChildLayout),
+        ),
+        matching: find.byType(Text),
+      );
+      List<String?> tooltipText() =>
+          tester.widgetList<Text>(tooltip).map((text) => text.data).toList();
+      expect(tooltipText(), ['3 Nov 2026', 'Scheduled', '3', 'Completed', '2']);
+      await mouse.moveTo(firstPoint - const Offset(0, 80));
+      await mouse.removePointer();
+      await tester.pumpAndSettle();
+      expect(find.text('3 Nov 2026'), findsNothing);
+
+      await tester.tapAt(firstPoint);
+      await tester.pumpAndSettle();
+      expect(find.text('3 Nov 2026'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      expect(find.text('4 Nov 2026'), findsOneWidget);
+      await tester.tap(find.widgetWithText(AdminFilterMenu, 'Building'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(MenuItemButton, 'Block D'));
+      await tester.pumpAndSettle();
+      expect(data.trendRequests.last, ('block-d', null));
+      expect(find.text('30 of 60 completed'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(AdminFilterMenu, 'Task type'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(MenuItemButton, 'Toilet Cleaning'));
+      await tester.pumpAndSettle();
+      expect(data.trendRequests.last, ('block-d', 'Toilet Cleaning'));
+      expect(find.text('30 of 30 completed'), findsOneWidget);
+      await tester.tap(range);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(MenuItemButton, 'Last 7 days'));
+      await tester.pumpAndSettle();
+      expect(find.text('7 of 7 completed'), findsOneWidget);
+      expect(data.trendRequests, hasLength(3));
+
+      await tester.tap(find.widgetWithText(AdminFilterMenu, 'Building'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(MenuItemButton, 'All locations'));
+      await tester.pumpAndSettle();
+      expect(data.trendRequests.last, (null, 'Toilet Cleaning'));
+      expect(find.text('14 of 14 completed'), findsOneWidget);
+      await tester.tap(find.text('Needs coverage'));
+      await tester.pumpAndSettle();
+      expect(find.text('Tasks needing coverage'), findsOneWidget);
+      expect(
+        tester
+            .widget<AdminScheduledTasks>(find.byType(AdminScheduledTasks))
+            .coverageOnly,
+        isTrue,
+      );
+    },
+  );
+
   testWidgets('Workforce profile styles columns and illustrates an empty day', (
     tester,
   ) async {
     await enterAdmin(
       tester,
       AccountRole.administrator,
-      data: _WorkforceProfileFixture(),
+      data: _WorkforceProfileFixture(
+        certifications: const [
+          {
+            'certification_id': 'certificate-1',
+            'certification_name': 'Safety training',
+            'certification_no': 'SAF-001',
+            'expiry_date': '2099-06-30',
+          },
+        ],
+      ),
     );
     await tester.tap(find.text('Workforce management'));
     await tester.pumpAndSettle();
@@ -616,6 +784,87 @@ void main() {
       expect(style?.backgroundColor?.resolve({}), Colors.white);
       expect(style?.foregroundColor?.resolve({}), Colors.black);
     }
+
+    for (final (label, action) in [
+      ('Edit profile', 'Save changes'),
+      ('Add Skill', 'Add skill'),
+      ('Add Certifications', 'Add certification'),
+    ]) {
+      final open = find.widgetWithText(AdminCommandButton, label);
+      await tester.ensureVisible(open);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      final dialog = find.byType(AlertDialog);
+      expect(
+        find.descendant(
+          of: dialog,
+          matching: find.widgetWithText(AdminCommandButton, action),
+        ),
+        findsOneWidget,
+      );
+      if (action == 'Add certification') {
+        expect(find.textContaining('Expiry date'), findsNothing);
+        final upload = find.byWidgetPredicate(
+          (widget) =>
+              widget is AdminCommandButton &&
+              widget.label == 'Upload certificate',
+        );
+        final fill = find.descendant(
+          of: upload,
+          matching: find.byType(PointerHoverFill),
+        );
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(
+          location: tester.getTopLeft(upload) + const Offset(12, 16),
+        );
+        await tester.pump(const Duration(milliseconds: 120));
+        await tester.pumpAndSettle();
+        final highlight = find.descendant(
+          of: fill,
+          matching: find.byType(ClipPath),
+        );
+        expect(tester.getRect(highlight), tester.getRect(upload));
+        await mouse.removePointer();
+      }
+      await tester.tap(find.widgetWithText(AdminCommandButton, 'Cancel'));
+      await tester.pumpAndSettle();
+    }
+
+    final certifications = find.widgetWithText(
+      AdminSectionCard,
+      'Certifications',
+    );
+    final certificateTable = find.descendant(
+      of: certifications,
+      matching: find.byType(DataTable),
+    );
+    expect(
+      tester
+          .widget<DataTable>(certificateTable)
+          .columns
+          .map((column) => (column.label as Text).data),
+      ['Name', 'Certificate ID', 'Actions'],
+    );
+    expect(find.text('2099-06-30'), findsNothing);
+    final editCertificate = find.text('Edit certification');
+    await tester.ensureVisible(editCertificate);
+    await tester.tap(editCertificate);
+    await tester.pumpAndSettle();
+    final certificateDialog = find.widgetWithText(
+      AlertDialog,
+      'Edit certification',
+    );
+    expect(certificateDialog, findsOneWidget);
+    expect(find.textContaining('Expiry date'), findsNothing);
+    expect(
+      find.descendant(
+        of: certificateDialog,
+        matching: find.byType(TextFormField),
+      ),
+      findsNWidgets(2),
+    );
+    await tester.tap(find.widgetWithText(AdminCommandButton, 'Cancel'));
+    await tester.pumpAndSettle();
 
     final previousMonth = find.byTooltip('Previous month');
     await tester.ensureVisible(previousMonth);
@@ -775,7 +1024,7 @@ void main() {
   testWidgets('Administrator can open the overdue alert list', (tester) async {
     await enterAdmin(tester, AccountRole.administrator);
     expect(find.byType(Badge), findsOneWidget);
-    await tester.tap(find.text('Overdue tasks'));
+    await tester.tap(find.widgetWithText(ListTile, 'Overdue tasks'));
     await tester.pumpAndSettle();
     final overdue = tester.widget<DataTable>(find.byType(DataTable));
     expect(overdue.headingRowColor?.resolve({}), Colors.black);
@@ -794,6 +1043,8 @@ void main() {
         {'full_name': 'Disabled Worker', 'is_active': false},
       ]);
     await enterAdmin(tester, AccountRole.administrator, data: data);
+    await tester.tap(find.text('Account management'));
+    await tester.pumpAndSettle();
     expect(find.text('Enabled Worker'), findsOneWidget);
     expect(find.text('Disabled Worker'), findsOneWidget);
     final active = find.text('Active');
@@ -825,6 +1076,39 @@ void main() {
     expect(deactivate, findsNothing);
   });
 
+  testWidgets('Account edit can remove a worker avatar on save', (
+    tester,
+  ) async {
+    final data = _TestAdministration()
+      ..saved.add({
+        'user_id': 'worker-1',
+        'full_name': 'Test Worker',
+        'employee_id': 'EMP-0001',
+        'is_active': true,
+        'profile_photo_path': 'worker-1/old.png',
+      });
+    await enterAdmin(tester, AccountRole.administrator, data: data);
+    await tester.tap(find.text('Account management'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(AdminCommandButton, 'Edit'));
+    await tester.pumpAndSettle();
+    expect(find.text('Profile avatar'), findsOneWidget);
+    expect(
+      find.widgetWithText(AdminCommandButton, 'Change avatar'),
+      findsOneWidget,
+    );
+    await tester.tap(find.widgetWithText(AdminCommandButton, 'Remove avatar'));
+    await tester.pumpAndSettle();
+    expect(
+      find.widgetWithText(AdminCommandButton, 'Choose avatar'),
+      findsOneWidget,
+    );
+    expect(data.saved.single['profile_photo_path'], 'worker-1/old.png');
+    await tester.tap(find.widgetWithText(AdminCommandButton, 'Save changes'));
+    await tester.pumpAndSettle();
+    expect(data.saved.single['profile_photo_path'], isNull);
+  });
+
   testWidgets('Worker lists paginate after applying search and filters', (
     tester,
   ) async {
@@ -841,6 +1125,8 @@ void main() {
       ]);
     await enterAdmin(tester, AccountRole.administrator, data: data);
 
+    await tester.tap(find.text('Account management'));
+    await tester.pumpAndSettle();
     int rowCount() =>
         tester.widget<DataTable>(find.byType(DataTable)).rows.length;
     Future<void> next() async {
@@ -904,6 +1190,8 @@ void main() {
     'Flutter Web keeps admin sign-in, facility hierarchy and sign-out on the admin route',
     (tester) async {
       await enterAdmin(tester, AccountRole.administrator);
+      await tester.tap(find.text('Account management'));
+      await tester.pumpAndSettle();
       expect(find.text('Worker accounts'), findsOneWidget);
       expect(
         find.widgetWithText(AdminCommandButton, 'Create worker'),
@@ -1191,6 +1479,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Toilet room'), findsNothing);
       expect(find.text('Additional facility details'), findsNothing);
+      expect(find.text('Change parent'), findsNothing);
+      expect(find.text('Parent facility · Annex level'), findsOneWidget);
       await tester.enterText(
         find.byKey(const ValueKey('name')),
         'Annex Washroom',
@@ -1201,6 +1491,7 @@ void main() {
         (row) => row['id'] == 'annex-room',
       );
       expect(updatedRoom['name'], 'Annex Washroom');
+      expect(updatedRoom['parent_id'], 'annex-level');
       expect(updatedRoom['metadata'], {
         'room_type': 'toilet',
         'facility_type_label': 'Toilet',
@@ -1396,7 +1687,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(admin.taskTemplates.single['required_job_role'], 'Cleaner');
-      expect(admin.taskTemplates.single['zone_id'], 'zone');
+      expect(admin.taskTemplates.single.containsKey('zone_id'), isFalse);
       expect(admin.taskTemplates.single['duration_minutes'], 45);
       expect(admin.taskTemplates.single['category'], 'Lift inspection');
       expect(
@@ -1627,7 +1918,7 @@ void main() {
           {
             'id': 'test-building-$index',
             'name': 'Facility ${index.toString().padLeft(2, '0')}',
-            'facility_type': 'building',
+            'facility_type': index == 12 ? 'outdoor_area' : 'building',
             'is_active': true,
             'effective_active': true,
           },
@@ -1653,6 +1944,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Facility 02 ›'), findsOneWidget);
     expect(find.text('Facility 12 ›'), findsNothing);
+    await tester.enterText(search, 'Facility 12');
+    await tester.tap(find.widgetWithText(AdminCommandButton, 'Search'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Facility 12 ›'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(AdminCommandButton, 'Edit facility'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('name')), 'Outdoor court');
+    await tester.tap(find.widgetWithText(AdminCommandButton, 'Save changes'));
+    await tester.pumpAndSettle();
+    expect(find.text('Outdoor court'), findsOneWidget);
   });
 
   testWidgets(

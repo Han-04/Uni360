@@ -8,10 +8,20 @@ const cors = {
 
 const fields = 'user_id,employee_id,full_name,phone,is_active,created_at';
 const pageSize = 20;
+const maxAvatarBytes = 5 * 1024 * 1024;
 const json = (value: unknown, status = 200) => Response.json(value, {
   status, headers: { ...cors, 'Cache-Control': 'no-store' },
 });
 const fail = (message: string, status: number) => json({ error: message }, status);
+
+function avatarType(bytes: Uint8Array): [string, string] | null {
+  const matches = (offset: number, signature: number[]) =>
+    signature.every((byte, index) => bytes[offset + index] === byte);
+  if (matches(0, [255, 216, 255])) return ['jpg', 'image/jpeg'];
+  if (matches(0, [137, 80, 78, 71, 13, 10, 26, 10])) return ['png', 'image/png'];
+  if (matches(0, [82, 73, 70, 70]) && matches(8, [87, 69, 66, 80])) return ['webp', 'image/webp'];
+  return null;
+}
 
 Deno.serve(async (request) => {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
@@ -33,8 +43,14 @@ Deno.serve(async (request) => {
       : actor?.is_active && actor.role === 'administrator' ? 'worker' : null;
     if (!targetRole) return fail('An active administrator account is required.', 403);
 
-    const input = await request.json().catch(() => null);
+    const multipart = request.headers.get('Content-Type')?.startsWith('multipart/form-data');
+    const input = await (multipart
+      ? request.formData().then((form) => Object.fromEntries(form.entries()))
+      : request.json()).catch(() => null);
     if (!input || typeof input !== 'object' || Array.isArray(input)) return fail('Invalid request.', 400);
+    if (multipart && (input.action !== 'edit' || !(input.avatar instanceof File))) {
+      return fail('Choose a profile avatar to upload.', 400);
+    }
     if ((input.action === 'edit' || input.action === 'deactivate') &&
         (typeof input.id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.id))) {
       return fail('Invalid account identifier.', 400);
@@ -72,11 +88,64 @@ Deno.serve(async (request) => {
     }
     const contact = { full_name, employee_id, phone };
     if (input.action === 'edit') {
-      const { data, error } = await client.from('account').update(contact)
-        .eq('user_id', input.id).eq('role', targetRole).select('user_id').maybeSingle();
+      const avatar = multipart ? input.avatar as File : null;
+      const changeAvatar = avatar !== null || input.removeAvatar === true;
+      let previous: string | null = null;
+      let uploaded: string | null = null;
+      const photos = client.storage.from('account-photos');
+
+      if (changeAvatar) {
+        if (targetRole !== 'worker') return fail('Only worker avatars can be managed here.', 403);
+        const { data: account, error } = await client.from('account')
+          .select('profile_photo_path').eq('user_id', input.id).eq('role', targetRole).maybeSingle();
+        if (error) throw error;
+        if (!account) return fail('Account not found in your scope.', 404);
+        previous = account.profile_photo_path;
+
+        if (avatar) {
+          if (avatar.size === 0 || avatar.size > maxAvatarBytes) {
+            return fail('Choose a photo up to 5 MB.', 400);
+          }
+          const bytes = new Uint8Array(await avatar.arrayBuffer());
+          const type = avatarType(bytes);
+          if (!type) return fail('Choose a JPG, PNG or WebP photo.', 400);
+          const [extension, contentType] = type;
+          uploaded = `${input.id}/${crypto.randomUUID()}.${extension}`;
+          const { error: uploadError } = await photos.upload(uploaded, bytes, {
+            contentType, cacheControl: '0', upsert: false,
+          });
+          if (uploadError) throw uploadError;
+        }
+      }
+
+      let update = client.from('account')
+        .update(changeAvatar ? { ...contact, profile_photo_path: uploaded } : contact)
+        .eq('user_id', input.id).eq('role', targetRole);
+      if (changeAvatar) {
+        update = previous === null
+          ? update.is('profile_photo_path', null)
+          : update.eq('profile_photo_path', previous);
+      }
+      const { data, error } = await update.select('user_id').maybeSingle();
+      if (uploaded && (error?.code === '23505' || (!error && !data))) {
+        // These responses establish that the upload was never attached.
+        const { error: cleanupError } = await photos.remove([uploaded]);
+        if (cleanupError) console.error('Unused avatar cleanup failed', cleanupError.name);
+      }
       if (error?.code === '23505') return fail('That employee ID is already in use.', 409);
       if (error) throw error;
-      return data ? json({ ok: true }) : fail('Account not found in your scope.', 404);
+      if (!data) return changeAvatar
+        ? fail('The worker profile changed. Close the form and try again.', 409)
+        : fail('Account not found in your scope.', 404);
+      if (changeAvatar && previous?.startsWith(`${input.id}/`)) {
+        const { data: current, error: readError } = await client.from('account')
+          .select('profile_photo_path').eq('user_id', input.id).maybeSingle();
+        if (!readError && current && current.profile_photo_path !== previous) {
+          const { error: cleanupError } = await photos.remove([previous]);
+          if (cleanupError) console.error('Previous avatar cleanup failed', cleanupError.name);
+        }
+      }
+      return json({ ok: true });
     }
 
     const email = typeof input.email === 'string' ? input.email.trim().toLowerCase() : '';

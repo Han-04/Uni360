@@ -12,7 +12,9 @@
 	<key>FlutterDeepLinkingEnabled</key>
 	<false/>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan facility QR codes and take photos as evidence of Uni360 tasks.</string>
+	<string>Scan facility QR codes and capture photos and videos as task evidence.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Record sound when you capture a task evidence video.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Verify campus work and record your route during a Security Patrol you start.</string>
 	<key>UIBackgroundModes</key>

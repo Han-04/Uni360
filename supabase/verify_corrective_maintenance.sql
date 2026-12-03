@@ -6,7 +6,6 @@ set local plpgsql.check_asserts = on;
 
 do $$
 declare
-  zone uuid := gen_random_uuid();
   facility uuid := gen_random_uuid();
   admin_id uuid := gen_random_uuid();
   fixture_worker uuid := gen_random_uuid();
@@ -38,9 +37,6 @@ begin
     (reporter_id, upper(reporter_id::text), 'Corrective Test Reporter', 'reporter'),
     (linked_reporter, upper(linked_reporter::text), 'Corrective Linked Reporter', 'reporter');
 
-  insert into public.preventive_zone(id, name) values (zone, 'Corrective test ' || zone);
-  insert into maintenance_api.preventive_zone_admin(zone_id, administrator_id) values (zone, admin_id);
-  insert into uni360_private.facility_access_scope(facility_id, zone_id) values (facility, zone);
   insert into public.preventive_facility(id, name, facility_type)
   values (facility, 'Verification facility', 'building');
 
@@ -164,7 +160,7 @@ begin
   perform set_config('request.jwt.claim.sub', admin_id::text, true);
   assert exists (select 1 from maintenance_api.corrective_position where incident_id = incident), 'Admin could not read check-in.';
   assert exists (select 1 from maintenance_api.corrective_notification
-    where incident_id = escalation and title = 'Escalated'), 'The managed-zone admin did not receive escalation.';
+    where incident_id = escalation and title = 'Escalated'), 'The administrator did not receive escalation.';
   assert public.corrective_admin(incident, 'approve', '{"note":"Repair verified by test"}') = 'resolved';
   assert public.corrective_admin(incident, 'archive', '{"note":"Closed and retained for audit."}') = 'resolved';
   assert exists (select 1 from public.corrective_incident where id = incident and archived_at is not null);

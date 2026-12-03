@@ -219,6 +219,12 @@ void main() {
       await tester.tap(find.text('Apply for leave'));
       await tester.pumpAndSettle();
       expect(find.text('Apply for leave'), findsOneWidget);
+      await tester.tap(find.byTooltip('Use dark appearance'));
+      await tester.pumpAndSettle();
+      expect(
+        Theme.of(tester.element(find.text('Apply for leave'))).brightness,
+        Brightness.dark,
+      );
       await tester.scrollUntilVisible(
         find.text('Supporting document (optional)'),
         150,
@@ -233,6 +239,10 @@ void main() {
       await tester.tap(find.text('Start date'));
       await tester.pumpAndSettle();
       expect(find.text('Select start date'), findsOneWidget);
+      expect(
+        Theme.of(tester.element(find.text('Select start date'))).brightness,
+        Brightness.dark,
+      );
       final localizations = MaterialLocalizations.of(
         tester.element(find.text('Select start date')),
       );
@@ -251,10 +261,7 @@ void main() {
       );
       await tester.tap(find.byTooltip(todayLabel));
       await tester.pumpAndSettle();
-      expect(
-        find.text('Note: You are applying for 1 day of leave.'),
-        findsOneWidget,
-      );
+      expect(find.text('You are applying for 1 day of leave.'), findsOneWidget);
       await tester.ensureVisible(find.textContaining('Ends ·'));
       await tester.tap(find.textContaining('Ends ·'));
       await tester.pumpAndSettle();
@@ -267,7 +274,7 @@ void main() {
       await tester.tap(find.byTooltip(localizations.formatFullDate(tomorrow)));
       await tester.pumpAndSettle();
       expect(
-        find.text('Note: You are applying for 2 days of leave.'),
+        find.text('You are applying for 2 days of leave.'),
         findsOneWidget,
       );
       await tester.enterText(find.byType(TextFormField), 'Family event');
@@ -279,6 +286,10 @@ void main() {
       await tester.ensureVisible(find.text('Leave history'));
       await tester.tap(find.text('Leave history'));
       await tester.pumpAndSettle();
+      expect(
+        Theme.of(tester.element(find.text('Leave history'))).brightness,
+        Brightness.dark,
+      );
       expect(find.text('Pending approval'), findsOneWidget);
       expect(find.text('2 days'), findsOneWidget);
       expect(find.text('Family event'), findsOneWidget);

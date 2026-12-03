@@ -27,11 +27,10 @@ class WorkerCertification {
   const WorkerCertification({
     required this.name,
     required this.number,
-    required this.expiryDate,
     this.loadDocumentUrl,
   });
   final String name;
-  final String? number, expiryDate;
+  final String? number;
   final Future<String> Function()? loadDocumentUrl;
 }
 
@@ -46,7 +45,7 @@ class WorkerProfileRepository {
         .select('''
       job_role,current_workload,employment_status,
       worker_skill(skill(skill_name)),
-      worker_certification(certification_name,certification_no,expiry_date,document_path)
+      worker_certification(certification_name,certification_no,document_path)
       ''')
         .eq('worker_id', workerId)
         .maybeSingle();
@@ -74,7 +73,6 @@ class WorkerProfileRepository {
     return WorkerCertification(
       name: row['certification_name'] as String,
       number: row['certification_no'] as String?,
-      expiryDate: row['expiry_date'] as String?,
       loadDocumentUrl: path == null
           ? null
           : () => _client.storage

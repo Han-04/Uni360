@@ -198,7 +198,11 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (widget.leave case final repository?)
-            WorkerLeaveEntry(workerId: account.id, repository: repository),
+            WorkerLeaveEntry(
+              workerId: account.id,
+              repository: repository,
+              darkAppearance: _darkAppearance,
+            ),
         ],
       );
       final preventive = AssignedWorkShell(

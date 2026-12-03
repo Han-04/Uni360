@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 typedef AdminRow = Map<String, dynamic>;
@@ -12,13 +14,47 @@ typedef ScheduleLocationPage = ({
   int total,
 });
 
+typedef AdminOverviewDay = ({DateTime day, int scheduled, int completed});
+
+class AdminOverviewSnapshot {
+  AdminOverviewSnapshot.fromRow(AdminRow row)
+    : today = DateTime.parse(row['today'] as String),
+      counts = (row['counts'] as Map).cast<String, int>(),
+      taskQueue = adminRows(row['task_queue']),
+      leave = row['leave'] as AdminRow?;
+
+  final DateTime today;
+  final Map<String, int> counts;
+  final List<AdminRow> taskQueue;
+  final AdminRow? leave;
+}
+
+class AdminOverviewTrend {
+  AdminOverviewTrend.fromRow(AdminRow row)
+    : buildings = {
+        for (final building in adminRows(row['buildings']))
+          building['id'] as String: building['name'] as String,
+      },
+      taskTypes = (row['task_types'] as List? ?? const []).cast<String>(),
+      days = [
+        for (final day in adminRows(row['days']))
+          (
+            day: DateTime.parse(day['day'] as String),
+            scheduled: day['scheduled'] as int,
+            completed: day['completed'] as int,
+          ),
+      ];
+
+  final Map<String, String> buildings;
+  final List<String> taskTypes;
+  final List<AdminOverviewDay> days;
+}
+
 List<AdminRow> adminRows(Object? value) =>
     (value as List? ?? const []).cast<AdminRow>();
 
-const facilityFields =
-    'id,name,parent_id,facility_type,metadata,is_active,effective_active:preventive_facility_is_active';
 const taskFields =
-    'id,title,category,zone_id,instructions,required_job_role,checklist,is_active,duration_minutes';
+    'id,title,category,instructions,required_job_role,checklist,is_active,duration_minutes';
 const orderFields =
     'id,title,worker_id,scheduled_for,due_at,status,preventive_work_order_target(facility_path)';
 const _workerDirectoryPageSize = 25;
@@ -41,6 +77,21 @@ class AdminData {
   SupabaseQueryBuilder table(String name) =>
       client.schema('maintenance_api').from(name);
 
+  Future<AdminOverviewSnapshot> overview() async =>
+      AdminOverviewSnapshot.fromRow(
+        await client.rpc<AdminRow>('admin_preventive_overview'),
+      );
+
+  Future<AdminOverviewTrend> overviewTrend({
+    String? buildingId,
+    String? taskType,
+  }) async => AdminOverviewTrend.fromRow(
+    await client.rpc<AdminRow>(
+      'admin_preventive_overview_trend',
+      params: {'target_building': buildingId, 'task_type': taskType},
+    ),
+  );
+
   Future<AdminRow> accounts(String action, AdminRow values) async {
     if (action == 'list') {
       final result = await client.rpc<AdminRow>(
@@ -61,9 +112,16 @@ class AdminData {
       };
     }
     try {
+      final payload = {'action': action, ...values};
+      final avatar = payload.remove('avatar') as Uint8List?;
       final response = await client.functions.invoke(
         'manage-accounts',
-        body: {'action': action, ...values},
+        body: avatar == null
+            ? payload
+            : payload.map((key, value) => MapEntry(key, value.toString())),
+        files: avatar == null
+            ? null
+            : [MultipartFile.fromBytes('avatar', avatar, filename: 'avatar')],
       );
       return response.data as AdminRow;
     } on FunctionException catch (error) {
@@ -102,9 +160,6 @@ class AdminData {
       );
     }
   }
-
-  Future<List<AdminRow>> facilities() =>
-      all(table('preventive_facility').select(facilityFields), 'name', 'id');
 
   Future<FacilityPage> facilityPage(
     List<String> trail,
@@ -196,9 +251,6 @@ class AdminData {
       },
     );
   }
-
-  Future<List<AdminRow>> zones() =>
-      all(table('preventive_zone').select('id,name'), 'name', 'id');
 
   Future<Map<String, List<String>>> taskCategories() async {
     final rows = await all(

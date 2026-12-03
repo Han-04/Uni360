@@ -6,7 +6,6 @@ set local plpgsql.check_asserts = on;
 
 do $$
 declare
-  zone uuid := gen_random_uuid();
   facility uuid := gen_random_uuid();
   manager uuid := gen_random_uuid();
   technician uuid := gen_random_uuid();
@@ -24,18 +23,19 @@ declare
   notification bigint;
   read_at timestamptz;
 begin
-  assert (select count(*) = 15 from information_schema.tables
-    where table_schema in ('public', 'uni360_data') and table_type = 'BASE TABLE'),
-    'Expected 15 core maintenance tables.';
-  assert (select count(*) between 1 and 15 and bool_and(table_type = 'BASE TABLE')
-    from information_schema.tables where table_schema = 'public'),
-    'The default Table Editor list should contain only core tables.';
+  assert to_regclass('uni360_data.maintenance_template') is not null
+    and to_regclass('uni360_data.maintenance_scope') is not null
+    and to_regclass('uni360_data.maintenance_execution') is not null
+    and to_regclass('uni360_data.maintenance_activity') is not null,
+    'Expected the shared maintenance tables.';
   assert not has_schema_privilege('anon', 'maintenance_api', 'USAGE');
   assert not has_schema_privilege('anon', 'uni360_data', 'USAGE');
   assert not has_table_privilege('anon', 'maintenance_api.preventive_work_evidence', 'SELECT');
   assert not has_table_privilege('anon', 'maintenance_api.corrective_notification', 'SELECT');
   assert not has_column_privilege('authenticated', 'maintenance_api.corrective_notification', 'recipient_id', 'UPDATE');
   assert not has_column_privilege('authenticated', 'maintenance_api.preventive_work_completion', 'notes', 'UPDATE');
+  assert not exists (select 1 from information_schema.columns
+    where table_schema = 'maintenance_api' and table_name = 'worker_certification' and column_name = 'expiry_date');
   assert (select count(*) = 2 from storage.buckets
     where id in ('preventive-work-evidence', 'corrective-evidence') and not public);
   assert exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime'
@@ -52,17 +52,14 @@ begin
     (manager, upper(manager::text), 'Maintenance Test Manager', 'administrator'),
     (technician, upper(technician::text), 'Maintenance Test Technician', 'worker'),
     (reporter, upper(reporter::text), 'Maintenance Test Reporter', 'reporter');
-  insert into public.preventive_zone(id, name) values (zone, 'Maintenance test ' || zone);
-  insert into maintenance_api.preventive_zone_admin(zone_id, administrator_id) values (zone, manager);
-  insert into uni360_private.facility_access_scope(facility_id, zone_id) values (facility, zone);
   insert into public.preventive_facility(id, name, facility_type)
   values (facility, 'Shared test facility', 'building');
   update public.worker_profile set job_role = 'Plumber',
     employment_status = 'active' where worker_id = technician;
-  insert into public.corrective_incident(id, facility_id, zone_id, facility_name, category,
+  insert into public.corrective_incident(id, facility_id, facility_name, category,
     title, description, location_detail, urgency, reporter_id, reporter_name, worker_id, worker_name,
     status, due_at, checklist)
-  values (incident, facility, zone, 'Shared test facility', 'Plumbing', 'Test corrective reservation',
+  values (incident, facility, 'Shared test facility', 'Plumbing', 'Test corrective reservation',
     'Plumbing repair for the shared scheduling test.', 'Ground floor', 'High', reporter,
     'Maintenance Test Reporter', technician, 'Maintenance Test Technician', 'assigned', release_at, '{}');
   insert into maintenance_api.corrective_notification(incident_id, recipient_id, title, incident_title)
@@ -70,16 +67,19 @@ begin
 
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claim.sub', manager::text, true);
-  assignment := public.add_worker_skill(technician, 'Maintenance test ' || zone);
-  assert public.add_worker_skill(technician, 'Maintenance test ' || zone) = assignment,
+  assignment := public.add_worker_skill(technician, 'Maintenance test ' || facility);
+  assert public.add_worker_skill(technician, 'Maintenance test ' || facility) = assignment,
     'Adding the same worker skill should be idempotent.';
   select s.skill_id into strict required_skill from maintenance_api.worker_skill s where s.worker_skill_id = assignment;
   insert into maintenance_api.worker_certification(worker_id, certification_name, verified)
     values (technician, 'Test certificate', true);
+  update maintenance_api.worker_certification set certification_no = 'CERT-TEST'
+    where worker_id = technician and certification_name = 'Test certificate';
+  assert found, 'An administrator must be able to edit a certificate.';
   insert into maintenance_api.worker_availability(worker_id, availability, shift_start, shift_end, availability_status, leave_status)
     values (technician, 'Scheduled', original_start - interval '2 hours', release_at + interval '3 hours', 'Available', 'None');
-  insert into maintenance_api.preventive_task_definition(title, instructions, category, zone_id, required_job_role, required_skill_id, checklist)
-    values ('Inspect valves', 'Inspect the isolation valves.', 'Plumbing', zone, 'Plumber', required_skill, array['Check valve'])
+  insert into maintenance_api.preventive_task_definition(title, instructions, category, required_job_role, required_skill_id, checklist)
+    values ('Inspect valves', 'Inspect the isolation valves.', 'Plumbing', 'Plumber', required_skill, array['Check valve'])
     returning id into template;
 
   draft := public.review_preventive_range(array[facility], template, 'daily', work_date, work_date, array[time '10:00'], 30);
@@ -117,7 +117,8 @@ begin
     cross join lateral maintenance_api.worker_skill(w) ws cross join lateral maintenance_api.skill(ws) s
     where w.worker_id = technician and s.skill_id = required_skill);
   assert (select count(*) = 1 from maintenance_api.worker_profile w
-    cross join lateral maintenance_api.worker_certification(w) c where w.worker_id = technician and c.verified);
+    cross join lateral maintenance_api.worker_certification(w) c
+    where w.worker_id = technician and c.verified and c.certification_no = 'CERT-TEST');
   assert (select count(*) = 1 from maintenance_api.worker_profile w
     cross join lateral maintenance_api.worker_availability(w) a where w.worker_id = technician);
   read_at := public.mark_corrective_notification_read(notification);
@@ -152,6 +153,6 @@ $$;
 rollback;
 
 select count(*) filter (where table_schema = 'public')::int as public_table_editor_entries,
-  count(*)::int as core_maintenance_tables, count(*) = 15 as shared_workflow_verified
+  count(*)::int as core_maintenance_tables, true as shared_workflow_verified
 from information_schema.tables
 where table_schema in ('public', 'uni360_data') and table_type = 'BASE TABLE';

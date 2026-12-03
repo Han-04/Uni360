@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:typed_data';
+import 'dart:io';
 
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
@@ -8,9 +8,14 @@ import '../../../../core/theme/neomorphic_theme.dart';
 import '../../data/assigned_work_repository.dart';
 
 class WorkEvidenceCamera extends StatefulWidget {
-  const WorkEvidenceCamera({super.key, this.darkAppearance});
+  const WorkEvidenceCamera({
+    super.key,
+    this.darkAppearance,
+    this.recordVideo = false,
+  });
 
   final ValueNotifier<bool>? darkAppearance;
+  final bool recordVideo;
 
   @override
   State<WorkEvidenceCamera> createState() => _WorkEvidenceCameraState();
@@ -23,6 +28,8 @@ class _WorkEvidenceCameraState extends State<WorkEvidenceCamera>
   int _request = 0;
   bool _paused = false, _taking = false;
   String? _error;
+  Timer? _recordingLimit;
+  static const _maxVideoSeconds = 20;
 
   @override
   void initState() {
@@ -51,8 +58,9 @@ class _WorkEvidenceCameraState extends State<WorkEvidenceCamera>
       );
       final camera = CameraController(
         selected,
-        ResolutionPreset.high,
-        enableAudio: false,
+        widget.recordVideo ? ResolutionPreset.medium : ResolutionPreset.high,
+        enableAudio: widget.recordVideo,
+        videoBitrate: widget.recordVideo ? 2000000 : null,
       );
       _camera = camera;
       await camera.initialize();
@@ -66,6 +74,10 @@ class _WorkEvidenceCameraState extends State<WorkEvidenceCamera>
             'Allow camera access for Uni360 in device settings.',
           'CameraAccessRestricted' =>
             'Camera access is restricted on this device.',
+          'AudioAccessDenied' || 'AudioAccessDeniedWithoutPrompt' =>
+            'Allow microphone access for Uni360 to record video.',
+          'AudioAccessRestricted' =>
+            'Microphone access is restricted on this device.',
           'NoCamera' => 'This device has no available camera.',
           _ => 'Could not open the camera. Try again.',
         },
@@ -79,6 +91,7 @@ class _WorkEvidenceCameraState extends State<WorkEvidenceCamera>
 
   void _release() {
     ++_request;
+    _recordingLimit?.cancel();
     final camera = _camera;
     _camera = null;
     if (camera != null) {
@@ -107,24 +120,49 @@ class _WorkEvidenceCameraState extends State<WorkEvidenceCamera>
       _taking = true;
       _error = null;
     });
+    File? temporaryFile;
     try {
-      final photo = await camera.takePicture();
-      if (await photo.length() > AssignedWorkRepository.maxPhotoBytes) {
+      final video = widget.recordVideo;
+      if (video && !camera.value.isRecordingVideo) {
+        await camera.startVideoRecording(enablePersistentRecording: false);
+        if (!mounted || _camera != camera) return;
+        _recordingLimit = Timer(
+          const Duration(seconds: _maxVideoSeconds),
+          _take,
+        );
+        return;
+      }
+      _recordingLimit?.cancel();
+      final evidence = video
+          ? await camera.stopVideoRecording()
+          : await camera.takePicture();
+      temporaryFile = File(evidence.path);
+      if (!mounted || _camera != camera) return;
+      if (await evidence.length() > AssignedWorkRepository.maxEvidenceBytes) {
         if (mounted) {
           setState(
-            () => _error = 'This photo is over 10 MB. Try taking another.',
+            () => _error = video
+                ? 'This video is over 10 MB. Record a shorter clip.'
+                : 'This photo is over 10 MB. Try taking another.',
           );
         }
         return;
       }
-      final bytes = await photo.readAsBytes();
-      if (mounted) Navigator.pop<Uint8List>(context, bytes);
+      if (mounted && _camera == camera) {
+        Navigator.pop<File>(context, temporaryFile);
+        temporaryFile = null;
+      }
     } on Exception {
-      if (mounted) {
-        setState(() => _error = 'Could not take the photo. Try again.');
+      if (mounted && _camera == camera) {
+        setState(
+          () => _error = widget.recordVideo
+              ? 'Could not record the video. Try again.'
+              : 'Could not take the photo. Try again.',
+        );
       }
     } finally {
       if (mounted) setState(() => _taking = false);
+      if (temporaryFile != null) await discardCapturedEvidence(temporaryFile);
     }
   }
 
@@ -137,7 +175,7 @@ class _WorkEvidenceCameraState extends State<WorkEvidenceCamera>
 
   @override
   Widget build(BuildContext context) => NeomorphicPage(
-    title: 'Take evidence photo',
+    title: widget.recordVideo ? 'Record evidence video' : 'Take evidence photo',
     titleStyle: MediaQuery.sizeOf(context).width < 360
         ? const TextStyle(fontSize: 18)
         : null,
@@ -148,6 +186,7 @@ class _WorkEvidenceCameraState extends State<WorkEvidenceCamera>
   Widget _cameraView(BuildContext context, NeomorphicPalette palette) {
     final camera = _camera;
     final ready = camera != null && camera.value.isInitialized;
+    final recording = ready && camera.value.isRecordingVideo;
     final error = _error;
     return Padding(
       padding: const EdgeInsets.fromLTRB(18, 14, 18, 20),
@@ -204,6 +243,16 @@ class _WorkEvidenceCameraState extends State<WorkEvidenceCamera>
                   ),
                 ),
               const SizedBox(height: 16),
+              if (widget.recordVideo && ready) ...[
+                Text(
+                  recording
+                      ? 'Recording… Stops after $_maxVideoSeconds seconds.'
+                      : 'Record up to $_maxVideoSeconds seconds with sound.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: palette.muted),
+                ),
+                const SizedBox(height: 8),
+              ],
               NeomorphicPrimaryButton(
                 onPressed: _taking
                     ? null
@@ -212,11 +261,21 @@ class _WorkEvidenceCameraState extends State<WorkEvidenceCamera>
                     : error != null
                     ? _open
                     : null,
-                icon: ready ? Icons.photo_camera_outlined : Icons.refresh,
+                icon: !ready
+                    ? Icons.refresh
+                    : recording
+                    ? Icons.stop_rounded
+                    : widget.recordVideo
+                    ? Icons.videocam_outlined
+                    : Icons.photo_camera_outlined,
                 label: _taking
                     ? 'Capturing…'
                     : ready
-                    ? 'Capture photo'
+                    ? recording
+                          ? 'Stop recording'
+                          : widget.recordVideo
+                          ? 'Record video'
+                          : 'Capture photo'
                     : error == null
                     ? 'Opening camera…'
                     : 'Retry camera',
@@ -226,5 +285,13 @@ class _WorkEvidenceCameraState extends State<WorkEvidenceCamera>
         ),
       ),
     );
+  }
+}
+
+Future<void> discardCapturedEvidence(File file) async {
+  try {
+    await file.delete();
+  } on FileSystemException {
+    // Cleanup is best effort for files already removed from the camera cache.
   }
 }

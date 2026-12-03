@@ -1302,11 +1302,11 @@ class _EscalationDialogState extends State<_EscalationDialog> {
               items: const [
                 DropdownMenuItem(
                   value: 'both',
-                  child: Text('Zone and super administrators'),
+                  child: Text('All administrators'),
                 ),
                 DropdownMenuItem(
-                  value: 'zone',
-                  child: Text('Zone administrators'),
+                  value: 'administrators',
+                  child: Text('Administrators'),
                 ),
                 DropdownMenuItem(
                   value: 'supervisors',
@@ -1612,7 +1612,7 @@ class _SiteDialogState extends State<_SiteDialog> {
               .where((row) => row['can_manage'] == true);
           if (sites.isEmpty) {
             return const Text(
-              'Assign this account to a facility zone before configuring check-in.',
+              'No active facilities are available for check-in.',
             );
           }
           return SingleChildScrollView(

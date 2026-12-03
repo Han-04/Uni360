@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
 
+import '../data/assigned_work_repository.dart' show isEvidenceVideo;
 import '../data/patrol_route.dart';
+import '../presentation/widgets/work_evidence_video.dart';
 import 'admin_data.dart';
 import 'admin_patrol_map.dart';
 import 'admin_widgets.dart';
+
+typedef _Evidence = ({String path, String? url});
 
 class AdminApprovals extends StatefulWidget {
   const AdminApprovals({super.key, required this.data});
@@ -18,7 +22,7 @@ class _AdminApprovalsState extends State<AdminApprovals> {
   int page = 0;
   String? selected;
   late var listing = load();
-  Future<(AdminRow, List<String?>, PatrolRoute?)>? submission;
+  Future<(AdminRow, List<_Evidence>, PatrolRoute?)>? submission;
   Map<String, AdminRow> workers = {};
 
   Future<List<AdminRow>> load() async {
@@ -43,7 +47,7 @@ class _AdminApprovalsState extends State<AdminApprovals> {
     });
   }
 
-  Future<(AdminRow, List<String?>, PatrolRoute?)> loadSubmission(
+  Future<(AdminRow, List<_Evidence>, PatrolRoute?)> loadSubmission(
     String id,
   ) async {
     final row = await data.withCatalogWorkOrders(
@@ -56,13 +60,15 @@ class _AdminApprovalsState extends State<AdminApprovals> {
       throw const FormatException('This task is no longer awaiting review.');
     }
     final evidence = await Future.wait(
-      adminRows(row['preventive_work_evidence']).map((photo) async {
+      adminRows(row['preventive_work_evidence']).map((evidence) async {
+        final path = evidence['path'] as String;
         try {
-          return await data.client.storage
+          final url = await data.client.storage
               .from('preventive-work-evidence')
-              .createSignedUrl(photo['path'] as String, 300);
+              .createSignedUrl(path, 300);
+          return (path: path, url: url);
         } catch (_) {
-          return null;
+          return (path: path, url: null);
         }
       }),
     );
@@ -147,7 +153,19 @@ class _AdminApprovalsState extends State<AdminApprovals> {
     ),
   );
 
-  Widget detail(AdminRow row, List<String?> evidence, PatrolRoute? route) {
+  Widget video(String url, int index) => SizedBox(
+    width: 220,
+    height: 150,
+    child: OutlinedButton.icon(
+      onPressed: () => adminDetails(context, 'Evidence video ${index + 1}', [
+        SizedBox(height: 340, child: WorkEvidenceVideo(url: url)),
+      ]),
+      icon: const Icon(Icons.play_circle_outline),
+      label: Text('Video ${index + 1}'),
+    ),
+  );
+
+  Widget detail(AdminRow row, List<_Evidence> evidence, PatrolRoute? route) {
     final checklist = (row['checklist'] as List).cast<String>();
     final checked = (row['checked_items'] as List).cast<int>();
     return Column(
@@ -163,7 +181,9 @@ class _AdminApprovalsState extends State<AdminApprovals> {
               child: const Text('Return for changes'),
             ),
             FilledButton(
-              onPressed: evidence.isNotEmpty && !evidence.contains(null)
+              onPressed:
+                  evidence.isNotEmpty &&
+                      evidence.every((item) => item.url != null)
                   ? () => review(row, true)
                   : null,
               child: const Text('Approve completion'),
@@ -201,19 +221,22 @@ class _AdminApprovalsState extends State<AdminApprovals> {
           Text(row['worker_notes'] as String),
         ],
         const SizedBox(height: 18),
-        Text('Photo evidence', style: Theme.of(context).textTheme.titleLarge),
-        if (evidence.isEmpty) const Text('No evidence photos are available.'),
+        Text('Evidence', style: Theme.of(context).textTheme.titleLarge),
+        if (evidence.isEmpty) const Text('No evidence is available.'),
         Wrap(
           spacing: 12,
           runSpacing: 12,
           children: [
-            for (final (index, url) in evidence.indexed)
-              if (url == null)
-                const Text(
-                  'Could not open an evidence photo. Reopen this submission to retry.',
-                )
+            for (final (index, item) in evidence.indexed)
+              if (item.url case final url?)
+                if (isEvidenceVideo(item.path))
+                  video(url, index)
+                else
+                  photo(url, index)
               else
-                photo(url, index),
+                const Text(
+                  'Could not open an attachment. Reopen this submission to retry.',
+                ),
           ],
         ),
       ],

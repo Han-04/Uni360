@@ -9,7 +9,6 @@ declare
   manager uuid := gen_random_uuid();
   limited_admin uuid := gen_random_uuid();
   inactive_worker uuid := gen_random_uuid();
-  zones uuid[] := array[gen_random_uuid(), gen_random_uuid()];
   facilities uuid[] := array[gen_random_uuid(), gen_random_uuid()];
   added_facility uuid;
   workers uuid[] := array[gen_random_uuid(), gen_random_uuid(), gen_random_uuid(),
@@ -22,6 +21,9 @@ declare
   initial_order uuid;
   filtered_accounts jsonb;
 begin
+  assert to_regclass('public.preventive_zone') is null
+    and to_regclass('uni360_private.facility_access_scope') is null,
+    'Preventive zone tables must be removed.';
   assert not exists (select 1 from information_schema.columns
     where table_schema in ('public', 'maintenance_api')
       and ((table_name = 'worker_profile' and column_name = 'assigned_zone')
@@ -41,19 +43,13 @@ begin
   insert into public.account(user_id, employee_id, full_name, role, is_active)
   values (inactive_worker, upper(inactive_worker::text), 'Scheduling Test Inactive Worker', 'worker', false);
 
-  insert into public.preventive_zone(id, name)
-  select id, 'Scheduling Test Scope ' || id from unnest(zones) as fixture(id);
-  insert into maintenance_api.preventive_zone_admin(zone_id, administrator_id)
-  values (zones[1], limited_admin);
-  insert into uni360_private.facility_access_scope(facility_id, zone_id)
-  select * from unnest(facilities, zones);
   insert into public.preventive_facility(id, name, facility_type)
   select id, 'Test Block ' || n, 'building'
   from unnest(facilities) with ordinality as fixture(id, n);
   insert into maintenance_api.preventive_task_definition
-    (id, title, instructions, category, zone_id, required_job_role, checklist)
+    (id, title, instructions, category, required_job_role, checklist)
   values (template, 'Test campus cleaning', 'Clean the block', 'Cleaning',
-    zones[1], role_name, array['Mop the floor']);
+    role_name, array['Mop the floor']);
 
   update public.worker_profile w set
     job_role = case when n = 4 then 'Security Guard' else role_name end,
@@ -76,17 +72,20 @@ begin
   assert jsonb_array_length(filtered_accounts->'rows') = 1 and
     (filtered_accounts->'rows'->0->>'user_id')::uuid = inactive_worker;
   assert public.list_managed_accounts(inactive_worker::text, 0, true)->'rows' = '[]'::jsonb;
-  assert (select count(*) = 1 from maintenance_api.preventive_facility where id = any(facilities)),
-    'Facility visibility must follow existing administrator permissions.';
+  assert (select count(*) = 2 from maintenance_api.preventive_facility where id = any(facilities)),
+    'A regular administrator must be able to see every facility.';
+  update maintenance_api.preventive_facility set name = 'Updated test block' where id = facilities[2];
+  assert found, 'A regular administrator must be able to edit any facility.';
   insert into maintenance_api.preventive_facility(parent_id, name, facility_type)
   values (facilities[1], 'Test room', 'room') returning id into added_facility;
   assert added_facility is not null, 'Creating and returning a facility must work with no zone input.';
-  begin
-    perform public.review_preventive_range(array[facilities[2]], template, 'daily',
-      work_day, work_day, array[time '11:00'], 90);
-    raise exception 'An administrator generated work for an inaccessible facility.';
-  exception when check_violation then null;
-  end;
+  draft := public.review_preventive_range(array[facilities[2]], template, 'daily',
+    work_day, work_day, array[time '11:00'], 90);
+  assert jsonb_array_length(draft->'rows') = 1;
+
+  perform set_config('request.jwt.claim.sub', workers[1]::text, true);
+  update maintenance_api.preventive_facility set name = 'Unauthorized change' where id = facilities[2];
+  assert not found, 'Workers must not be able to edit facilities.';
 
   perform set_config('request.jwt.claim.sub', manager::text, true);
   assert public.list_managed_accounts(limited_admin::text, 0, true)->'rows'->0->>'user_id' = limited_admin::text;

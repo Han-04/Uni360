@@ -382,7 +382,7 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
                                 (row) => DropdownMenuItem<String>(
                                   value: row['id'] as String,
                                   child: Text(
-                                    '${row['label']} · ${row['zone']}',
+                                    '${row['label']}',
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                 ),

@@ -2,11 +2,9 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../../core/theme/app_theme.dart';
 import '../../core/theme/neomorphic_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/common.dart';
-import '../../core/widgets/curved_back_button.dart';
 import '../../core/widgets/worker_calendar_dialog.dart';
 import '../preventive/data/assigned_work_repository.dart' show malaysiaToday;
 import 'leave_document_button.dart';
@@ -24,17 +22,17 @@ class WorkerLeaveEntry extends StatelessWidget {
     super.key,
     required this.workerId,
     required this.repository,
+    this.darkAppearance,
   });
   final String workerId;
   final WorkerLeaveRepository repository;
+  final ValueNotifier<bool>? darkAppearance;
 
   Future<void> _apply(BuildContext context) async {
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (context) => Theme(
-          data: buildWorkerTheme(Theme.of(context)),
-          child: _LeaveForm(repository: repository),
-        ),
+        builder: (_) =>
+            _LeaveForm(repository: repository, darkAppearance: darkAppearance),
       ),
     );
     if (saved == true && context.mounted) {
@@ -66,12 +64,10 @@ class WorkerLeaveEntry extends StatelessWidget {
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.of(context).push<void>(
                 MaterialPageRoute(
-                  builder: (context) => Theme(
-                    data: buildWorkerTheme(Theme.of(context)),
-                    child: _LeaveHistory(
-                      workerId: workerId,
-                      repository: repository,
-                    ),
+                  builder: (_) => _LeaveHistory(
+                    workerId: workerId,
+                    repository: repository,
+                    darkAppearance: darkAppearance,
                   ),
                 ),
               ),
@@ -84,9 +80,14 @@ class WorkerLeaveEntry extends StatelessWidget {
 }
 
 class _LeaveHistory extends StatefulWidget {
-  const _LeaveHistory({required this.workerId, required this.repository});
+  const _LeaveHistory({
+    required this.workerId,
+    required this.repository,
+    required this.darkAppearance,
+  });
   final String workerId;
   final WorkerLeaveRepository repository;
+  final ValueNotifier<bool>? darkAppearance;
 
   @override
   State<_LeaveHistory> createState() => _LeaveHistoryState();
@@ -112,101 +113,108 @@ class _LeaveHistoryState extends State<_LeaveHistory> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      leading: CurvedBackButton.forRoute(context),
-      title: const Text('Leave history'),
-      actions: [
-        IconButton(
-          onPressed: _refresh,
-          icon: const Icon(Icons.refresh),
-          tooltip: 'Refresh leave requests',
-        ),
-      ],
-    ),
-    body: SafeArea(
-      child: FutureBuilder(
-        future: _requests,
-        builder: (context, snapshot) {
-          final rows = snapshot.data ?? const <WorkerLeave>[];
-          return RefreshIndicator(
-            onRefresh: _refresh,
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.all(20),
-              children: [
-                if (snapshot.connectionState != ConnectionState.done)
-                  const LinearProgressIndicator()
-                else if (snapshot.hasError)
-                  const InfoBanner(
+  Widget build(BuildContext context) => NeomorphicPage(
+    title: 'Leave history',
+    darkAppearance: widget.darkAppearance,
+    actions: [
+      IconButton(
+        onPressed: _refresh,
+        icon: const Icon(Icons.refresh),
+        tooltip: 'Refresh leave requests',
+      ),
+    ],
+    builder: (context, palette) => FutureBuilder(
+      future: _requests,
+      builder: (context, snapshot) {
+        final rows = snapshot.data ?? const <WorkerLeave>[];
+        return RefreshIndicator(
+          onRefresh: _refresh,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.all(20),
+            children: [
+              if (snapshot.connectionState != ConnectionState.done)
+                const LinearProgressIndicator()
+              else if (snapshot.hasError)
+                NeomorphicPanel(
+                  palette: palette,
+                  child: const InfoBanner(
                     'Could not load leave requests. Refresh to try again.',
                     warning: true,
-                  )
-                else if (rows.isEmpty)
-                  const Text('You have no leave requests.')
-                else
-                  for (final leave in rows.take(25))
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: SurfaceCard(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              leave.title,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            Text(
-                              leave.first == leave.last
-                                  ? dateLabel(leave.first)
-                                  : '${dateLabel(leave.first)} – ${dateLabel(leave.last)}',
-                            ),
-                            Text(_leaveDuration(leave.first, leave.last)),
-                            const SizedBox(height: 6),
-                            _LeaveStatus(leave: leave),
-                            const SizedBox(height: 8),
-                            Text(leave.reason),
-                            LeaveDocumentButton(
-                              leave: leave,
-                              repository: widget.repository,
-                            ),
-                            if (leave.note case final note?)
-                              Text('Review note · $note'),
-                          ],
-                        ),
-                      ),
-                    ),
-                if (page > 0 || rows.length > 25)
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
+                  ),
+                )
+              else if (rows.isEmpty)
+                NeomorphicPanel(
+                  palette: palette,
+                  child: const Column(
                     children: [
-                      TextButton(
-                        onPressed: page > 0
-                            ? () {
-                                page--;
-                                _refresh();
-                              }
-                            : null,
-                        child: const Text('Previous'),
-                      ),
-                      TextButton(
-                        onPressed: rows.length > 25
-                            ? () {
-                                page++;
-                                _refresh();
-                              }
-                            : null,
-                        child: const Text('Next'),
-                      ),
+                      NeomorphicIconTile(Icons.event_note_outlined),
+                      SizedBox(height: 12),
+                      Text('You have no leave requests.'),
                     ],
                   ),
-              ],
-            ),
-          );
-        },
-      ),
+                )
+              else
+                for (final leave in rows.take(25))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: NeomorphicPanel(
+                      palette: palette,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            leave.title,
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          Text(
+                            leave.first == leave.last
+                                ? dateLabel(leave.first)
+                                : '${dateLabel(leave.first)} – ${dateLabel(leave.last)}',
+                          ),
+                          Text(_leaveDuration(leave.first, leave.last)),
+                          const SizedBox(height: 6),
+                          _LeaveStatus(leave: leave),
+                          const SizedBox(height: 8),
+                          Text(leave.reason),
+                          LeaveDocumentButton(
+                            leave: leave,
+                            repository: widget.repository,
+                          ),
+                          if (leave.note case final note?)
+                            Text('Review note · $note'),
+                        ],
+                      ),
+                    ),
+                  ),
+              if (page > 0 || rows.length > 25)
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    TextButton(
+                      onPressed: page > 0
+                          ? () {
+                              page--;
+                              _refresh();
+                            }
+                          : null,
+                      child: const Text('Previous'),
+                    ),
+                    TextButton(
+                      onPressed: rows.length > 25
+                          ? () {
+                              page++;
+                              _refresh();
+                            }
+                          : null,
+                      child: const Text('Next'),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        );
+      },
     ),
   );
 }
@@ -240,8 +248,9 @@ class _LeaveStatus extends StatelessWidget {
 }
 
 class _LeaveForm extends StatefulWidget {
-  const _LeaveForm({required this.repository});
+  const _LeaveForm({required this.repository, required this.darkAppearance});
   final WorkerLeaveRepository repository;
+  final ValueNotifier<bool>? darkAppearance;
 
   @override
   State<_LeaveForm> createState() => _LeaveFormState();
@@ -269,7 +278,7 @@ class _LeaveFormState extends State<_LeaveForm> {
     super.dispose();
   }
 
-  Future<void> _pick(bool start) async {
+  Future<void> _pick(BuildContext context, bool start) async {
     final now = malaysiaToday();
     final minimum = start ? now : _first ?? now;
     final maximum = start
@@ -392,115 +401,136 @@ class _LeaveFormState extends State<_LeaveForm> {
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: !_saving,
-    child: Scaffold(
-      appBar: AppBar(
-        leading: CurvedBackButton.forRoute(context),
-        title: const Text('Apply for leave'),
-      ),
-      body: SafeArea(
-        child: Form(
-          key: _form,
-          child: ListView(
-            padding: const EdgeInsets.all(20),
-            children: [
-              const Text(
-                'Your administrator will review this request. Dates use Malaysia time.',
-              ),
-              const SizedBox(height: 18),
-              DropdownButtonFormField<String>(
-                initialValue: _kind,
-                decoration: const InputDecoration(labelText: 'Leave type'),
-                isExpanded: true,
-                items: [
-                  for (final type in leaveTypes.entries)
-                    DropdownMenuItem(value: type.key, child: Text(type.value)),
-                ],
-                validator: (value) =>
-                    value == null ? 'Choose a leave type.' : null,
-                onChanged: _saving ? null : (value) => _kind = value,
-              ),
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                onPressed: _saving ? null : () => _pick(true),
-                icon: const Icon(Icons.event_outlined),
-                label: Text(
-                  _first == null
-                      ? 'Start date'
-                      : 'Starts · ${dateLabel(_first!)}',
-                ),
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: _saving || _first == null
-                    ? null
-                    : () => _pick(false),
-                icon: const Icon(Icons.event_outlined),
-                label: Text(
-                  _last == null ? 'End date' : 'Ends · ${dateLabel(_last!)}',
-                ),
-              ),
-              if (_selectedDuration case final duration?) ...[
-                const SizedBox(height: 8),
-                Text(
-                  'Note: You are applying for $duration of leave.',
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: WorkerColors.deepBlue,
-                    fontWeight: FontWeight.w600,
+    child: NeomorphicPage(
+      title: 'Apply for leave',
+      darkAppearance: widget.darkAppearance,
+      builder: (context, palette) => Form(
+        key: _form,
+        child: ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            NeomorphicPanel(
+              palette: palette,
+              prominent: true,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Your administrator will review this request. Dates use Malaysia time.',
+                    style: TextStyle(color: palette.muted),
                   ),
-                ),
-              ],
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _reason,
-                enabled: !_saving,
-                maxLines: 4,
-                maxLength: 1000,
-                decoration: const InputDecoration(labelText: 'Reason'),
-                validator: (value) => (value?.trim().isEmpty ?? true)
-                    ? 'Enter a reason for your leave.'
-                    : null,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Supporting document (optional)',
-                style: Theme.of(context).textTheme.titleSmall,
-              ),
-              const Text('One PDF or photo, up to 10 MB.'),
-              const SizedBox(height: 8),
-              if (_document case final doc?)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(
-                    doc.name,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+                  const SizedBox(height: 18),
+                  DropdownButtonFormField<String>(
+                    initialValue: _kind,
+                    decoration: const InputDecoration(labelText: 'Leave type'),
+                    isExpanded: true,
+                    items: [
+                      for (final type in leaveTypes.entries)
+                        DropdownMenuItem(
+                          value: type.key,
+                          child: Text(type.value),
+                        ),
+                    ],
+                    validator: (value) =>
+                        value == null ? 'Choose a leave type.' : null,
+                    onChanged: _saving ? null : (value) => _kind = value,
                   ),
-                  leading: const Icon(Icons.description_outlined),
-                  trailing: IconButton(
-                    tooltip: 'Remove supporting document',
-                    onPressed: _saving || _picking
+                  const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    onPressed: _saving ? null : () => _pick(context, true),
+                    icon: const Icon(Icons.event_outlined),
+                    label: Text(
+                      _first == null
+                          ? 'Start date'
+                          : 'Starts · ${dateLabel(_first!)}',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: _saving || _first == null
                         ? null
-                        : () => setState(() => _document = null),
-                    icon: const Icon(Icons.close),
+                        : () => _pick(context, false),
+                    icon: const Icon(Icons.event_outlined),
+                    label: Text(
+                      _last == null
+                          ? 'End date'
+                          : 'Ends · ${dateLabel(_last!)}',
+                    ),
                   ),
-                ),
-              OutlinedButton.icon(
-                onPressed: _saving || _picking ? null : _pickDocument,
-                icon: const Icon(Icons.attach_file),
-                label: Text(
-                  _document == null
-                      ? 'Attach supporting document'
-                      : 'Replace supporting document',
-                ),
+                  if (_selectedDuration case final duration?) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      'You are applying for $duration of leave.',
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: palette.link,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _reason,
+                    enabled: !_saving,
+                    maxLines: 4,
+                    maxLength: 1000,
+                    decoration: const InputDecoration(labelText: 'Reason'),
+                    validator: (value) => (value?.trim().isEmpty ?? true)
+                        ? 'Enter a reason for your leave.'
+                        : null,
+                  ),
+                ],
               ),
-              if (_error case final error?) InfoBanner(error, warning: true),
-              const SizedBox(height: 12),
-              FilledButton(
-                onPressed: _saving || _picking ? null : _submit,
-                child: Text(_saving ? 'Submitting…' : 'Submit request'),
+            ),
+            const SizedBox(height: 16),
+            NeomorphicPanel(
+              palette: palette,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const SizedBox(height: 8),
+                  Text(
+                    'Supporting document (optional)',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const Text('One PDF or photo, up to 10 MB.'),
+                  const SizedBox(height: 8),
+                  if (_document case final doc?)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        doc.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      leading: const Icon(Icons.description_outlined),
+                      trailing: IconButton(
+                        tooltip: 'Remove supporting document',
+                        onPressed: _saving || _picking
+                            ? null
+                            : () => setState(() => _document = null),
+                        icon: const Icon(Icons.close),
+                      ),
+                    ),
+                  OutlinedButton.icon(
+                    onPressed: _saving || _picking ? null : _pickDocument,
+                    icon: const Icon(Icons.attach_file),
+                    label: Text(
+                      _document == null
+                          ? 'Attach supporting document'
+                          : 'Replace supporting document',
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+            if (_error case final error?) InfoBanner(error, warning: true),
+            const SizedBox(height: 16),
+            NeomorphicPrimaryButton(
+              onPressed: _saving || _picking ? null : _submit,
+              icon: Icons.send_outlined,
+              label: _saving ? 'Submitting…' : 'Submit request',
+            ),
+          ],
         ),
       ),
     ),

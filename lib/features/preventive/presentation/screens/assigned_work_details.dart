@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:typed_data';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -15,6 +15,8 @@ import '../../data/patrol_recorder.dart';
 import '../../data/patrol_route.dart';
 import 'work_evidence_camera.dart';
 import 'work_evidence_preview.dart';
+import 'work_evidence_video_review.dart';
+import 'worker_location_verification.dart';
 
 String assignedWorkTime(AssignedWork order) {
   final end = sameDay(order.starts, order.ends)
@@ -160,27 +162,77 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
     }
   }
 
-  Future<void> _verifyLocation() => _change((actions) async {
-    await actions.verifyLocation(_order.id, await widget.readPosition());
-  }, checksLocation: true);
+  Future<void> _verifyLocation(BuildContext context) =>
+      _change((actions) async {
+        final orderId = _order.id;
+        Future<void>? verification;
+        _verifyAgain = true;
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => WorkerLocationVerification(
+              readPosition: widget.readPosition,
+              verifyPosition: (position) =>
+                  verification = actions.verifyLocation(orderId, position),
+              darkAppearance: widget.darkAppearance,
+            ),
+          ),
+        );
+        // The worker can close the map while the last server check is still pending.
+        try {
+          if (verification case final request?) {
+            await request;
+            _verifyAgain = false;
+          }
+        } on Exception {
+          // The map displays the verification error and allows another attempt.
+        }
+      });
 
-  Future<void> _takePhoto(BuildContext context) => _change((actions) async {
-    final photo = await Navigator.of(context).push<Uint8List>(
-      MaterialPageRoute(
-        builder: (_) => InheritedTheme.captureAll(
-          context,
-          WorkEvidenceCamera(darkAppearance: widget.darkAppearance),
-        ),
-      ),
-    );
-    if (photo == null || !mounted) return;
-    await actions.attachPhoto(
-      widget.workerId,
-      _order.id,
-      photo,
-      await widget.readPosition(),
-    );
-  }, checksLocation: true);
+  Future<void> _captureEvidence(BuildContext context, {required bool video}) =>
+      _change((actions) async {
+        final navigator = Navigator.of(context);
+        final theme = InheritedTheme.capture(
+          from: context,
+          to: navigator.context,
+        );
+        while (mounted && navigator.mounted) {
+          final camera = MaterialPageRoute<File>(
+            builder: (_) => theme.wrap(
+              WorkEvidenceCamera(
+                darkAppearance: widget.darkAppearance,
+                recordVideo: video,
+              ),
+            ),
+          );
+          final evidence = await navigator.push(camera);
+          if (evidence == null) return;
+          try {
+            await camera.completed;
+            if (!mounted || !navigator.mounted) return;
+            if (video) {
+              final preview = MaterialPageRoute<EvidenceVideoChoice>(
+                builder: (_) => theme.wrap(
+                  WorkEvidenceVideoReview(
+                    recording: evidence,
+                    darkAppearance: widget.darkAppearance,
+                  ),
+                ),
+              );
+              final choice = await navigator.push(preview);
+              await preview.completed;
+              if (choice == EvidenceVideoChoice.retake) continue;
+              if (choice != EvidenceVideoChoice.upload || !mounted) return;
+            }
+            final bytes = await evidence.readAsBytes();
+            if (!mounted) return;
+            final attach = video ? actions.attachVideo : actions.attachPhoto;
+            await attach(widget.workerId, _order.id, bytes);
+            return;
+          } finally {
+            await discardCapturedEvidence(evidence);
+          }
+        }
+      });
 
   Future<void> _submit(BuildContext context) async {
     final accepted = await showDialog<bool>(
@@ -188,7 +240,7 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
       builder: (context) => AlertDialog(
         title: const Text('Submit for approval?'),
         content: const Text(
-          'Uni360 will check your location again before sending the checklist and photos to your administrator.',
+          'Uni360 will check your location again before sending the checklist and evidence to your administrator.',
         ),
         actions: [
           TextButton(
@@ -213,15 +265,19 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
     }
   }
 
-  void _viewPhoto(BuildContext context, String path, int number) {
+  void _viewEvidence(BuildContext context, String path, int number) {
     final actions = widget.actions!;
+    final video = isEvidenceVideo(path);
     Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => InheritedTheme.captureAll(
           context,
           WorkEvidencePreview(
-            loadPhotoUrl: () => actions.photoUrl(path),
-            photoLabel: 'Evidence photo $number',
+            loadPhotoUrl: () => actions.evidenceUrl(path),
+            photoLabel: video
+                ? 'Evidence video $number'
+                : 'Evidence photo $number',
+            video: video,
             darkAppearance: widget.darkAppearance,
           ),
         ),
@@ -253,12 +309,12 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
     final inProgress = _order.displayStatus == AssignedWorkStatus.inProgress;
     final verified = _order.locationVerifiedAt != null && !_verifyAgain;
     final phoneApp = supportsCampusCapture;
-    final canVerify = _editing && phoneApp;
+    final canUseMobileActions = _editing && phoneApp;
     final canSubmit =
-        canVerify &&
+        canUseMobileActions &&
         verified &&
         _order.checkedItems.length == _order.checklist.length &&
-        _order.hasCameraPhoto &&
+        _order.hasCameraEvidence &&
         (!_order.requiresPatrolRoute || _patrol?.saved == true);
     return ListView(
       padding: const EdgeInsets.all(20),
@@ -317,7 +373,9 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
                 if (inProgress) ...[
                   const SizedBox(height: 8),
                   OutlinedButton.icon(
-                    onPressed: canVerify ? _verifyLocation : null,
+                    onPressed: canUseMobileActions
+                        ? () => _verifyLocation(context)
+                        : null,
                     icon: const Icon(Icons.my_location),
                     label: Text(verified ? 'Verify again' : 'Verify location'),
                   ),
@@ -360,37 +418,50 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
               'Open this patrol in the Uni360 Android or iOS app to record the route.',
             ),
         ],
-        if (inProgress || _order.photoPaths.isNotEmpty) ...[
-          const SectionHeading('Photo evidence'),
+        if (inProgress || _order.evidencePaths.isNotEmpty) ...[
+          const SectionHeading('Evidence'),
           NeomorphicPanel(
             palette: palette,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (final (index, path) in _order.photoPaths.indexed)
+                for (final (index, path) in _order.evidencePaths.indexed)
                   ListTile(
                     contentPadding: EdgeInsets.zero,
-                    leading: Icon(Icons.image_outlined, color: palette.link),
-                    title: Text('Photo ${index + 1}'),
+                    leading: Icon(
+                      isEvidenceVideo(path)
+                          ? Icons.videocam_outlined
+                          : Icons.image_outlined,
+                      color: palette.link,
+                    ),
+                    title: Text(
+                      '${isEvidenceVideo(path) ? 'Video' : 'Photo'} ${index + 1}',
+                    ),
                     trailing: Icon(Icons.chevron_right, color: palette.link),
                     onTap: widget.actions == null
                         ? null
-                        : () => _viewPhoto(context, path, index + 1),
+                        : () => _viewEvidence(context, path, index + 1),
                   ),
                 if (inProgress) ...[
                   OutlinedButton.icon(
-                    onPressed: canVerify && verified
-                        ? () => _takePhoto(context)
+                    onPressed: canUseMobileActions
+                        ? () => _captureEvidence(context, video: false)
                         : null,
                     icon: const Icon(Icons.photo_camera_outlined),
                     label: const Text('Take photo'),
                   ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: canUseMobileActions
+                        ? () => _captureEvidence(context, video: true)
+                        : null,
+                    icon: const Icon(Icons.videocam_outlined),
+                    label: const Text('Record video'),
+                  ),
                   if (!phoneApp)
                     const Text(
-                      'Photo capture requires the Uni360 Android or iOS app.',
-                    )
-                  else if (!verified)
-                    const Text('Verify your location to enable the camera.'),
+                      'Capture photos and videos in the Uni360 Android or iOS app.',
+                    ),
                 ],
               ],
             ),
@@ -409,7 +480,7 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
             Text(
               _order.requiresPatrolRoute && _patrol?.saved != true
                   ? 'Finish and sync your GPS route before submitting.'
-                  : 'Verify your location, tick all checklist items and take at least one photo.',
+                  : 'Before submitting, verify your campus location, complete the checklist and attach at least one photo or video.',
               style: TextStyle(color: palette.muted),
             ),
             const SizedBox(height: 12),
@@ -666,10 +737,8 @@ class _WorkOrderChecklist extends StatelessWidget {
         checkColor: Colors.white,
         title: Text(
           item,
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            color: checked ? palette.muted : palette.ink,
-            decoration: checked ? TextDecoration.lineThrough : null,
-          ),
+          style: Theme.of(context).textTheme.bodyMedium
+              ?.copyWith(color: checked ? palette.muted : palette.ink),
         ),
         value: checked,
         onChanged: onChanged == null

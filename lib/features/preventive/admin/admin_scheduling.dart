@@ -1061,7 +1061,7 @@ class _AdminRangeScheduleState extends State<AdminRangeSchedule> {
           ),
         if (approved case final count?) ...[
           Text('$count assignments approved.'),
-          _ScheduledTasks(
+          AdminScheduledTasks(
             data: data,
             first: DateTime.parse(input!['first_date'] as String),
             last: DateTime.parse(input['last_date'] as String),
@@ -1089,14 +1089,16 @@ class _AdminRangeScheduleState extends State<AdminRangeSchedule> {
   );
 }
 
-class _ScheduledTasks extends StatefulWidget {
-  const _ScheduledTasks({
+class AdminScheduledTasks extends StatefulWidget {
+  const AdminScheduledTasks({
+    super.key,
     required this.data,
     required this.first,
     this.last,
     this.template,
     this.facilities,
     this.patrolPlan,
+    this.coverageOnly = false,
   });
   final AdminData data;
   final DateTime first;
@@ -1104,22 +1106,29 @@ class _ScheduledTasks extends StatefulWidget {
   final String? template;
   final List<String>? facilities;
   final String? patrolPlan;
+  final bool coverageOnly;
 
   @override
-  State<_ScheduledTasks> createState() => _ScheduledTasksState();
+  State<AdminScheduledTasks> createState() => _ScheduledTasksState();
 }
 
-class _ScheduledTasksState extends State<_ScheduledTasks> {
+class _ScheduledTasksState extends State<AdminScheduledTasks> {
   int page = 0;
   Map<String, AdminRow> workers = {};
   late var listing = load();
 
   Future<List<AdminRow>> load() async {
     final plan = widget.template != null || widget.facilities != null
-        ? ',preventive_task_plan!inner(zone_id)'
+        ? ',preventive_task_plan!inner(id)'
         : '';
     final rows = await widget.data.withCatalogWorkOrders((orders) async {
       var query = orders.gte('scheduled_for', midnight(widget.first));
+      if (widget.coverageOnly) {
+        query = query
+            .gte('scheduled_for', DateTime.now().toUtc().toIso8601String())
+            .eq('status', 'assigned')
+            .isFilter('worker_id', null);
+      }
       if (widget.last case final last?) {
         query = query.lt(
           'scheduled_for',
@@ -1158,7 +1167,7 @@ class _ScheduledTasksState extends State<_ScheduledTasks> {
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       AdminHeading(
-        'Scheduled tasks',
+        widget.coverageOnly ? 'Tasks needing coverage' : 'Scheduled tasks',
         subtitle: widget.last == null
             ? 'Upcoming from ${isoDate(widget.first)} · Malaysia time'
             : '${isoDate(widget.first)}${widget.first == widget.last ? "" : " to ${isoDate(widget.last!)}"} · Malaysia time',
