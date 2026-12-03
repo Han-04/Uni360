@@ -148,10 +148,18 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
     _dateFilter = null;
   });
 
-  void _report([CorrectiveIncident? incident]) => setState(() {
-    _editing = incident;
-    _reportOpen = true;
-  });
+  Future<void> _report([CorrectiveIncident? incident]) async {
+    if (incident != null) {
+      if (!incident.canEditReport(widget.repository.actorId)) return;
+      if (!await confirmPendingReportEdit(context, incident) || !mounted) {
+        return;
+      }
+    }
+    setState(() {
+      _editing = incident;
+      _reportOpen = true;
+    });
+  }
 
   void _closeReport(IncidentReportResult? result) => setState(() {
     _editing = null;

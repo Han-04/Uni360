@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/neomorphic_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/curved_back_button.dart';
 import '../../core/widgets/worker_bottom_navigation.dart';
@@ -43,11 +44,13 @@ class CorrectiveMobile extends StatefulWidget {
     required this.repository,
     required this.account,
     required this.profile,
+    this.darkAppearance,
     this.initialTab = CorrectiveMobileTab.assigned,
   });
   final CorrectiveRepository repository;
   final Account account;
   final Widget profile;
+  final ValueNotifier<bool>? darkAppearance;
   final CorrectiveMobileTab initialTab;
 
   @override
@@ -324,9 +327,24 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
     final showingUpdates = _tab == CorrectiveMobileTab.updates;
     final showingProfile = _tab == CorrectiveMobileTab.profile;
     final compact = MediaQuery.sizeOf(context).width < 375;
-    final title = showingProfile
-        ? 'My profile'
-        : showingUpdates
+    if (showingProfile) {
+      return _display(
+        NeomorphicPage(
+          title: 'My profile',
+          darkAppearance: widget.darkAppearance,
+          builder: (_, _) => widget.profile,
+          actions: [
+            IconButton(
+              tooltip: 'Maintenance display settings',
+              onPressed: _settings,
+              icon: const Icon(Icons.tune_outlined),
+            ),
+          ],
+          bottomNavigationBar: _navigation(),
+        ),
+      );
+    }
+    final title = showingUpdates
         ? (compact ? 'Updates' : 'Corrective updates')
         : (compact ? 'Corrective' : 'Corrective Maintenance');
     return _display(
@@ -335,91 +353,81 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
           leading: CurvedBackButton.forRoute(context),
           title: Text(title),
           actions: [
-            if (showingProfile)
-              IconButton(
-                tooltip: 'Maintenance display settings',
-                onPressed: _settings,
-                icon: const Icon(Icons.tune_outlined),
-              )
-            else
-              IconButton(
-                tooltip: 'Maintenance assistant',
-                onPressed: _assistant,
-                icon: const CorrectiveAssistantAvatar(),
-              ),
-            if (!showingProfile)
-              IconButton(
-                tooltip: showingUpdates
-                    ? 'Refresh updates'
-                    : 'Refresh incidents',
-                onPressed: _refreshCurrentTab,
-                icon: const Icon(Icons.refresh),
-              ),
+            IconButton(
+              tooltip: 'Maintenance assistant',
+              onPressed: _assistant,
+              icon: const CorrectiveAssistantAvatar(),
+            ),
+            IconButton(
+              tooltip: showingUpdates ? 'Refresh updates' : 'Refresh incidents',
+              onPressed: _refreshCurrentTab,
+              icon: const Icon(Icons.refresh),
+            ),
           ],
         ),
         body: SafeArea(
           bottom: false,
-          child: showingProfile
-              ? widget.profile
-              : RefreshIndicator(
-                  onRefresh: _refreshCurrentTab,
-                  child: ListView(
-                    key: ValueKey(_tab),
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-                    children: showingUpdates
-                        ? [
-                            CorrectiveNotifications(
-                              key: ValueKey(_updatesRefresh),
-                              repository: widget.repository,
-                              openIncident: _open,
-                              incidents: _items ?? const [],
-                              onRead: _loadUnread,
-                              emptyState: const EmptyState(
-                                title: 'No updates yet',
-                                message: 'Incident and assignment updates will appear here.',
-                                illustration: Image(
-                                  image: AssetImage(
-                                    'assets/notifications/empty-mailbox.png',
-                                  ),
-                                  width: 104,
-                                  height: 120,
-                                  excludeFromSemantics: true,
-                                ),
-                              ),
+          child: RefreshIndicator(
+            onRefresh: _refreshCurrentTab,
+            child: ListView(
+              key: ValueKey(_tab),
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+              children: showingUpdates
+                  ? [
+                      CorrectiveNotifications(
+                        key: ValueKey(_updatesRefresh),
+                        repository: widget.repository,
+                        openIncident: _open,
+                        incidents: _items ?? const [],
+                        onRead: _loadUnread,
+                        emptyState: const EmptyState(
+                          title: 'No updates yet',
+                          message: 'Incident and assignment updates will appear here.',
+                          illustration: Image(
+                            image: AssetImage(
+                              'assets/notifications/empty-mailbox.png',
                             ),
-                          ]
-                        : _incidentList(),
-                  ),
-                ),
+                            width: 104,
+                            height: 120,
+                            excludeFromSemantics: true,
+                          ),
+                        ),
+                      ),
+                    ]
+                  : _incidentList(),
+            ),
+          ),
         ),
-        bottomNavigationBar: WorkerBottomNavigation(
-          key: const ValueKey('corrective-footer'),
-          destinations: [
-            for (final tab in _tabs)
-              if (tab == CorrectiveMobileTab.updates)
-                WorkerDestination(
-                  tab.destination.label,
-                  tab.destination.icon,
-                  unread: _unread > 0,
-                )
-              else
-                tab.destination,
-          ],
-          selectedIndex: _tabs.indexOf(_tab),
-          onDestinationSelected: (index) {
-            final tab = _tabs[index];
-            if (tab == CorrectiveMobileTab.help) {
-              unawaited(_assistant());
-            } else {
-              _selectTab(tab);
-            }
-          },
-          centerAction: _report,
-        ),
+        bottomNavigationBar: _navigation(),
       ),
     );
   }
+
+  Widget _navigation() => WorkerBottomNavigation(
+    key: const ValueKey('corrective-footer'),
+    destinations: [
+      for (final tab in _tabs)
+        if (tab == CorrectiveMobileTab.updates)
+          WorkerDestination(
+            tab.destination.label,
+            tab.destination.icon,
+            unread: _unread > 0,
+          )
+        else
+          tab.destination,
+    ],
+    selectedIndex: _tabs.indexOf(_tab),
+    onDestinationSelected: (index) {
+      final tab = _tabs[index];
+      if (tab == CorrectiveMobileTab.help) {
+        unawaited(_assistant());
+      } else {
+        _selectTab(tab);
+      }
+    },
+    centerAction: _report,
+  );
 
   List<Widget> _incidentList() {
     final assigned = _tab == CorrectiveMobileTab.assigned;
@@ -1030,6 +1038,7 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
 
   Future<void> _editPending(CorrectiveIncident incident) async {
     if (!incident.canEditReport(widget.account.id)) return;
+    if (!await confirmPendingReportEdit(context, incident) || !mounted) return;
     final updated = await Navigator.of(context).push<IncidentReportResult>(
       correctivePage<IncidentReportResult>(
         context,

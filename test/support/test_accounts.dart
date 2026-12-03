@@ -44,7 +44,7 @@ class TestAccounts implements AccountRepository {
   }
 
   @override
-  Future<String?> photoUrl(Account account) async => null;
+  Future<Uint8List?> loadProfilePhoto(Account account) async => null;
 
   @override
   Future<void> changePassword(String current, String next) async {

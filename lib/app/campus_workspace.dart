@@ -46,6 +46,7 @@ class _CampusWorkspaceState extends State<CampusWorkspace> {
 
   Widget _profile() => AccountProfileScreen(
     controller: widget.accounts,
+    darkAppearance: widget.darkAppearance,
     workforceDetails: widget.workforceDetails,
     loadWorkerProfile: widget.loadWorkerProfile,
     workerStatus: widget.workerStatus,
@@ -85,6 +86,7 @@ class _CampusWorkspaceState extends State<CampusWorkspace> {
           repository: widget.corrective,
           account: widget.account,
           profile: _profile(),
+          darkAppearance: widget.darkAppearance,
           initialTab: tab,
         ),
       ),
@@ -102,25 +104,13 @@ class _CampusWorkspaceState extends State<CampusWorkspace> {
   }
 
   void _openProfile(BuildContext context) {
-    final profile = AccountProfileScreen(
-      controller: widget.accounts,
-      darkAppearance: _worker ? widget.darkAppearance : null,
-      workforceDetails: widget.workforceDetails,
-      loadWorkerProfile: widget.loadWorkerProfile,
-      workerStatus: widget.workerStatus,
-    );
     Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => _worker
-            ? NeomorphicPage(
-                title: 'My profile',
-                darkAppearance: widget.darkAppearance,
-                builder: (_, _) => profile,
-              )
-            : Scaffold(
-                appBar: AppBar(title: const Text('My profile')),
-                body: profile,
-              ),
+        builder: (_) => NeomorphicPage(
+          title: 'My profile',
+          darkAppearance: widget.darkAppearance,
+          builder: (_, _) => _profile(),
+        ),
       ),
     );
   }

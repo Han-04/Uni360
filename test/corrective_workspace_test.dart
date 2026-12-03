@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -18,7 +19,9 @@ import 'package:uni360/features/corrective/incident_report_screen.dart';
 import 'package:uni360/features/preventive/admin/admin_dashboard.dart';
 import 'package:uni360/features/preventive/admin/admin_data.dart';
 import 'package:uni360/shared/account/account.dart';
+import 'package:uni360/shared/account/account_controller.dart';
 import 'package:uni360/shared/account/presentation/account_profile_screen.dart';
+import 'package:uni360/shared/account/presentation/profile_avatar.dart';
 
 import 'support/test_accounts.dart';
 
@@ -651,6 +654,10 @@ void main() {
     );
     await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
     await tester.pumpAndSettle();
+    await _tapVisible(
+      tester,
+      find.widgetWithText(ListTile, 'Account management'),
+    );
     expect(find.text('Worker accounts'), findsOneWidget);
     final dashboardFont = Theme.of(tester.element(find.text('Worker accounts')))
         .textTheme
@@ -1004,6 +1011,101 @@ void main() {
       );
       expect(badge('approved').background, const Color(0xFFD8F5E4));
       expect(badge('resolved').background, const Color(0xFFD8F5E4));
+    },
+  );
+
+  testWidgets('Reporter confirms before opening the pending report editor', (
+    tester,
+  ) async {
+    final accounts = TestAccounts(role: AccountRole.reporter);
+    final repository = _CorrectiveFixture(
+      accounts.profile.id,
+      status: 'reported',
+      ownsReport: true,
+    );
+    await _signIn(tester, accounts, repository);
+    await _tapVisible(tester, find.text('Corrective Maintenance'));
+    await _tapVisible(tester, find.text('Burst pipe'));
+    await _tapVisible(tester, find.text('Edit pending report'));
+    expect(find.text('Edit report CM-0001?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.byType(IncidentReportScreen), findsNothing);
+    await _tapVisible(tester, find.text('Edit pending report'));
+    await tester.tap(find.text('Continue to edit'));
+    await tester.pumpAndSettle();
+    expect(find.byType(IncidentReportScreen), findsOneWidget);
+    expect(repository.actions, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'Reporter profile and password use the same mobile theme from home and reports',
+    (tester) async {
+      final accounts = TestAccounts(role: AccountRole.reporter);
+      final repository = _CorrectiveFixture(
+        accounts.profile.id,
+        status: 'reported',
+      );
+      await _signIn(tester, accounts, repository);
+      await tester.tap(find.byTooltip('My profile'));
+      await tester.pumpAndSettle();
+      final homeTheme = Theme.of(tester.element(find.text('Personal details')));
+      expect(homeTheme.colorScheme.primary, WorkerColors.blue);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await _tapVisible(tester, find.text('Corrective Maintenance'));
+      await _tapVisible(tester, find.text('Profile'));
+      expect(
+        Theme.of(tester.element(find.text('Personal details'))).colorScheme,
+        homeTheme.colorScheme,
+      );
+      await _tapVisible(tester, find.text('Change password'));
+      expect(
+        Theme.of(tester.element(find.text('New password'))).colorScheme,
+        homeTheme.colorScheme,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'Returning to a profile paints the uploaded avatar on the first frame',
+    (tester) async {
+      final accounts = TestAccounts(role: AccountRole.reporter);
+      accounts.profile = Account(
+        id: accounts.profile.id,
+        employeeId: accounts.profile.employeeId,
+        email: accounts.profile.email,
+        name: accounts.profile.name,
+        phone: '',
+        role: AccountRole.reporter,
+        photoPath: 'reporter/photo.png',
+      );
+      final controller = AccountController(accounts);
+      addTearDown(controller.dispose);
+      await controller.signIn(TestAccounts.email, TestAccounts.password);
+      final photo = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aLxkAAAAASUVORK5CYII=',
+      );
+      await controller.updateProfile('Reporter', '', photo: photo);
+      final avatar = MaterialApp(
+        home: AccountAvatar(
+          controller: controller,
+          profile: controller.account!,
+        ),
+      );
+      await tester.pumpWidget(avatar);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(avatar);
+      expect(
+        tester.widget<ProfileAvatar>(find.byType(ProfileAvatar)).preview,
+        same(photo),
+      );
+      await controller.signOut();
+      await controller.signIn(TestAccounts.email, TestAccounts.password);
+      expect(await controller.profilePhoto(controller.account!), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 

@@ -123,10 +123,10 @@ class SupabaseAccountRepository implements AccountRepository {
   }
 
   @override
-  Future<String?> photoUrl(Account account) async {
+  Future<Uint8List?> loadProfilePhoto(Account account) async {
     final path = account.photoPath;
     if (path == null || _client.auth.currentUser?.id != account.id) return null;
-    return _photos.createSignedUrl(path, 300);
+    return _photos.download(path);
   }
 
   @override

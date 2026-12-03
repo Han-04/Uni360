@@ -10,6 +10,7 @@ class AccountController extends ChangeNotifier {
     _subscription = _repository.signedOut.listen((_) {
       if (_account == null || _disposed) return;
       _account = null;
+      _clearPhoto();
       _patrolRecording = false;
       sessionMessage = 'Your session ended. Sign in again.';
       notifyListeners();
@@ -20,6 +21,8 @@ class AccountController extends ChangeNotifier {
   final bool administratorsUsePortal;
   late final StreamSubscription<void> _subscription;
   Account? _account;
+  Uint8List? _photo;
+  Future<Uint8List?>? _photoRequest;
   bool _disposed = false;
   bool _busy = false;
   bool _patrolRecording = false;
@@ -75,6 +78,7 @@ class AccountController extends ChangeNotifier {
   Future<void> signOut({bool expired = false}) async {
     if (_account == null) return;
     _account = null;
+    _clearPhoto();
     _patrolRecording = false;
     _busy = true;
     sessionMessage = expired ? 'Your session expired. Sign in again.' : null;
@@ -126,13 +130,44 @@ class AccountController extends ChangeNotifier {
       photo: photo,
     );
     if (!_disposed && identical(_account, current)) {
+      if (photo != null || updated.photoPath != current.photoPath) {
+        _clearPhoto();
+        if (updated.photoPath != null) _photo = photo;
+      }
       _account = updated;
       notifyListeners();
     }
   }
 
-  Future<String?> profilePhotoUrl(Account account) =>
-      _repository.photoUrl(account);
+  void _clearPhoto() {
+    _photoRequest = null;
+    _photo = null;
+  }
+
+  Future<Uint8List?> profilePhoto(Account profile) {
+    if (_account?.id != profile.id ||
+        profile.photoPath == null ||
+        _account?.photoPath != profile.photoPath) {
+      return SynchronousFuture(null);
+    }
+    if (_photo != null) return SynchronousFuture(_photo);
+    if (_photoRequest case final pending?) return pending;
+    final request = _repository.loadProfilePhoto(profile);
+    _photoRequest = request;
+    return request.then(
+      (bytes) {
+        if (identical(request, _photoRequest)) {
+          _photo = bytes;
+          _photoRequest = null;
+        }
+        return bytes;
+      },
+      onError: (Object error, StackTrace stack) {
+        if (identical(request, _photoRequest)) _photoRequest = null;
+        Error.throwWithStackTrace(error, stack);
+      },
+    );
+  }
 
   Future<void> changePassword(String current, String next) async {
     touch();
@@ -143,6 +178,7 @@ class AccountController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _clearPhoto();
     unawaited(_subscription.cancel());
     super.dispose();
   }

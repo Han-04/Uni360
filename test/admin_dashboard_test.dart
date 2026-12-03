@@ -616,7 +616,7 @@ void main() {
     'Overview opens first and updates the interactive work order trend',
     (tester) async {
       final data = _TestAdministration();
-      await enterAdmin(tester, AccountRole.administrator, data: data);
+      await _enterAdmin(tester, AccountRole.administrator, data: data);
       final sidebar = find.byType(ListTile);
       expect(
         (tester.widget<ListTile>(sidebar.first).title as Text).data,
@@ -1087,7 +1087,7 @@ void main() {
         'is_active': true,
         'profile_photo_path': 'worker-1/old.png',
       });
-    await enterAdmin(tester, AccountRole.administrator, data: data);
+    await _enterAdmin(tester, AccountRole.administrator, data: data);
     await tester.tap(find.text('Account management'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(AdminCommandButton, 'Edit'));

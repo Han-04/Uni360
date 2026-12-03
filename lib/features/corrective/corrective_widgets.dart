@@ -13,6 +13,33 @@ const _pendingFill = Color(0xFFFFF0A7);
 const _successInk = Color(0xFF16623A);
 const _successFill = Color(0xFFD8F5E4);
 
+Future<bool> confirmPendingReportEdit(
+  BuildContext context,
+  CorrectiveIncident incident,
+) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        icon: const Icon(Icons.edit_outlined),
+        title: Text('Edit report ${incident.reference}?'),
+        content: const Text(
+          'You can change the report details or replace the attachment. '
+          'You’ll review your changes before saving.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Continue to edit'),
+          ),
+        ],
+      ),
+    ) ??
+    false;
+
 MaterialPageRoute<T> correctivePage<T>(
   BuildContext context, {
   required WidgetBuilder builder,
