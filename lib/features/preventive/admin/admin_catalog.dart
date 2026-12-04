@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../corrective/corrective_room_qr.dart';
 import 'admin_data.dart';
 import 'admin_schedule_review.dart';
 import 'admin_scheduling.dart';
@@ -212,6 +213,8 @@ class _FacilityPageState extends State<_FacilityPage> {
           ),
         if (row == null && values['facility_type'] == 'room')
           adminCheck(values, 'toilet', 'Toilet room', refresh),
+        if (row == null && values['facility_type'] == 'room')
+          const Text('This room gets a permanent reporting QR when saved.'),
       ],
       (values) async {
         final updatedMetadata = {...metadata};
@@ -315,6 +318,17 @@ class _FacilityPageState extends State<_FacilityPage> {
     onPressed: () => _deleteRecord(row),
   );
 
+  Widget _roomQrAction(AdminRow room, Map<dynamic, AdminRow> byId) =>
+      AdminCommandButton(
+        label: 'Generate QR',
+        icon: Icons.qr_code,
+        onPressed: () => showCorrectiveRoomQr(
+          context,
+          roomId: room['id'] as String,
+          roomPath: pathFor(room, byId),
+        ),
+      );
+
   Widget body(FacilityPage result) {
     final byId = {for (final row in result.trail) row['id']: row};
     final parent = trail.isEmpty ? null : byId[trail.last];
@@ -350,6 +364,8 @@ class _FacilityPageState extends State<_FacilityPage> {
             _ => 'Open a facility to see its locations and properties.',
           },
           actions: [
+            if (parent != null && currentType == 'room')
+              _roomQrAction(parent, byId),
             if (parent != null && currentType != 'asset')
               AdminCommandButton(
                 label: 'Edit facility',
@@ -427,6 +443,8 @@ class _FacilityPageState extends State<_FacilityPage> {
                   adminCell(_facilityTypeLabel(row)),
                   _facilityStatusBadge(row),
                   adminCommandRow([
+                    if (row['facility_type'] == 'room')
+                      _roomQrAction(row, byId),
                     AdminCommandButton.edit(
                       onPressed: () => edit(row: row, parent: parent),
                     ),

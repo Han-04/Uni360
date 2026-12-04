@@ -28,7 +28,6 @@ class CorrectiveAnalyticsScreen extends StatefulWidget {
 class _CorrectiveAnalyticsState extends State<CorrectiveAnalyticsScreen> {
   int? _period;
   bool _exporting = false;
-  bool _includeDemo = true;
 
   Future<void> _export(_Analytics analytics, String period) async {
     setState(() => _exporting = true);
@@ -40,7 +39,6 @@ class _CorrectiveAnalyticsState extends State<CorrectiveAnalyticsScreen> {
           build: (_) => [
             pw.Header(level: 0, text: 'Uni360 corrective maintenance summary'),
             pw.Text('Reports submitted: $period'),
-            if (analytics.demoCount > 0) pw.Text(analytics.demoSummary),
             pw.Text('Generated ${correctiveTime(DateTime.now())}'),
             pw.SizedBox(height: 12),
             for (final metric in analytics.metrics)
@@ -78,7 +76,7 @@ class _CorrectiveAnalyticsState extends State<CorrectiveAnalyticsScreen> {
       (incident) => cutoff == null || !incident.created.isBefore(cutoff),
     );
     final analytics = _Analytics(
-      periodRows.where((incident) => _includeDemo || !incident.isDemo).toList(),
+      periodRows.where((incident) => !incident.isDemo).toList(),
       since: cutoff,
       now: now,
     );
@@ -130,13 +128,6 @@ class _CorrectiveAnalyticsState extends State<CorrectiveAnalyticsScreen> {
                         setState(() => _period = value == 0 ? null : value),
                   ),
                 ),
-                if (periodRows.any((incident) => incident.isDemo))
-                  FilterChip(
-                    label: const Text('Include demo reports'),
-                    selected: _includeDemo,
-                    onSelected: (value) => setState(() => _includeDemo = value),
-                  ),
-                if (analytics.demoCount > 0) Text(analytics.demoSummary),
               ],
             ),
             correctiveGap(),
@@ -151,7 +142,7 @@ class _CorrectiveAnalyticsState extends State<CorrectiveAnalyticsScreen> {
                 left: _MonthlyChart(analytics.months),
                 right: _PriorityChart(
                   analytics.priorities,
-                  analytics.incidents.length,
+                  analytics.verifiedCount,
                 ),
                 leftFlex: 3,
                 rightFlex: 2,
@@ -170,6 +161,12 @@ class _CorrectiveAnalyticsState extends State<CorrectiveAnalyticsScreen> {
               ),
               correctiveGap(16),
               _RankedChart('Most reported facilities', analytics.facilities),
+              correctiveGap(16),
+              _RankedChart(
+                'Fake reports',
+                analytics.fakeReports,
+                color: (_) => _red,
+              ),
             ],
           ],
         ),
@@ -481,7 +478,9 @@ class _PriorityChart extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: Tooltip(
-              message: '${(100 * entry.value / total).round()}% of reports',
+              message: total == 0
+                  ? 'No approved reports'
+                  : '${(100 * entry.value / total).round()}% of approved reports',
               child: Row(
                 children: [
                   Container(
@@ -510,7 +509,7 @@ class _PriorityChart extends StatelessWidget {
         children: [
           const CorrectiveHeading('Priority breakdown'),
           const SizedBox(height: 3),
-          Text('Reports by risk level', style: text.labelSmall),
+          Text('Approved reports by risk level', style: text.labelSmall),
           const SizedBox(height: 16),
           LayoutBuilder(
             builder: (context, size) => size.maxWidth >= 275
@@ -635,12 +634,6 @@ class _Analytics {
   final DateTime? since;
   final DateTime now;
 
-  int get demoCount => incidents.where((incident) => incident.isDemo).length;
-  String get demoSummary {
-    final count = demoCount;
-    return '$count demo ${count == 1 ? 'report' : 'reports'} included';
-  }
-
   List<_Metric> get metrics {
     final resolved = incidents
         .where((incident) => incident.status == 'resolved')
@@ -700,16 +693,34 @@ class _Analytics {
     ];
   }
 
+  List<MapEntry<String, int>> get fakeReports => [
+    MapEntry(
+      'Confirmed fake',
+      incidents.where((incident) => incident.fakeReport).length,
+    ),
+    MapEntry(
+      'Other reports',
+      incidents.where((incident) => !incident.fakeReport).length,
+    ),
+  ];
+
   late final statuses = _counts((incident) => incident.statusLabel);
   late final categories = _counts((incident) => incident.category);
   late final facilities = _counts((incident) => incident.facility)
       .take(8)
       .toList();
+  int get verifiedCount =>
+      incidents.where((incident) => incident.verifiedPriority).length;
   late final priorities = [
     for (final urgency in correctiveUrgencies)
       MapEntry(
         urgency,
-        incidents.where((incident) => incident.urgency == urgency).length,
+        incidents
+            .where(
+              (incident) =>
+                  incident.verifiedPriority && incident.urgency == urgency,
+            )
+            .length,
       ),
   ];
 

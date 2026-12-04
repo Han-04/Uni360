@@ -3,12 +3,14 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:qr/qr.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/widgets/facility_qr_painter.dart';
 import '../../core/widgets/worker_bottom_navigation.dart';
 import '../preventive/admin/admin_widgets.dart';
+import '../preventive/data/campus_position.dart';
+import '../preventive/presentation/widgets/campus_map.dart';
 import 'corrective_analytics.dart';
 import 'corrective_assistant.dart';
 import 'corrective_assistant_avatar.dart';
@@ -23,6 +25,7 @@ enum CorrectiveAdminPage {
   incidents('All incidents', Icons.list_alt_outlined),
   intake('Review reports', Icons.fact_check_outlined),
   dispatch('Assign work', Icons.assignment_ind_outlined),
+  assigned('Assigned staff', Icons.groups_outlined),
   evidence('Check completed work', Icons.verified_outlined),
   analytics('Analytics', Icons.bar_chart_outlined),
   settings('Settings', Icons.tune_outlined);
@@ -319,6 +322,9 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
   List<CorrectiveIncident> _visible(List<CorrectiveIncident> rows) {
     final search = _query.text.trim().toLowerCase();
     return rows.where((incident) {
+      if (incident.isDemo || incident.status == 'merged') {
+        return false;
+      }
       final status = incident.status;
       final matches = switch (widget.page) {
         CorrectiveAdminPage.intake ||
@@ -327,6 +333,8 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
           incident,
           widget.page,
         ),
+        CorrectiveAdminPage.assigned =>
+          incident.worker != null && !incident.closed,
         _ when _scope == 'all' => true,
         _ when _scope == 'archive' => incident.archived,
         _ when _scope == 'withdrawn' => incident.withdrawn,
@@ -382,6 +390,10 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
     final visible = _visible(rows);
     final page = widget.page;
     final (subtitle, empty) = switch (page) {
+      CorrectiveAdminPage.assigned => (
+        'Track the staff members currently responsible for repairs.',
+        'There are no active staff assignments.',
+      ),
       CorrectiveAdminPage.intake => (
         'Confirm the fault and priority, request more information, or approve it for repair.',
         'No reports are waiting for review. Reports that need your decision will appear here.',
@@ -521,16 +533,19 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
             ),
           if (visible.isNotEmpty && size.maxWidth >= 960)
             AdminTable(
-              const [
+              [
+                if (page == CorrectiveAdminPage.assigned) 'Assigned staff',
                 'Incident',
                 'Facility',
                 'Priority',
                 'Status',
-                'Assigned to',
+                'Report amount',
               ],
               [
                 for (final incident in visible)
                   [
+                    if (page == CorrectiveAdminPage.assigned)
+                      Text(incident.worker!),
                     SizedBox(
                       width: 220,
                       child: Column(
@@ -558,16 +573,12 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    CorrectiveBadge.priority(incident.urgency),
+                    if (incident.verifiedPriority)
+                      CorrectiveBadge.priority(incident.urgency)
+                    else
+                      Text('Pending review\nAI estimate: ${incident.urgency}'),
                     CorrectiveBadge.status(incident),
-                    SizedBox(
-                      width: 100,
-                      child: Text(
-                        incident.worker ?? 'Unassigned',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
+                    Text('${incident.reportAmount}'),
                   ],
               ],
               empty: 'No incidents match this view.',
@@ -802,6 +813,123 @@ class _AdminIncident extends StatefulWidget {
 enum _IncidentPanel { report, evidence, history }
 
 class _AdminIncidentState extends State<_AdminIncident> {
+  Future<void> _linkedReports(CorrectiveIncident incident) async {
+    final request = widget.repository.client
+        .from('corrective_incident')
+        .select('reference,title,reporter_name,location_detail,description')
+        .eq('merged_into', incident.id)
+        .order('reference');
+    await showDialog<void>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text('Reports linked to ${incident.reference}'),
+        content: SizedBox(
+          width: 530,
+          child: FutureBuilder(
+            future: request,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const LinearProgressIndicator();
+              }
+              if (snapshot.hasError) {
+                return const Text('Linked reports could not be loaded.');
+              }
+              final reports = correctiveRows(snapshot.data);
+              if (reports.isEmpty) {
+                return const Text('There are no linked reports.');
+              }
+              return SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final row in reports)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          'CM-${row['reference'].toString().padLeft(4, '0')} · ${row['title']}',
+                        ),
+                        subtitle: Text(
+                          '${row['reporter_name']} · ${row['location_detail']}\n${row['description']}',
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _reporterMap(CorrectiveIncident incident) async {
+    final request = widget.repository.client.rpc<CorrectiveRow?>(
+      'corrective_report_map',
+      params: {'target': incident.id},
+    );
+    await showDialog<void>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Reporter location'),
+        content: SizedBox(
+          width: 500,
+          child: FutureBuilder(
+            future: request,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const LinearProgressIndicator();
+              }
+              final row = snapshot.data;
+              if (row == null) {
+                return Text(
+                  snapshot.hasError
+                      ? 'The location could not be loaded.'
+                      : 'The reporter did not share a location.',
+                );
+              }
+              final point = CampusPosition(
+                (row['latitude'] as num).toDouble(),
+                (row['longitude'] as num).toDouble(),
+                (row['accuracy'] as num).toDouble(),
+                DateTime.parse(row['fix_at'] as String),
+              );
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Reported facility • ${incident.facility}'),
+                  Text(
+                    'Captured ${correctiveTime(point.timestamp)} · ±${point.accuracy.round()} m',
+                  ),
+                  const Text(
+                    'Use this location as context when reviewing the report.',
+                  ),
+                  CampusMap(
+                    label: 'Reporter’s shared location',
+                    aspectRatio: 1.6,
+                    position: point,
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
   late final RealtimeChannel _channel;
   late Future<(CorrectiveDetail, CorrectiveRow?)> _details = _load();
   bool _busy = false;
@@ -1011,6 +1139,12 @@ class _AdminIncidentState extends State<_AdminIncident> {
                     : () => _withNote('dismiss', 'Reject report'),
                 child: const Text('Reject report'),
               ),
+              TextButton(
+                onPressed: disabled
+                    ? null
+                    : () => _withNote('fake', 'Mark as fake report'),
+                child: const Text('Mark as fake'),
+              ),
             ],
           ),
           if (matches.isNotEmpty) ...[
@@ -1086,6 +1220,14 @@ class _AdminIncidentState extends State<_AdminIncident> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const CorrectiveHeading('Assign approved work'),
+          TextButton.icon(
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (_) => _SiteDialog(widget.repository),
+            ),
+            icon: const Icon(Icons.qr_code),
+            label: const Text('Set up facility check-in'),
+          ),
           if (options['team'] case final String team)
             Text('Recommended team · $team'),
           correctiveGap(6),
@@ -1295,6 +1437,16 @@ class _AdminIncidentState extends State<_AdminIncident> {
                     incident,
                     widget.repository,
                     showHeading: false,
+                  ),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.map_outlined),
+                    label: const Text('View reporter location'),
+                    onPressed: () => _reporterMap(incident),
+                  ),
+                  TextButton.icon(
+                    icon: const Icon(Icons.link),
+                    label: const Text('View linked reports'),
+                    onPressed: () => _linkedReports(incident),
                   ),
                   correctiveGap(),
                   if (incident.canEditReport(widget.repository.actorId))
@@ -1813,7 +1965,7 @@ class _SiteDialogState extends State<_SiteDialog> {
       .then(
         (catalog) => [
           for (final row in correctiveRows(catalog['facilities']))
-            if (row['can_manage'] == true)
+            if (row['can_manage'] == true && row['type'] != 'asset')
               (
                 id: row['id'] as String,
                 label: row['label'] as String,
@@ -2016,7 +2168,7 @@ class _SiteDialogState extends State<_SiteDialog> {
                           decoration: const InputDecoration(
                             labelText: 'Search for a facility',
                             prefixIcon: Icon(Icons.search),
-                            helperText: 'Type a building, room, or asset name.',
+                            helperText: 'Type a building, floor, or room name.',
                           ),
                         ),
                     onSelected: _select,
@@ -2083,7 +2235,7 @@ class _SiteDialogState extends State<_SiteDialog> {
                     Center(
                       child: CustomPaint(
                         size: const Size.square(192),
-                        painter: _QrPainter(qr),
+                        painter: FacilityQrPainter(qr),
                       ),
                     ),
                     const Text(
@@ -2129,39 +2281,4 @@ class _SiteDialogState extends State<_SiteDialog> {
   final longitude = double.parse(match[2]!);
   if (latitude.abs() > 90 || longitude.abs() > 180) return null;
   return (latitude: latitude, longitude: longitude);
-}
-
-class _QrPainter extends CustomPainter {
-  _QrPainter(this.value);
-  final String value;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final image = QrImage(
-      QrCode.fromData(data: value, errorCorrectLevel: QrErrorCorrectLevel.M),
-    );
-    final module = size.width / (image.moduleCount + 8);
-    canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white);
-    final paint = Paint()
-      ..color = Colors.black
-      ..isAntiAlias = false;
-    for (var row = 0; row < image.moduleCount; row++) {
-      for (var column = 0; column < image.moduleCount; column++) {
-        if (image.isDark(row, column)) {
-          canvas.drawRect(
-            Rect.fromLTRB(
-              ((column + 4) * module).roundToDouble(),
-              ((row + 4) * module).roundToDouble(),
-              ((column + 5) * module).roundToDouble(),
-              ((row + 5) * module).roundToDouble(),
-            ),
-            paint,
-          );
-        }
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(_QrPainter oldDelegate) => oldDelegate.value != value;
 }

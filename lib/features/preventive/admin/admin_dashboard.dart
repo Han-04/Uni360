@@ -9,6 +9,7 @@ import '../../../shared/account/account_controller.dart';
 import '../../../shared/account/account_repository.dart';
 import '../../corrective/corrective_admin.dart';
 import '../../corrective/corrective_repository.dart';
+import '../../workforce/staff_attendance_screen.dart';
 import 'admin_accounts.dart';
 import 'admin_approvals.dart';
 import 'admin_catalog.dart';
@@ -557,9 +558,23 @@ class _WorkspaceState extends State<_Workspace> {
           appBar: AppBar(
             leading: compact ? null : CurvedBackButton.forRoute(context),
             title: const Text('Uni360 Administration'),
-            actions: compact && Navigator.canPop(context)
-                ? [const CurvedBackButton(tooltip: 'Back to Uni360')]
-                : null,
+            actions: [
+              if (corrective != null)
+                IconButton(
+                  tooltip: 'Staff attendance and performance',
+                  icon: const Icon(Icons.punch_clock_outlined),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => StaffAttendanceScreen(
+                        corrective.client,
+                        administrator: true,
+                      ),
+                    ),
+                  ),
+                ),
+              if (compact && Navigator.canPop(context))
+                const CurvedBackButton(tooltip: 'Back to Uni360'),
+            ],
           ),
           drawer: compact ? Drawer(child: sidebar(compact: true)) : null,
           body: SafeArea(

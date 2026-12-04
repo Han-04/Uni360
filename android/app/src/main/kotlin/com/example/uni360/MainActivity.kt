@@ -26,6 +26,9 @@ class MainActivity : FlutterActivity() {
                         .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                         .putExtra(RecognizerIntent.EXTRA_PROMPT, "Describe the facility fault")
                         .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                    (call.arguments as? String)?.let {
+                        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, it)
+                    }
                     try {
                         startActivityForResult(intent, speechRequest)
                     } catch (_: ActivityNotFoundException) {

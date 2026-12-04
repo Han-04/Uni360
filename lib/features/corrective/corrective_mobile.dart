@@ -348,55 +348,51 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
         ? (compact ? 'Updates' : 'Corrective updates')
         : (compact ? 'Corrective' : 'Corrective Maintenance');
     return _display(
-      Scaffold(
-        appBar: AppBar(
-          leading: CurvedBackButton.forRoute(context),
-          title: Text(title),
-          actions: [
-            IconButton(
-              tooltip: 'Maintenance assistant',
-              onPressed: _assistant,
-              icon: const CorrectiveAssistantAvatar(),
-            ),
-            IconButton(
-              tooltip: showingUpdates ? 'Refresh updates' : 'Refresh incidents',
-              onPressed: _refreshCurrentTab,
-              icon: const Icon(Icons.refresh),
-            ),
-          ],
-        ),
-        body: SafeArea(
-          bottom: false,
-          child: RefreshIndicator(
-            onRefresh: _refreshCurrentTab,
-            child: ListView(
-              key: ValueKey(_tab),
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-              children: showingUpdates
-                  ? [
-                      CorrectiveNotifications(
-                        key: ValueKey(_updatesRefresh),
-                        repository: widget.repository,
-                        openIncident: _open,
-                        incidents: _items ?? const [],
-                        onRead: _loadUnread,
-                        emptyState: const EmptyState(
-                          title: 'No updates yet',
-                          message: 'Incident and assignment updates will appear here.',
-                          illustration: Image(
-                            image: AssetImage(
-                              'assets/notifications/empty-mailbox.png',
-                            ),
-                            width: 104,
-                            height: 120,
-                            excludeFromSemantics: true,
+      NeomorphicPage(
+        title: title,
+        darkAppearance: widget.darkAppearance,
+        actions: [
+          IconButton(
+            tooltip: 'Maintenance assistant',
+            onPressed: _assistant,
+            icon: const CorrectiveAssistantAvatar(),
+          ),
+          IconButton(
+            tooltip: showingUpdates ? 'Refresh updates' : 'Refresh incidents',
+            onPressed: _refreshCurrentTab,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+        builder: (_, _) => RefreshIndicator(
+          onRefresh: _refreshCurrentTab,
+          child: ListView(
+            key: ValueKey(_tab),
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+            children: showingUpdates
+                ? [
+                    CorrectiveNotifications(
+                      key: ValueKey(_updatesRefresh),
+                      repository: widget.repository,
+                      openIncident: _open,
+                      incidents: _items ?? const [],
+                      onRead: _loadUnread,
+                      emptyState: const EmptyState(
+                        title: 'No updates yet',
+                        message:
+                            'Incident and assignment updates will appear here.',
+                        illustration: Image(
+                          image: AssetImage(
+                            'assets/notifications/empty-mailbox.png',
                           ),
+                          width: 104,
+                          height: 120,
+                          excludeFromSemantics: true,
                         ),
                       ),
-                    ]
-                  : _incidentList(),
-            ),
+                    ),
+                  ]
+                : _incidentList(),
           ),
         ),
         bottomNavigationBar: _navigation(),
@@ -920,7 +916,7 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
     return position;
   }
 
-  Future<void> _askDispatch() async {
+  Future<void> _askDispatch({bool escalate = false}) async {
     var message = '';
     final note = await showDialog<String>(
       context: context,
@@ -942,7 +938,9 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, message),
-            child: const Text('Send in Uni360'),
+            child: Text(
+              escalate ? 'Escalate with captured evidence' : 'Send in Uni360',
+            ),
           ),
         ],
       ),
@@ -951,7 +949,7 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
     await _run(
       () => widget.repository.action(
         widget.id,
-        'request_help',
+        escalate ? 'escalate_repair' : 'request_help',
         payload: {'notes': note},
       ),
     );
@@ -1436,6 +1434,13 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
                 ],
                 if (incident.status == 'in_progress') ...[
                   _work(detail, disabled: updating),
+                  OutlinedButton.icon(
+                    onPressed: updating
+                        ? null
+                        : () => _askDispatch(escalate: true),
+                    icon: const Icon(Icons.flag_outlined),
+                    label: const Text('Escalate repair with evidence'),
+                  ),
                   correctiveGap(),
                 ],
                 if (incident.status != 'in_progress' ||
@@ -1443,9 +1448,24 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
                   CorrectiveVisits(detail, widget.repository),
                 if (!closedCorrectiveStatuses.contains(incident.status)) ...[
                   OutlinedButton.icon(
-                    onPressed: updating ? null : _askDispatch,
+                    onPressed: updating ? null : () => _askDispatch(),
                     icon: const Icon(Icons.support_agent),
                     label: const Text('Contact dispatch'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: updating
+                        ? null
+                        : () => Navigator.of(context).push(
+                            correctivePage<IncidentReportResult>(
+                              context,
+                              builder: (_) => IncidentReportScreen(
+                                widget.repository,
+                                initialFacility: incident.facilityId,
+                              ),
+                            ),
+                          ),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Report another fault here'),
                   ),
                   correctiveGap(),
                 ],
