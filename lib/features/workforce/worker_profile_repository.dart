@@ -43,6 +43,7 @@ class WorkerProfileRepository {
         .schema('maintenance_api')
         .from('worker_profile')
         .select('''
+      *,
       job_role,current_workload,employment_status,
       worker_skill(skill(skill_name)),
       worker_certification(certification_name,certification_no,document_path)

@@ -1,14 +1,27 @@
+import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uni360/app/uni360_app.dart';
 import 'package:uni360/core/theme/app_theme.dart';
+import 'package:uni360/core/widgets/phone_viewport.dart';
+import 'package:uni360/features/corrective/corrective_admin.dart';
+import 'package:uni360/features/corrective/corrective_analytics.dart';
 import 'package:uni360/features/corrective/corrective_case_pdf.dart';
+import 'package:uni360/features/corrective/corrective_mobile.dart';
 import 'package:uni360/features/corrective/corrective_photo_diagnostics.dart';
 import 'package:uni360/features/corrective/corrective_repository.dart';
+import 'package:uni360/features/corrective/corrective_widgets.dart';
+import 'package:uni360/features/corrective/incident_report_screen.dart';
+import 'package:uni360/features/preventive/admin/admin_dashboard.dart';
+import 'package:uni360/features/preventive/admin/admin_data.dart';
 import 'package:uni360/shared/account/account.dart';
+import 'package:uni360/shared/account/account_controller.dart';
+import 'package:uni360/shared/account/presentation/account_profile_screen.dart';
+import 'package:uni360/shared/account/presentation/profile_avatar.dart';
 
 import 'support/test_accounts.dart';
 
@@ -17,6 +30,7 @@ class _CorrectiveFixture extends CorrectiveRepository {
     this.actor, {
     required this.status,
     this.ownsReport = false,
+    this.savedPhoto,
   }) : super(
          SupabaseClient(
            'https://example.invalid',
@@ -27,9 +41,17 @@ class _CorrectiveFixture extends CorrectiveRepository {
 
   final String actor;
   final bool ownsReport;
+  final String? savedPhoto;
+  final photoPreviews = <String>[];
+  final extraIncidents = <CorrectiveIncident>[];
+  List<CorrectiveRow> extraFacilities = const [];
+  CorrectiveRow? configuredSite;
   String status;
   bool withdrawn = false;
   final actions = <String>[];
+  final updates = <CorrectiveRow>[];
+  final events = <CorrectiveRow>[];
+  final helpQuestions = <String>[];
   static const id = 'test-incident';
 
   CorrectiveIncident get incident => CorrectiveIncident({
@@ -48,6 +70,7 @@ class _CorrectiveFixture extends CorrectiveRepository {
     'worker_name': 'Test Account',
     'worker_id': actor,
     'description': 'Water is pooling around the sink.',
+    'report_photo': savedPhoto,
     'created_at': '2026-11-12T04:00:00Z',
     'attempt': 1,
     'checklist': ['Confirm the repair'],
@@ -57,14 +80,48 @@ class _CorrectiveFixture extends CorrectiveRepository {
   Future<int> unreadNotifications() async => 0;
 
   @override
+  Future<String?> helpIntent(String question, List<String> topics) async {
+    helpQuestions.add(question);
+    return topics.contains('tracking') ? 'tracking' : null;
+  }
+
+  @override
+  Future<List<CorrectiveRow>> categories() async => [
+    {'name': 'Plumbing', 'team': 'Plumbing', 'active': true},
+  ];
+
+  @override
+  Future<List<CorrectiveRow>> notifications() async => updates;
+
+  @override
   Future<List<CorrectiveIncident>> list(
     String actor, {
     bool admin = false,
-  }) async => [incident];
+  }) async => [incident, ...extraIncidents];
+
+  @override
+  Future<CorrectiveRow?> site(String id) async => null;
+
+  @override
+  Future<CorrectiveRow> saveSite(String id, CorrectiveRow payload) async {
+    expect(id, 'facility');
+    return configuredSite = {...payload, 'qr_token': 'test-token'};
+  }
 
   @override
   Future<CorrectiveDetail> detail(String id) async =>
-      CorrectiveDetail(incident, [], [], []);
+      CorrectiveDetail(incident, events, [], []);
+
+  @override
+  String get actorId => actor;
+
+  @override
+  Future<String> photoUrl(String path) async {
+    photoPreviews.add(path);
+    throw const CorrectiveException(
+      'Image network is unavailable in this test',
+    );
+  }
 
   @override
   Future<CorrectiveRow> adminOptions(String id) async => {
@@ -75,6 +132,15 @@ class _CorrectiveFixture extends CorrectiveRepository {
 
   @override
   Future<CorrectiveRow> catalog() async => {
+    'facilities': [
+      ...extraFacilities,
+      {
+        'id': 'facility',
+        'label': 'Library',
+        'zone': 'Campus',
+        'can_manage': true,
+      },
+    ],
     'categories': [
       {'name': 'Plumbing', 'team': 'Plumbing'},
     ],
@@ -127,12 +193,24 @@ class _CorrectiveFixture extends CorrectiveRepository {
   }
 }
 
+class _AdminFixture extends AdminData {
+  _AdminFixture(super.client);
+
+  @override
+  Future<AdminRow> accounts(String action, AdminRow values) async => {
+    'rows': <AdminRow>[],
+    'hasNext': false,
+  };
+}
+
 Future<void> _signIn(
   WidgetTester tester,
   TestAccounts accounts,
-  _CorrectiveFixture corrective,
-) async {
-  tester.view.physicalSize = const Size(390, 844);
+  _CorrectiveFixture corrective, {
+  double width = 390,
+  AdminData? administration,
+}) async {
+  tester.view.physicalSize = Size(width, 844);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -141,6 +219,7 @@ Future<void> _signIn(
       accounts: accounts,
       loadAssignedWork: (_, _) async => [],
       corrective: corrective,
+      administration: administration,
     ),
   );
   expect(find.text('Welcome to Uni360'), findsOneWidget);
@@ -152,6 +231,28 @@ Future<void> _signIn(
     TestAccounts.password,
   );
   await tester.tap(find.widgetWithText(FilledButton, 'Login'));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _openAdminQueue(
+  WidgetTester tester,
+  _CorrectiveFixture repository,
+) async {
+  tester.view.physicalSize = const Size(790, 844);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: buildAppTheme(),
+      home: Scaffold(
+        body: CorrectiveAdmin(
+          repository: repository,
+          administratorId: repository.actor,
+        ),
+      ),
+    ),
+  );
   await tester.pumpAndSettle();
 }
 
@@ -168,6 +269,112 @@ Future<void> _tapVisible(WidgetTester tester, Finder target) async {
 }
 
 void main() {
+  testWidgets('Assistant opens report tracking and starters reuse a location', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    addTearDown(() => SharedPreferences.setMockInitialValues({}));
+    final account = TestAccounts(role: AccountRole.worker).profile;
+    final repository = _CorrectiveFixture(
+      account.id,
+      status: 'resolved',
+      ownsReport: true,
+    );
+    repository.events.add({
+      'event': 'Work approved',
+      'note': 'The pipe passed the leak check.',
+      'actor_name': 'Campus operations',
+      'occurred_at': '2026-11-13T04:00:00Z',
+    });
+    tester.view.physicalSize = const Size(390, 880);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildWorkerTheme(buildAppTheme()),
+        home: CorrectiveMobile(
+          repository: repository,
+          account: account,
+          profile: const SizedBox(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Maintenance assistant'));
+    await tester.pumpAndSettle();
+    expect(find.text('Track my report'), findsOneWidget);
+    Future<void> ask(String text) async {
+      await tester.enterText(find.byType(TextField), text);
+      await tester.tap(find.byTooltip('Ask with AI'));
+      await tester.pumpAndSettle();
+    }
+
+    await ask('HI');
+    expect(find.textContaining('Hi, I’m Uni.'), findsOneWidget);
+    await ask('Can you help me ?');
+    expect(find.textContaining('help you report a fault'), findsWidgets);
+    await ask('Where is my report?');
+    expect(find.textContaining('CM-0001 · Burst pipe'), findsOneWidget);
+    expect(find.text('Open incident'), findsOneWidget);
+    await ask('What was the outcome?');
+    expect(
+      find.textContaining('Latest decision: The pipe passed the leak check.'),
+      findsOneWidget,
+    );
+    expect(repository.helpQuestions, isEmpty);
+    await ask('Could you walk me through finding older requests?');
+    expect(repository.helpQuestions, [
+      'Could you walk me through finding older requests?',
+    ]);
+    await tester.tap(find.text('Open My reports'));
+    await tester.pumpAndSettle();
+    expect(find.text('Reports overview'), findsOneWidget);
+    await _tapVisible(tester, find.text('Burst pipe'));
+    expect(
+      find.text('Campus operations verified the completed work.'),
+      findsOneWidget,
+    );
+    expect(find.text('The pipe passed the leak check.'), findsWidgets);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Report an incident'));
+    await tester.pumpAndSettle();
+    await _tapVisible(tester, find.widgetWithText(ChoiceChip, 'Water leak'));
+    await _tapVisible(tester, find.text('Use last location: Campus / Library'));
+    final report = find.byType(IncidentReportScreen);
+    expect(
+      find.descendant(
+        of: report,
+        matching: find.text('Water is leaking at this location.'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: report, matching: find.text('First floor')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: report, matching: find.text('Library')),
+      findsOneWidget,
+    );
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Profile'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Maintenance display settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Larger text'));
+    await tester.tap(find.text('Start with open incidents'));
+    await tester.tap(find.text('Save settings'));
+    await tester.pumpAndSettle();
+    final preferences = await SharedPreferences.getInstance();
+    expect(preferences.getBool('corrective.${account.id}.largerText'), isTrue);
+    expect(preferences.getBool('corrective.${account.id}.hideClosed'), isTrue);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('Login field text stays centered when focus moves', (
     tester,
   ) async {
@@ -343,17 +550,357 @@ void main() {
       final repository = _CorrectiveFixture(
         accounts.profile.id,
         status: 'reported',
+        ownsReport: true,
       );
-      await _signIn(tester, accounts, repository);
+      repository.updates.add({
+        'id': 1,
+        'incident_id': _CorrectiveFixture.id,
+        'title': 'Reported',
+        'incident_title': 'Burst pipe',
+        'created_at': '2026-11-12T04:00:00Z',
+      });
+      await _signIn(tester, accounts, repository, width: 1280);
+      expect(
+        tester.getSize(find.byType(SafeArea).first).width,
+        PhoneViewport.maxWidth,
+      );
       expect(find.text('Preventive Maintenance'), findsNothing);
       await _tapVisible(tester, find.text('Corrective Maintenance'));
+      final theme = Theme.of(tester.element(find.text('Reports overview')));
+      expect(theme.colorScheme.primary, WorkerColors.blue);
+      expect(theme.scaffoldBackgroundColor, WorkerColors.background);
       expect(find.text('My reports'), findsOneWidget);
-      expect(find.text('Report an incident'), findsOneWidget);
+      expect(find.byTooltip('Report an incident'), findsOneWidget);
       expect(find.text('Assigned'), findsNothing);
+      final footer = find.byKey(const ValueKey('corrective-footer'));
+      Finder item(String label) =>
+          find.descendant(of: footer, matching: find.text(label));
+      final centers = [
+        for (final label in [
+          'My reports',
+          'Ask Uni',
+          'Report',
+          'Updates',
+          'Profile',
+        ])
+          tester.getCenter(item(label)).dx,
+      ];
+      for (var i = 2; i < centers.length; i++) {
+        expect(
+          centers[i] - centers[i - 1],
+          closeTo(centers[1] - centers[0], 1),
+        );
+      }
+      await tester.tap(item('Ask Uni'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Hi, I’m Uni.'), findsOneWidget);
+      await tester.tap(find.byType(CloseButton));
+      await tester.pumpAndSettle();
+      await tester.tap(item('Updates'));
+      await tester.pumpAndSettle();
+      expect(find.text('CM-0001 · Burst pipe'), findsOneWidget);
+      expect(find.text('Now: Awaiting review'), findsOneWidget);
+      expect(
+        find.text('Your report was received. Open it to see its progress.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Unread (1)'));
+      await tester.pumpAndSettle();
+      expect(find.text('New'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('Admin login opens the dedicated portal from mobile sign-in', (
+    tester,
+  ) async {
+    final accounts = TestAccounts(role: AccountRole.administrator);
+    final repository = _CorrectiveFixture(
+      accounts.profile.id,
+      status: 'reported',
+    );
+    await _signIn(
+      tester,
+      accounts,
+      repository,
+      width: 1280,
+      administration: _AdminFixture(repository.client),
+    );
+    expect(find.text('Use Admin login on the Uni360 website.'), findsOneWidget);
+    expect(find.text('Campus operations'), findsNothing);
+
+    await _tapVisible(tester, find.text('Admin login'));
+    expect(find.byType(AdminDashboard), findsOneWidget);
+    expect(tester.getSize(find.byType(AdminDashboard)).width, 1280);
+    expect(find.text('Administrator sign-in'), findsOneWidget);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Welcome Back'), findsOneWidget);
+    expect(
+      tester.getSize(find.byType(SafeArea).first).width,
+      PhoneViewport.maxWidth,
+    );
+
+    await _tapVisible(tester, find.text('Admin login'));
+    await tester.enterText(
+      find.byType(TextFormField).first,
+      TestAccounts.email,
+    );
+    await tester.enterText(
+      find.byType(TextFormField).last,
+      TestAccounts.password,
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+    await tester.pumpAndSettle();
+    await _tapVisible(
+      tester,
+      find.widgetWithText(ListTile, 'Account management'),
+    );
+    expect(find.text('Worker accounts'), findsOneWidget);
+    final dashboardFont = Theme.of(tester.element(find.text('Worker accounts')))
+        .textTheme
+        .bodyMedium
+        ?.fontFamily;
+
+    await _tapVisible(tester, find.widgetWithText(ListTile, 'All incidents'));
+    expect(tester.getSize(find.byType(CorrectiveAdmin)).width, 1034);
+    expect(find.text('Reports to review'), findsOneWidget);
+    final adminDock = find.byKey(const ValueKey('corrective-admin-footer'));
+    for (final label in [
+      'Incidents',
+      'Review',
+      'Assign',
+      'Verify',
+      'Analytics',
+    ]) {
+      expect(
+        find.descendant(of: adminDock, matching: find.text(label)),
+        findsOneWidget,
+      );
+    }
+    await tester.tap(
+      find.descendant(of: adminDock, matching: find.text('Assign')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('No repairs need assignment'), findsOneWidget);
+    await _tapVisible(tester, find.widgetWithText(ListTile, 'All incidents'));
+    expect(find.text('Corrective Maintenance'), findsOneWidget);
+    expect(find.text('Sign out'), findsOneWidget);
+    final correctiveFont = Theme.of(
+      tester.element(find.byType(CorrectiveAdmin)),
+    ).textTheme.bodyMedium?.fontFamily;
+    expect(correctiveFont, dashboardFont);
+    await tester.tap(find.text('Campus / Library'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sign out'), findsOneWidget);
+    expect(find.text('Review and approve'), findsOneWidget);
+    await tester.tap(find.text('History'));
+    await tester.pumpAndSettle();
+    expect(find.text('Incident history'), findsOneWidget);
+    expect(find.text('Review and approve'), findsNothing);
+    await tester.tap(find.text('Back to incidents'));
+    await tester.pumpAndSettle();
+    expect(find.text('Burst pipe'), findsOneWidget);
+
+    await _tapVisible(tester, find.widgetWithText(ListTile, 'Assign work'));
+    expect(find.textContaining('No repairs need assignment'), findsOneWidget);
+    expect(find.text('Burst pipe'), findsNothing);
+    await _tapVisible(tester, find.widgetWithText(ListTile, 'Review reports'));
+    expect(find.text('Burst pipe'), findsOneWidget);
+    await _tapVisible(tester, find.widgetWithText(ListTile, 'Analytics'));
+    expect(find.text('Corrective analytics'), findsOneWidget);
+    expect(find.text('Sign out'), findsOneWidget);
+    await _tapVisible(tester, find.widgetWithText(ListTile, 'Settings'));
+    expect(find.text('Facility check-in settings'), findsOneWidget);
+    expect(find.text('Maintenance categories'), findsOneWidget);
+    expect(find.text('Sign out'), findsOneWidget);
+    repository.extraFacilities = [
+      for (var i = 0; i < 2000; i++)
+        {'id': 'room-$i', 'label': 'Block A / Room $i', 'can_manage': true},
+      {
+        'id': 'restricted',
+        'label': 'Library restricted store',
+        'can_manage': false,
+      },
+    ];
+    await tester.tap(find.text('Facility check-in settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Block A / Room 0'), findsNothing);
+    final facilitySearch = find.widgetWithText(
+      TextField,
+      'Search for a facility',
+    );
+    await tester.enterText(facilitySearch, 'library');
+    await tester.pumpAndSettle();
+    expect(find.text('Library restricted store'), findsNothing);
+    await tester.tap(find.text('Library'));
+    await tester.pumpAndSettle();
+    expect(find.text('Use current location'), findsOneWidget);
+    expect(find.text('Latitude'), findsNothing);
+    final pinField = find.widgetWithText(TextFormField, 'Paste a map pin');
+    await tester.enterText(pinField, '91, 101.728');
+    await tester.tap(find.text('Save site'));
+    await tester.pumpAndSettle();
+    expect(repository.configuredSite, isNull);
+    await tester.enterText(pinField, '3.215, 101.728');
+    await tester.tap(find.text('Save site'));
+    await tester.pumpAndSettle();
+    expect(repository.configuredSite?['latitude'], 3.215);
+    expect(repository.configuredSite?['longitude'], 101.728);
+    expect(repository.configuredSite?['radius_m'], 60);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    await _tapVisible(tester, find.widgetWithText(ListTile, 'All incidents'));
+    await tester.tap(find.text('Report an incident'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sign out'), findsOneWidget);
+    expect(find.byType(IncidentReportScreen), findsOneWidget);
+    await tester.tap(find.byTooltip('Back to incidents'));
+    await tester.pumpAndSettle();
+    expect(find.text('Burst pipe'), findsOneWidget);
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, 500));
+    await tester.pumpAndSettle();
+    await _tapVisible(
+      tester,
+      find.widgetWithText(ListTile, 'Account management'),
+    );
+    expect(find.text('Worker accounts'), findsOneWidget);
+  });
+
+  testWidgets('The admin incident list defaults to every status', (
+    tester,
+  ) async {
+    final repository = _CorrectiveFixture('admin', status: 'reported');
+    repository.extraIncidents.addAll([
+      CorrectiveIncident({
+        ...repository.incident.data,
+        'id': 'archived-case',
+        'title': 'Archived repair',
+        'status': 'resolved',
+        'archived_at': '2026-11-13T04:00:00Z',
+      }),
+      CorrectiveIncident({
+        ...repository.incident.data,
+        'id': 'withdrawn-case',
+        'title': 'Withdrawn repair',
+        'status': 'dismissed',
+        'withdrawn_at': '2026-11-13T04:00:00Z',
+      }),
+    ]);
+    await _openAdminQueue(tester, repository);
+    expect(find.text('All statuses'), findsOneWidget);
+    expect(find.text('Burst pipe'), findsOneWidget);
+    expect(find.text('Archived repair'), findsOneWidget);
+    expect(find.text('Withdrawn repair'), findsOneWidget);
+    await tester.tap(find.text('All statuses'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Active incidents'));
+    await tester.pumpAndSettle();
+    expect(find.text('Burst pipe'), findsOneWidget);
+    expect(find.text('Archived repair'), findsNothing);
+    expect(find.text('Withdrawn repair'), findsNothing);
+  });
+
+  testWidgets('Admin filters open a compact report date dialog', (
+    tester,
+  ) async {
+    final repository = _CorrectiveFixture('admin', status: 'reported');
+    repository.extraIncidents.add(
+      CorrectiveIncident({
+        ...repository.incident.data,
+        'id': 'medium-case',
+        'title': 'Leaking tap',
+        'urgency': 'Medium',
+      }),
+    );
+    await _openAdminQueue(tester, repository);
+    expect(find.text('All priorities'), findsNothing);
+    await tester.tap(find.widgetWithText(FilledButton, 'Filters'));
+    await tester.pumpAndSettle();
+    expect(find.text('All priorities'), findsOneWidget);
+    await tester.tap(find.text('Select report dates'));
+    await tester.pumpAndSettle();
+    final dateDialog = find.descendant(
+      of: find.byType(DateRangePickerDialog),
+      matching: find.byType(Dialog),
+    );
+    final size = tester.getSize(dateDialog);
+    expect(size.width, lessThanOrEqualTo(488));
+    expect(size.height, lessThanOrEqualTo(580));
+    expect(find.text('Apply dates'), findsOneWidget);
+    final today = find
+        .descendant(
+          of: dateDialog,
+          matching: find.text(DateTime.now().day.toString()),
+        )
+        .hitTestable()
+        .first;
+    await tester.tap(today);
+    await tester.pumpAndSettle();
+    await tester.tap(today);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Apply dates'));
+    await tester.pumpAndSettle();
+    expect(dateDialog, findsNothing);
+    expect(find.text('Filters (1)'), findsOneWidget);
+    await tester.tap(find.text('Clear filters'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('All priorities'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Medium').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Filters (1)'), findsOneWidget);
+    expect(find.text('Leaking tap'), findsOneWidget);
+    expect(find.text('Burst pipe'), findsNothing);
+    final mediumBadge = find.widgetWithText(CorrectiveBadge, 'Medium');
+    expect(
+      tester.widget<CorrectiveBadge>(mediumBadge).foreground,
+      const Color(0xFFAD4400),
+    );
+    await tester.tap(find.text('Clear filters'));
+    await tester.pumpAndSettle();
+    expect(find.text('All priorities'), findsOneWidget);
+    expect(find.text('Burst pipe'), findsOneWidget);
+  });
+
+  testWidgets('Analytics can exclude demo incidents', (tester) async {
+    final repository = _CorrectiveFixture('admin', status: 'reported');
+    final demo = CorrectiveIncident({
+      ...repository.incident.data,
+      'title': '[Demo] Broken chair',
+      'triage': {'demo_seed': 'test'},
+      'created_at': '2026-10-31T16:15:00Z',
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CorrectiveAnalyticsScreen([demo], onRefresh: () {}),
+        ),
+      ),
+    );
+    expect(find.text('1 demo report included'), findsOneWidget);
+    expect(find.text('Reports by month'), findsOneWidget);
+    expect(find.byTooltip('November 2026: 1 report'), findsOneWidget);
+    expect(find.byTooltip('October 2026: 0 reports'), findsOneWidget);
+    expect(
+      find.text(
+        'No reports are available for the selected period and filters.',
+      ),
+      findsNothing,
+    );
+    await tester.tap(find.text('Include demo reports'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 demo report included'), findsNothing);
+    expect(find.text('Reports by month'), findsNothing);
+    expect(
+      find.text(
+        'No reports are available for the selected period and filters.',
+      ),
+      findsOneWidget,
+    );
+  });
 
   testWidgets('Intake displays triage and requires approval before dispatch', (
     tester,
@@ -363,8 +910,7 @@ void main() {
       accounts.profile.id,
       status: 'reported',
     );
-    await _signIn(tester, accounts, repository);
-    await _tapVisible(tester, find.text('Corrective Maintenance'));
+    await _openAdminQueue(tester, repository);
     await _tapVisible(tester, find.text('Burst pipe'));
     expect(find.textContaining('87%'), findsOneWidget);
     expect(find.text('Assign approved work'), findsNothing);
@@ -376,6 +922,192 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('Only the reporter can open the edit form with saved evidence', (
+    tester,
+  ) async {
+    const path = 'report/current.jpg';
+    final owner = _CorrectiveFixture(
+      'reporter',
+      status: 'reported',
+      ownsReport: true,
+      savedPhoto: path,
+    );
+    await tester.pumpWidget(
+      MaterialApp(home: IncidentReportScreen(owner, pending: owner.incident)),
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Current attachment'),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Current attachment'), findsOneWidget);
+    expect(owner.photoPreviews, [path]);
+    expect(find.byType(CheckboxListTile), findsNothing);
+
+    final administrator = _CorrectiveFixture('admin', status: 'reported');
+    await tester.pumpWidget(
+      MaterialApp(
+        key: const ValueKey('other-session'),
+        home: IncidentReportScreen(
+          administrator,
+          pending: owner.incident,
+          administrator: true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(TextFormField), findsNothing);
+    expect(find.textContaining('Only the original reporter'), findsOneWidget);
+    expect(administrator.photoPreviews, isEmpty);
+  });
+
+  testWidgets('Incident details show the description and photo finding', (
+    tester,
+  ) async {
+    final repository = _CorrectiveFixture('reporter', status: 'reported');
+    final incident = CorrectiveIncident({
+      ...repository.incident.data,
+      'triage': {
+        'vision_status': 'vision_fault',
+        'observation': 'Possible visible leak from sink plumbing.',
+        'photo_category': 'Plumbing',
+        'photo_priority': 'Medium',
+      },
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: IncidentSummary(incident, repository),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Water is pooling around the sink.'), findsOneWidget);
+    expect(
+      find.text('Possible visible leak from sink plumbing.'),
+      findsOneWidget,
+    );
+    expect(find.text('Photo priority · Medium'), findsOneWidget);
+  });
+
+  test(
+    'Report status badges distinguish pending, withdrawn and successful cases',
+    () {
+      CorrectiveBadge badge(String status, {bool withdrawn = false}) =>
+          CorrectiveBadge.status(
+            CorrectiveIncident({
+              'status': status,
+              if (withdrawn) 'withdrawn_at': '2026-11-26T15:46:00Z',
+            }),
+          );
+      expect(badge('reported').background, const Color(0xFFFFF0A7));
+      expect(
+        badge('dismissed', withdrawn: true).background,
+        const Color(0xFFFFE6E7),
+      );
+      expect(badge('approved').background, const Color(0xFFD8F5E4));
+      expect(badge('resolved').background, const Color(0xFFD8F5E4));
+    },
+  );
+
+  testWidgets('Reporter confirms before opening the pending report editor', (
+    tester,
+  ) async {
+    final accounts = TestAccounts(role: AccountRole.reporter);
+    final repository = _CorrectiveFixture(
+      accounts.profile.id,
+      status: 'reported',
+      ownsReport: true,
+    );
+    await _signIn(tester, accounts, repository);
+    await _tapVisible(tester, find.text('Corrective Maintenance'));
+    await _tapVisible(tester, find.text('Burst pipe'));
+    await _tapVisible(tester, find.text('Edit pending report'));
+    expect(find.text('Edit report CM-0001?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.byType(IncidentReportScreen), findsNothing);
+    await _tapVisible(tester, find.text('Edit pending report'));
+    await tester.tap(find.text('Continue to edit'));
+    await tester.pumpAndSettle();
+    expect(find.byType(IncidentReportScreen), findsOneWidget);
+    expect(repository.actions, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'Reporter profile and password use the same mobile theme from home and reports',
+    (tester) async {
+      final accounts = TestAccounts(role: AccountRole.reporter);
+      final repository = _CorrectiveFixture(
+        accounts.profile.id,
+        status: 'reported',
+      );
+      await _signIn(tester, accounts, repository);
+      await tester.tap(find.byTooltip('My profile'));
+      await tester.pumpAndSettle();
+      final homeTheme = Theme.of(tester.element(find.text('Personal details')));
+      expect(homeTheme.colorScheme.primary, WorkerColors.blue);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await _tapVisible(tester, find.text('Corrective Maintenance'));
+      await _tapVisible(tester, find.text('Profile'));
+      expect(
+        Theme.of(tester.element(find.text('Personal details'))).colorScheme,
+        homeTheme.colorScheme,
+      );
+      await _tapVisible(tester, find.text('Change password'));
+      expect(
+        Theme.of(tester.element(find.text('New password'))).colorScheme,
+        homeTheme.colorScheme,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'Returning to a profile paints the uploaded avatar on the first frame',
+    (tester) async {
+      final accounts = TestAccounts(role: AccountRole.reporter);
+      accounts.profile = Account(
+        id: accounts.profile.id,
+        employeeId: accounts.profile.employeeId,
+        email: accounts.profile.email,
+        name: accounts.profile.name,
+        phone: '',
+        role: AccountRole.reporter,
+        photoPath: 'reporter/photo.png',
+      );
+      final controller = AccountController(accounts);
+      addTearDown(controller.dispose);
+      await controller.signIn(TestAccounts.email, TestAccounts.password);
+      final photo = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aLxkAAAAASUVORK5CYII=',
+      );
+      await controller.updateProfile('Reporter', '', photo: photo);
+      final avatar = MaterialApp(
+        home: AccountAvatar(
+          controller: controller,
+          profile: controller.account!,
+        ),
+      );
+      await tester.pumpWidget(avatar);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(avatar);
+      expect(
+        tester.widget<ProfileAvatar>(find.byType(ProfileAvatar)).preview,
+        same(photo),
+      );
+      await controller.signOut();
+      await controller.signIn(TestAccounts.email, TestAccounts.password);
+      expect(await controller.profilePhoto(controller.account!), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('A reporter can confirm withdrawal of a pending report', (
     tester,
@@ -389,8 +1121,22 @@ void main() {
     await _signIn(tester, accounts, repository);
     await _tapVisible(tester, find.text('Corrective Maintenance'));
     await _tapVisible(tester, find.text('Burst pipe'));
+    final withdraw = find.widgetWithText(FilledButton, 'Withdraw report');
+    final trigger = tester.widget<FilledButton>(withdraw);
+    expect(
+      Theme.of(tester.element(withdraw)).colorScheme.primary,
+      WorkerColors.blue,
+    );
+    expect(
+      trigger.style?.backgroundColor?.resolve({}),
+      Theme.of(tester.element(withdraw)).colorScheme.error,
+    );
     await _tapVisible(tester, find.text('Withdraw report'));
     expect(find.text('Withdraw this report?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(repository.actions, isEmpty);
+    await _tapVisible(tester, find.text('Withdraw report'));
     await tester.tap(find.text('Withdraw'));
     await tester.pumpAndSettle();
     expect(repository.actions, ['withdraw']);
@@ -398,6 +1144,106 @@ void main() {
     expect(find.text('Edit pending report'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('Worker filters fit a narrow screen and reset the result list', (
+    tester,
+  ) async {
+    final accounts = TestAccounts();
+    final repository = _CorrectiveFixture(
+      accounts.profile.id,
+      status: 'assigned',
+    );
+    await _signIn(tester, accounts, repository, width: 320);
+    await _tapVisible(tester, find.text('Corrective Maintenance'));
+    await _tapVisible(tester, find.text('Filters'));
+    await _tapVisible(tester, find.text('All priorities'));
+    await tester.tap(find.text('Low').last);
+    await tester.pumpAndSettle();
+    expect(find.text('No incidents match these filters.'), findsOneWidget);
+    expect(find.text('Burst pipe'), findsNothing);
+    await _tapVisible(tester, find.text('Clear filters'));
+    expect(find.text('Burst pipe'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'Corrective footer switches the worker sections on a narrow phone',
+    (tester) async {
+      final accounts = TestAccounts();
+      final repository =
+          _CorrectiveFixture(
+              accounts.profile.id,
+              status: 'assigned',
+              ownsReport: true,
+            )
+            ..updates.add({
+              'title': 'Assigned to you',
+              'incident_title': 'Burst pipe',
+              'created_at': '2026-11-12T04:00:00Z',
+            });
+      await _signIn(tester, accounts, repository, width: 320);
+      await _tapVisible(tester, find.text('Corrective Maintenance'));
+      final footer = find.byKey(const ValueKey('corrective-footer'));
+      final footerTop = tester.getTopLeft(footer).dy;
+      final addIncident = find.byTooltip('Report an incident');
+      expect(tester.getCenter(addIncident).dx, tester.getCenter(footer).dx);
+      expect(
+        tester.getBottomLeft(find.byType(ListView)).dy,
+        lessThanOrEqualTo(footerTop),
+      );
+      expect(find.text('Assigned incidents'), findsOneWidget);
+
+      await tester.tap(find.text('My reports'));
+      await tester.pumpAndSettle();
+      expect(find.text('Report history'), findsOneWidget);
+      expect(find.byTooltip('Report an incident'), findsOneWidget);
+
+      await tester.tap(find.text('Updates'));
+      await tester.pumpAndSettle();
+      expect(find.text('Assigned to you'), findsOneWidget);
+      expect(find.text('Report history'), findsNothing);
+      expect(tester.getTopLeft(footer).dy, footerTop);
+
+      await tester.tap(find.text('Profile'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AccountProfileScreen), findsOneWidget);
+      expect(find.text('My profile'), findsOneWidget);
+      await tester.tap(find.byTooltip('Edit profile'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byType(TextFormField).first,
+        'Updated Worker',
+      );
+      await _tapVisible(tester, find.text('Update Profile'));
+      expect(find.text('Updated Worker'), findsOneWidget);
+
+      await tester.tap(addIncident);
+      await tester.pumpAndSettle();
+      expect(find.text('Report an incident'), findsOneWidget);
+      expect(find.text('Reported priority'), findsNothing);
+      await _tapVisible(tester, find.text('Add photo or video'));
+      expect(find.text('Choose a photo'), findsOneWidget);
+      expect(find.text('Choose a video'), findsOneWidget);
+      expect(find.textContaining('Up to 30 seconds'), findsWidgets);
+      await tester.tapAt(const Offset(20, 100));
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Assigned'));
+      await tester.pumpAndSettle();
+      expect(find.text('Assigned incidents'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await _tapVisible(tester, find.text('Preventive Maintenance'));
+      await tester.tap(find.text('Profile'));
+      await tester.pumpAndSettle();
+      expect(find.text('Updated Worker'), findsOneWidget);
+    },
+  );
 
   testWidgets(
     'Worker switches maintenance modules and starts a verified repair',
@@ -456,9 +1302,8 @@ void main() {
         accounts.profile.id,
         status: 'submitted',
       );
-      await _signIn(tester, accounts, repository);
-      await _tapVisible(tester, find.text('Corrective Maintenance'));
-      expect(find.text('Incident command centre'), findsOneWidget);
+      await _openAdminQueue(tester, repository);
+      expect(find.text('All incidents'), findsOneWidget);
       await _tapVisible(tester, find.text('Burst pipe'));
       await _tapVisible(tester, find.text('Approve and resolve'));
       await tester.enterText(

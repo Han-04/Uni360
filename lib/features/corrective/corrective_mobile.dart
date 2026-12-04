@@ -4,25 +4,54 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../core/theme/app_theme.dart';
+import '../../core/theme/neomorphic_theme.dart';
+import '../../core/widgets/common.dart';
+import '../../core/widgets/curved_back_button.dart';
+import '../../core/widgets/worker_bottom_navigation.dart';
 import '../../shared/account/account.dart';
+import 'corrective_assistant.dart';
+import 'corrective_assistant_avatar.dart';
 import 'corrective_facility_scanner.dart';
 import 'corrective_notifications.dart';
 import 'corrective_repository.dart';
 import 'corrective_widgets.dart';
 import 'incident_report_screen.dart';
 
+enum CorrectiveMobileTab {
+  assigned(WorkerDestination('Assigned', Icons.assignment_outlined)),
+  reports(WorkerDestination('My reports', Icons.description_outlined)),
+  help(
+    WorkerDestination(
+      'Ask Uni',
+      Icons.smart_toy_outlined,
+      art: CorrectiveAssistantAvatar(size: 24),
+    ),
+  ),
+  updates(WorkerDestination('Updates', Icons.notifications_outlined)),
+  profile(WorkerDestination('Profile', Icons.person_outline));
+
+  const CorrectiveMobileTab(this.destination);
+  final WorkerDestination destination;
+}
+
 class CorrectiveMobile extends StatefulWidget {
   const CorrectiveMobile({
     super.key,
     required this.repository,
     required this.account,
-    this.initialTab = 0,
+    required this.profile,
+    this.darkAppearance,
+    this.initialTab = CorrectiveMobileTab.assigned,
   });
   final CorrectiveRepository repository;
   final Account account;
-  final int initialTab;
+  final Widget profile;
+  final ValueNotifier<bool>? darkAppearance;
+  final CorrectiveMobileTab initialTab;
 
   @override
   State<CorrectiveMobile> createState() => _CorrectiveMobileState();
@@ -30,16 +59,31 @@ class CorrectiveMobile extends StatefulWidget {
 
 class _CorrectiveMobileState extends State<CorrectiveMobile>
     with WidgetsBindingObserver {
-  late int _tab =
-      widget.initialTab == 0 && widget.account.role == AccountRole.reporter
-      ? 1
-      : widget.initialTab;
+  late final _tabs = [
+    if (widget.account.role == AccountRole.worker) CorrectiveMobileTab.assigned,
+    CorrectiveMobileTab.reports,
+    if (widget.account.role != AccountRole.worker) CorrectiveMobileTab.help,
+    CorrectiveMobileTab.updates,
+    CorrectiveMobileTab.profile,
+  ];
+  late CorrectiveMobileTab _tab = _tabs.contains(widget.initialTab)
+      ? widget.initialTab
+      : _tabs.first;
   late final RealtimeChannel _channel;
   List<CorrectiveIncident>? _items;
   String? _error;
   int _request = 0;
   bool _loading = true;
   String? _priority, _status;
+  int _updatesRefresh = 0;
+  int _unread = 0;
+  int _unreadRequest = 0;
+  bool _largerText = false;
+  bool _hideClosed = false;
+  int _preferenceChanges = 0;
+  String get _effectiveStatus => _status ?? (_hideClosed ? 'open' : '');
+
+  String _preferenceKey(String name) => 'corrective.${widget.account.id}.$name';
 
   @override
   void initState() {
@@ -47,6 +91,7 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
     WidgetsBinding.instance.addObserver(this);
     _channel = widget.repository.watch('mobile', _load);
     unawaited(_load());
+    unawaited(_loadDisplaySettings());
   }
 
   @override
@@ -63,6 +108,7 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
 
   Future<void> _load() async {
     if (!mounted) return;
+    unawaited(_loadUnread());
     final request = ++_request;
     setState(() {
       _loading = true;
@@ -83,13 +129,148 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
     }
   }
 
+  Future<void> _loadUnread() async {
+    final request = ++_unreadRequest;
+    try {
+      final unread = await widget.repository.unreadNotifications();
+      if (mounted && request == _unreadRequest && unread != _unread) {
+        setState(() => _unread = unread);
+      }
+    } on Exception {
+      // Keep the last known count during a temporary connection error.
+    }
+  }
+
+  Future<void> _loadDisplaySettings() async {
+    final revision = _preferenceChanges;
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      if (!mounted || revision != _preferenceChanges) return;
+      setState(() {
+        _largerText =
+            preferences.getBool(_preferenceKey('largerText')) ?? false;
+        _hideClosed =
+            preferences.getBool(_preferenceKey('hideClosed')) ?? false;
+      });
+    } on Exception {
+      // Defaults work when device preferences are unavailable.
+    }
+  }
+
+  Widget _display(Widget screen) => _largerText
+      ? MediaQuery.withClampedTextScaling(minScaleFactor: 1.22, child: screen)
+      : screen;
+
+  Future<void> _settings() async {
+    final result = await showDialog<({bool largerText, bool hideClosed})>(
+      context: context,
+      builder: (dialog) {
+        var largerText = _largerText;
+        var hideClosed = _hideClosed;
+        return StatefulBuilder(
+          builder: (context, update) => AlertDialog(
+            title: const Text('Maintenance display settings'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Larger text'),
+                  value: largerText,
+                  onChanged: (value) => update(() => largerText = value),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Start with open incidents'),
+                  subtitle: const Text(
+                    'Closed incidents are still available in Filters.',
+                  ),
+                  value: hideClosed,
+                  onChanged: (value) => update(() => hideClosed = value),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialog, (
+                  largerText: largerText,
+                  hideClosed: hideClosed,
+                )),
+                child: const Text('Save settings'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (!mounted || result == null) return;
+    setState(() {
+      _preferenceChanges++;
+      _largerText = result.largerText;
+      _hideClosed = result.hideClosed;
+      _status = null;
+    });
+    final largerTextKey = _preferenceKey('largerText');
+    final hideClosedKey = _preferenceKey('hideClosed');
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setBool(largerTextKey, result.largerText);
+      await preferences.setBool(hideClosedKey, result.hideClosed);
+    } on Exception {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Settings apply until you leave this screen.'),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _assistant() async {
+    final action = await showCorrectiveAssistant(
+      context,
+      repository: widget.repository,
+      loadIncidents: () => widget.repository.list(widget.account.id),
+      actorId: widget.account.id,
+      topics: const {
+        CorrectiveHelpTopic.report: 'Start a report',
+        CorrectiveHelpTopic.tracking: 'Open My reports',
+        CorrectiveHelpTopic.updates: 'Open Updates',
+        CorrectiveHelpTopic.assignment: null,
+      },
+    );
+    if (!mounted) return;
+    if (action?.incidentId case final id?) {
+      await _open(id);
+      return;
+    }
+    switch (action?.topic) {
+      case CorrectiveHelpTopic.report:
+        await _report();
+      case CorrectiveHelpTopic.tracking:
+        _selectTab(CorrectiveMobileTab.reports);
+      case CorrectiveHelpTopic.updates:
+        _selectTab(CorrectiveMobileTab.updates);
+      default:
+        break;
+    }
+  }
+
   Future<void> _open(String id) async {
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => CorrectiveJobScreen(
-          repository: widget.repository,
-          account: widget.account,
-          id: id,
+      correctivePage<void>(
+        context,
+        builder: (_) => _display(
+          CorrectiveJobScreen(
+            repository: widget.repository,
+            account: widget.account,
+            id: id,
+          ),
         ),
       ),
     );
@@ -97,40 +278,178 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
   }
 
   Future<void> _report() async {
-    final id = await Navigator.of(context).push(
-      MaterialPageRoute<String>(
-        builder: (_) => IncidentReportScreen(widget.repository),
+    final ownReports =
+        (_items ?? [])
+            .where(
+              (incident) =>
+                  incident.reporterId == widget.account.id &&
+                  !incident.withdrawn,
+            )
+            .toList()
+          ..sort((a, b) => b.created.compareTo(a.created));
+    final result = await Navigator.of(context).push(
+      correctivePage<IncidentReportResult>(
+        context,
+        builder: (_) => _display(
+          IncidentReportScreen(
+            widget.repository,
+            recentLocation: ownReports.firstOrNull,
+          ),
+        ),
       ),
     );
-    if (!mounted) return;
-    if (id == null) {
-      unawaited(_load());
+    if (!mounted || result == null) return;
+    _selectTab(CorrectiveMobileTab.reports);
+    unawaited(_load());
+    if (result.openDetails) await _open(result.id);
+  }
+
+  void _selectTab(CorrectiveMobileTab tab) {
+    if (tab == _tab) return;
+    setState(() {
+      _tab = tab;
+      _priority = null;
+      _status = null;
+    });
+  }
+
+  Future<void> _refreshCurrentTab() async {
+    if (_tab == CorrectiveMobileTab.updates) {
+      setState(() => _updatesRefresh++);
+      unawaited(_loadUnread());
       return;
     }
-    setState(() => _tab = 1);
-    await _open(id);
+    await _load();
   }
 
   @override
   Widget build(BuildContext context) {
+    final showingUpdates = _tab == CorrectiveMobileTab.updates;
+    final showingProfile = _tab == CorrectiveMobileTab.profile;
+    final compact = MediaQuery.sizeOf(context).width < 375;
+    if (showingProfile) {
+      return _display(
+        NeomorphicPage(
+          title: 'My profile',
+          darkAppearance: widget.darkAppearance,
+          builder: (_, _) => widget.profile,
+          actions: [
+            IconButton(
+              tooltip: 'Maintenance display settings',
+              onPressed: _settings,
+              icon: const Icon(Icons.tune_outlined),
+            ),
+          ],
+          bottomNavigationBar: _navigation(),
+        ),
+      );
+    }
+    final title = showingUpdates
+        ? (compact ? 'Updates' : 'Corrective updates')
+        : (compact ? 'Corrective' : 'Corrective Maintenance');
+    return _display(
+      Scaffold(
+        appBar: AppBar(
+          leading: CurvedBackButton.forRoute(context),
+          title: Text(title),
+          actions: [
+            IconButton(
+              tooltip: 'Maintenance assistant',
+              onPressed: _assistant,
+              icon: const CorrectiveAssistantAvatar(),
+            ),
+            IconButton(
+              tooltip: showingUpdates ? 'Refresh updates' : 'Refresh incidents',
+              onPressed: _refreshCurrentTab,
+              icon: const Icon(Icons.refresh),
+            ),
+          ],
+        ),
+        body: SafeArea(
+          bottom: false,
+          child: RefreshIndicator(
+            onRefresh: _refreshCurrentTab,
+            child: ListView(
+              key: ValueKey(_tab),
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+              children: showingUpdates
+                  ? [
+                      CorrectiveNotifications(
+                        key: ValueKey(_updatesRefresh),
+                        repository: widget.repository,
+                        openIncident: _open,
+                        incidents: _items ?? const [],
+                        onRead: _loadUnread,
+                        emptyState: const EmptyState(
+                          title: 'No updates yet',
+                          message: 'Incident and assignment updates will appear here.',
+                          illustration: Image(
+                            image: AssetImage(
+                              'assets/notifications/empty-mailbox.png',
+                            ),
+                            width: 104,
+                            height: 120,
+                            excludeFromSemantics: true,
+                          ),
+                        ),
+                      ),
+                    ]
+                  : _incidentList(),
+            ),
+          ),
+        ),
+        bottomNavigationBar: _navigation(),
+      ),
+    );
+  }
+
+  Widget _navigation() => WorkerBottomNavigation(
+    key: const ValueKey('corrective-footer'),
+    destinations: [
+      for (final tab in _tabs)
+        if (tab == CorrectiveMobileTab.updates)
+          WorkerDestination(
+            tab.destination.label,
+            tab.destination.icon,
+            unread: _unread > 0,
+          )
+        else
+          tab.destination,
+    ],
+    selectedIndex: _tabs.indexOf(_tab),
+    onDestinationSelected: (index) {
+      final tab = _tabs[index];
+      if (tab == CorrectiveMobileTab.help) {
+        unawaited(_assistant());
+      } else {
+        _selectTab(tab);
+      }
+    },
+    centerAction: _report,
+  );
+
+  List<Widget> _incidentList() {
+    final assigned = _tab == CorrectiveMobileTab.assigned;
     final actor = widget.account.id;
-    final all = (_items ?? [])
-        .where(
-          (incident) => switch (_tab) {
-            0 => incident.workerId == actor,
-            1 => incident.reporterId == actor,
-            _ => false,
-          },
-        )
-        .toList();
-    final items = all
-        .where(
-          (incident) =>
-              (_priority == null || incident.urgency == _priority) &&
-              (_status == null || incident.status == _status),
-        )
-        .toList();
-    if (_tab == 0) {
+    final all = (_items ?? []).where((incident) {
+      return assigned
+          ? incident.workerId == actor
+          : incident.reporterId == actor;
+    }).toList();
+    final items = all.where((incident) {
+      final status = incident.data['withdrawn_at'] == null
+          ? incident.status
+          : 'withdrawn';
+      final matchesStatus = switch (_effectiveStatus) {
+        '' => true,
+        'open' => !incident.closed,
+        _ => status == _effectiveStatus,
+      };
+      return (_priority == null || incident.urgency == _priority) &&
+          matchesStatus;
+    }).toList();
+    if (assigned) {
       items.sort((a, b) {
         final priority = correctiveUrgencies
             .indexOf(b.urgency)
@@ -138,138 +457,307 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
         return priority == 0 ? b.created.compareTo(a.created) : priority;
       });
     }
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Corrective Maintenance'),
-        actions: [
-          IconButton(
-            tooltip: 'Refresh incidents',
-            onPressed: _load,
-            icon: const Icon(Icons.refresh),
-          ),
-        ],
+    final open = all
+        .where(
+          (incident) => !closedCorrectiveStatuses.contains(incident.status),
+        )
+        .length;
+    final resolved = all
+        .where((incident) => incident.status == 'resolved')
+        .length;
+    final awaitingReply = assigned
+        ? null
+        : all
+              .where(
+                (incident) =>
+                    incident.status == 'needs_info' && !incident.closed,
+              )
+              .firstOrNull;
+
+    return [
+      _IncidentOverview(
+        title: assigned ? 'Incident response' : 'Reports overview',
+        icon: assigned ? Icons.handyman_outlined : Icons.description_outlined,
+        summary: _items == null ? null : '$open open · $resolved resolved',
       ),
-      body: SafeArea(
-        child: RefreshIndicator(
-          onRefresh: _load,
-          child: ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
-            children: [
-              const CorrectiveHero(
-                title: 'Incident response',
-                subtitle: 'Report facility faults, track dispatch and complete repairs.',
-              ),
-              correctiveGap(16),
-              FilledButton.icon(
-                onPressed: _report,
-                icon: const Icon(Icons.add),
-                label: const Text('Report an incident'),
-              ),
-              correctiveGap(),
-              SegmentedButton<int>(
-                showSelectedIcon: false,
-                segments: [
-                  if (widget.account.role == AccountRole.worker)
-                    const ButtonSegment(value: 0, label: Text('Assigned')),
-                  const ButtonSegment(value: 1, label: Text('My reports')),
-                  const ButtonSegment(value: 2, label: Text('Updates')),
-                ],
-                selected: {_tab},
-                onSelectionChanged: (value) => setState(() {
-                  _tab = value.first;
-                  _priority = null;
-                  _status = null;
-                }),
-              ),
-              correctiveGap(16),
-              if (_tab == 2)
-                CorrectiveNotifications(
-                  repository: widget.repository,
-                  openIncident: _open,
-                ),
-              if (_tab < 2 && _loading && _items == null)
-                const LinearProgressIndicator(),
-              if (_tab < 2 && _error != null) ...[
-                CorrectiveMessage(
-                  _items == null
-                      ? _error!
-                      : 'Showing the last loaded incidents. $_error',
-                  onRetry: _load,
-                ),
-                correctiveGap(),
-              ],
-              if (_tab < 2 && all.isNotEmpty) ...[
-                Text(
-                  '${all.where((incident) => !closedCorrectiveStatuses.contains(incident.status)).length} open · '
-                  '${all.where((incident) => incident.status == 'resolved').length} resolved',
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-                ExpansionTile(
-                  title: const Text('Filter by priority and status'),
-                  children: [
-                    DropdownButtonFormField<String>(
-                      key: ValueKey('priority-$_tab'),
-                      initialValue: _priority ?? '',
-                      decoration: const InputDecoration(labelText: 'Priority'),
-                      items: [
-                        const DropdownMenuItem(
-                          value: '',
-                          child: Text('All priorities'),
-                        ),
-                        for (final value in correctiveUrgencies)
-                          DropdownMenuItem(value: value, child: Text(value)),
-                      ],
-                      onChanged: (value) => setState(
-                        () => _priority = value == '' ? null : value,
-                      ),
-                    ),
-                    correctiveGap(8),
-                    DropdownButtonFormField<String>(
-                      key: ValueKey('status-$_tab'),
-                      initialValue: _status ?? '',
-                      isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'Status'),
-                      items: [
-                        const DropdownMenuItem(
-                          value: '',
-                          child: Text('All statuses'),
-                        ),
-                        for (final entry in correctiveStatuses.entries)
-                          DropdownMenuItem(
-                            value: entry.key,
-                            child: Text(entry.value),
-                          ),
-                      ],
-                      onChanged: (value) =>
-                          setState(() => _status = value == '' ? null : value),
-                    ),
-                    correctiveGap(),
-                  ],
-                ),
-              ],
-              if (_tab < 2 && !_loading && _error == null && items.isEmpty)
-                CorrectiveMessage(
-                  all.isNotEmpty
-                      ? 'No incidents match these filters.'
-                      : _tab == 0
-                      ? 'New corrective assignments will appear here.'
-                      : 'Your incident reports will appear here.',
-                ),
-              for (final incident in items)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: IncidentTile(
-                    incident,
-                    onOpen: () => _open(incident.id),
-                  ),
-                ),
-            ],
+      if (awaitingReply case final report?) ...[
+        correctiveGap(10),
+        CorrectivePanel(
+          padding: EdgeInsets.zero,
+          child: ListTile(
+            leading: const Icon(Icons.reply_outlined),
+            title: const Text('Your reply is needed'),
+            subtitle: Text('${report.reference} · ${report.title}'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _open(report.id),
           ),
         ),
+      ],
+      SectionHeading(assigned ? 'Assigned incidents' : 'Report history'),
+      if (_loading && _items == null) const LinearProgressIndicator(),
+      if (_error != null) ...[
+        CorrectiveMessage(
+          _items == null
+              ? _error!
+              : 'Showing the last loaded incidents. $_error',
+          onRetry: _load,
+        ),
+        correctiveGap(),
+      ],
+      if (all.isNotEmpty) ...[_filters(), correctiveGap(10)],
+      if (!_loading && _error == null && items.isEmpty)
+        if (all.isNotEmpty)
+          const CorrectiveMessage('No incidents match these filters.')
+        else
+          EmptyState(
+            icon: assigned
+                ? Icons.assignment_outlined
+                : Icons.description_outlined,
+            title: assigned ? 'No assignments yet' : 'No reports yet',
+            message: assigned
+                ? 'New corrective assignments will appear here.'
+                : 'Your incident reports will appear here.',
+          ),
+      for (final incident in items)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: IncidentTile(incident, onOpen: () => _open(incident.id)),
+        ),
+    ];
+  }
+
+  Widget _filters() => SurfaceCard(
+    padding: EdgeInsets.zero,
+    child: ExpansionTile(
+      key: ValueKey(_tab),
+      shape: const Border(),
+      collapsedShape: const Border(),
+      leading: const Icon(Icons.tune_outlined),
+      title: Text(
+        _priority == null && _effectiveStatus.isEmpty
+            ? 'Filters'
+            : 'Filters applied',
+      ),
+      childrenPadding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+      children: [
+        DropdownButtonFormField<String>(
+          key: ValueKey(('priority', _priority)),
+          initialValue: _priority ?? '',
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Priority'),
+          items: [
+            const DropdownMenuItem(value: '', child: Text('All priorities')),
+            for (final value in correctiveUrgencies)
+              DropdownMenuItem(value: value, child: Text(value)),
+          ],
+          onChanged: (value) =>
+              setState(() => _priority = value == '' ? null : value),
+        ),
+        correctiveGap(),
+        DropdownButtonFormField<String>(
+          key: ValueKey(('status', _status)),
+          initialValue: _effectiveStatus,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Status'),
+          items: [
+            const DropdownMenuItem(value: '', child: Text('All statuses')),
+            const DropdownMenuItem(
+              value: 'open',
+              child: Text('Open incidents'),
+            ),
+            for (final entry in correctiveStatuses.entries)
+              DropdownMenuItem(
+                value: entry.key,
+                child: Text(entry.value, overflow: TextOverflow.ellipsis),
+              ),
+            const DropdownMenuItem(
+              value: 'withdrawn',
+              child: Text('Withdrawn'),
+            ),
+          ],
+          onChanged: (value) => setState(() => _status = value ?? ''),
+        ),
+        if (_priority != null || _effectiveStatus.isNotEmpty)
+          TextButton(
+            onPressed: () => setState(() {
+              _priority = null;
+              _status = '';
+            }),
+            child: const Text('Clear filters'),
+          ),
+      ],
+    ),
+  );
+}
+
+class _ReportProgress extends StatelessWidget {
+  const _ReportProgress({required this.detail, required this.actor});
+
+  final CorrectiveDetail detail;
+  final String actor;
+
+  @override
+  Widget build(BuildContext context) {
+    final incident = detail.incident;
+    final assigned = incident.workerId == actor;
+    final (stage, next) = switch (incident.status) {
+      _ when incident.withdrawn => (null, 'The reporter withdrew this report.'),
+      'reported' => (1, 'Campus operations will review the report.'),
+      'needs_info' when incident.reporterId == actor => (
+        1,
+        'Use Send requested information below to help the reviewer.',
+      ),
+      'needs_info' => (1, 'The reviewer is waiting for more information.'),
+      'inspection' => (1, 'Campus operations requested an inspection.'),
+      'approved' => (2, 'Campus operations will arrange a worker.'),
+      'escalated' ||
+      'external' => (2, 'Campus operations is arranging further help.'),
+      'assigned' when assigned => (
+        2,
+        'Acknowledge the assignment to get started.',
+      ),
+      'assigned' => (2, 'The assigned worker will acknowledge the job.'),
+      'acknowledged' when assigned => (
+        2,
+        'Check in at the facility when you arrive.',
+      ),
+      'checked_in' when assigned => (2, 'Start the work timer when you begin.'),
+      'in_progress' || 'rework' when assigned => (
+        2,
+        'Complete the checklist and submit your repair evidence.',
+      ),
+      'acknowledged' ||
+      'checked_in' ||
+      'in_progress' ||
+      'rework' => (2, 'The worker is handling the repair.'),
+      'submitted' => (3, 'An administrator will check the completed work.'),
+      'resolved' => (3, 'Campus operations verified the completed work.'),
+      'merged' => (null, 'Follow the linked case for further updates.'),
+      'dismissed' || 'rejected' => (
+        null,
+        'Campus operations closed this case. See Incident history for the decision.',
+      ),
+      _ => (null, 'See Incident history for the latest changes.'),
+    };
+    final note = incident.status == 'resolved'
+        ? (detail.events
+                  .where((event) => event['event'] == 'Work approved')
+                  .firstOrNull?['note']
+              as String?)
+        : null;
+    final color = Theme.of(context).colorScheme.primary;
+    return CorrectivePanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          CorrectiveHeading(incident.closed ? 'Outcome' : 'What happens next'),
+          const SizedBox(height: 6),
+          Text(next),
+          if (note != null && note.trim().isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(note),
+          ],
+          if (stage != null) ...[
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final (index, label) in const [
+                  'Reported',
+                  'Review',
+                  'Repair',
+                  'Outcome',
+                ].indexed)
+                  Semantics(
+                    label:
+                        '$label, ${index == stage
+                            ? 'current step'
+                            : index < stage
+                            ? 'completed'
+                            : 'upcoming'}',
+                    excludeSemantics: true,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: index == stage
+                            ? color.withValues(alpha: .12)
+                            : Colors.transparent,
+                        border: Border.all(
+                          color: color.withValues(
+                            alpha: index == stage ? .5 : .22,
+                          ),
+                        ),
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 5,
+                        ),
+                        child: Text(
+                          index < stage ? '✓ $label' : label,
+                          style: Theme.of(context).textTheme.labelSmall,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ],
       ),
     );
   }
+}
+
+class _IncidentOverview extends StatelessWidget {
+  const _IncidentOverview({
+    required this.title,
+    required this.icon,
+    this.summary,
+  });
+
+  final String title;
+  final IconData icon;
+  final String? summary;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      borderRadius: BorderRadius.circular(20),
+      gradient: const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [WorkerColors.blue, WorkerColors.deepBlue],
+      ),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.all(17),
+      child: Row(
+        children: [
+          Icon(icon, color: Colors.white, size: 25),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                if (summary case final value?)
+                  Text(value, style: const TextStyle(color: Color(0xFFE5EDFF))),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 class CorrectiveJobScreen extends StatefulWidget {
@@ -388,7 +876,8 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
     );
     if (!mounted || scan != true) return;
     final qr = await Navigator.of(context).push(
-      MaterialPageRoute<String>(
+      correctivePage<String>(
+        context,
         builder: (_) => const CorrectiveFacilityScanner(),
       ),
     );
@@ -548,8 +1037,11 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
   }
 
   Future<void> _editPending(CorrectiveIncident incident) async {
-    final updated = await Navigator.of(context).push<String>(
-      MaterialPageRoute(
+    if (!incident.canEditReport(widget.account.id)) return;
+    if (!await confirmPendingReportEdit(context, incident) || !mounted) return;
+    final updated = await Navigator.of(context).push<IncidentReportResult>(
+      correctivePage<IncidentReportResult>(
+        context,
         builder: (_) =>
             IncidentReportScreen(widget.repository, pending: incident),
       ),
@@ -561,6 +1053,10 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
+        icon: Icon(
+          Icons.warning_amber_rounded,
+          color: Theme.of(dialog).colorScheme.error,
+        ),
         title: const Text('Withdraw this report?'),
         content: Text(
           '${incident.reference} will leave the review queue. You can still see it in your history.',
@@ -571,6 +1067,7 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
             child: const Text('Cancel'),
           ),
           FilledButton(
+            style: _withdrawStyle(dialog),
             onPressed: () => Navigator.pop(dialog, true),
             child: const Text('Withdraw'),
           ),
@@ -580,6 +1077,14 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
     if (!mounted || confirmed != true) return;
     await _run(
       () => widget.repository.reporterAction(widget.id, 'withdraw', const {}),
+    );
+  }
+
+  ButtonStyle _withdrawStyle(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return FilledButton.styleFrom(
+      backgroundColor: colors.error,
+      foregroundColor: colors.onError,
     );
   }
 
@@ -758,6 +1263,7 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
+      leading: CurvedBackButton.forRoute(context),
       title: const Text('Incident details'),
       actions: [
         IconButton(
@@ -793,13 +1299,19 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
             children: [
               IncidentSummary(incident, widget.repository),
               correctiveGap(),
+              _ReportProgress(detail: detail, actor: widget.account.id),
+              if (incident.reporterId == widget.account.id &&
+                  incident.priorReportPhotos.isNotEmpty) ...[
+                correctiveGap(),
+                CorrectiveAttachmentHistory(incident, widget.repository),
+              ],
+              correctiveGap(),
               if (updating) const LinearProgressIndicator(),
               if (_error case final error?) ...[
                 CorrectiveMessage(error),
                 correctiveGap(),
               ],
-              if (incident.reporterId == widget.account.id &&
-                  incident.canEditReport) ...[
+              if (incident.canEditReport(widget.account.id)) ...[
                 Wrap(
                   spacing: 8,
                   children: [
@@ -808,9 +1320,11 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
                       icon: const Icon(Icons.edit_outlined),
                       label: const Text('Edit pending report'),
                     ),
-                    TextButton(
+                    FilledButton.icon(
+                      style: _withdrawStyle(context),
                       onPressed: updating ? null : () => _withdraw(incident),
-                      child: const Text('Withdraw report'),
+                      icon: const Icon(Icons.delete_outline),
+                      label: const Text('Withdraw report'),
                     ),
                   ],
                 ),

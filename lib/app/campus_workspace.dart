@@ -6,7 +6,6 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../core/theme/app_theme.dart';
 import '../core/theme/neomorphic_theme.dart';
-import '../features/corrective/corrective_admin.dart';
 import '../features/corrective/corrective_mobile.dart';
 import '../features/corrective/corrective_repository.dart';
 import '../features/corrective/corrective_widgets.dart';
@@ -45,13 +44,19 @@ class _CampusWorkspaceState extends State<CampusWorkspace> {
   bool get _worker => widget.account.role == AccountRole.worker;
   bool get _reporter => widget.account.role == AccountRole.reporter;
 
+  Widget _profile() => AccountProfileScreen(
+    controller: widget.accounts,
+    darkAppearance: widget.darkAppearance,
+    workforceDetails: widget.workforceDetails,
+    loadWorkerProfile: widget.loadWorkerProfile,
+    workerStatus: widget.workerStatus,
+  );
+
   @override
   void initState() {
     super.initState();
-    if (!widget.account.role.isAdministrator) {
-      _updates = widget.corrective.unreadNotifications();
-      _channel = widget.corrective.watch('workspace', _reload);
-    }
+    _updates = widget.corrective.unreadNotifications();
+    _channel = widget.corrective.watch('workspace', _reload);
   }
 
   @override
@@ -63,24 +68,26 @@ class _CampusWorkspaceState extends State<CampusWorkspace> {
   }
 
   void _reload() {
-    if (mounted && !widget.account.role.isAdministrator) {
+    if (mounted) {
       setState(() {
         _updates = widget.corrective.unreadNotifications();
       });
     }
   }
 
-  Future<void> _corrective({int tab = 0}) async {
-    if (widget.account.role.isAdministrator) {
-      await Navigator.of(context).pushNamed(correctiveAdminRoute);
-      return;
-    }
+  Future<void> _corrective({
+    CorrectiveMobileTab tab = CorrectiveMobileTab.assigned,
+  }) async {
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      correctivePage<void>(
+        context,
+        theme: buildWorkerTheme(Theme.of(context)),
         builder: (_) => CorrectiveMobile(
           repository: widget.corrective,
           account: widget.account,
-          initialTab: _reporter && tab == 0 ? 1 : tab,
+          profile: _profile(),
+          darkAppearance: widget.darkAppearance,
+          initialTab: tab,
         ),
       ),
     );
@@ -97,25 +104,13 @@ class _CampusWorkspaceState extends State<CampusWorkspace> {
   }
 
   void _openProfile(BuildContext context) {
-    final profile = AccountProfileScreen(
-      controller: widget.accounts,
-      darkAppearance: _worker ? widget.darkAppearance : null,
-      workforceDetails: widget.workforceDetails,
-      loadWorkerProfile: widget.loadWorkerProfile,
-      workerStatus: widget.workerStatus,
-    );
     Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => _worker
-            ? NeomorphicPage(
-                title: 'My profile',
-                darkAppearance: widget.darkAppearance,
-                builder: (_, _) => profile,
-              )
-            : Scaffold(
-                appBar: AppBar(title: const Text('My profile')),
-                body: profile,
-              ),
+        builder: (_) => NeomorphicPage(
+          title: 'My profile',
+          darkAppearance: widget.darkAppearance,
+          builder: (_, _) => _profile(),
+        ),
       ),
     );
   }
@@ -145,21 +140,18 @@ class _CampusWorkspaceState extends State<CampusWorkspace> {
         title: 'Corrective Maintenance',
         description: _reporter
             ? 'Report a campus fault and track your requests.'
-            : _worker
-            ? 'Report a fault, respond to an assignment or track a repair.'
-            : 'Verify incidents, dispatch workers and review repair evidence.',
+            : 'Report a fault, respond to an assignment or track a repair.',
         icon: Icons.handyman_outlined,
         color: correctiveAccent,
         tint: correctiveTint,
         onOpen: _corrective,
         palette: palette,
       ),
-      if (!_reporter)
+      if (widget.preventive != null)
         _ModuleTile(
           title: 'Preventive Maintenance',
-          description: _worker
-              ? 'View scheduled inspections, servicing and campus tasks.'
-              : 'Open the administration portal for facilities, schedules and task approvals.',
+          description:
+              'View scheduled inspections, servicing and campus tasks.',
           icon: Icons.event_available_outlined,
           color: AppColors.teal,
           tint: const Color(0xFFE5F4EF),
@@ -179,7 +171,14 @@ class _CampusWorkspaceState extends State<CampusWorkspace> {
           children: [
             Icon(Icons.shield_outlined, color: palette?.link ?? AppColors.teal),
             const SizedBox(width: 8),
-            const Text('Uni360', style: TextStyle(fontWeight: FontWeight.w800)),
+            const Flexible(
+              child: Text(
+                'Uni360',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
+            ),
           ],
         ),
         actions: [
@@ -269,7 +268,9 @@ class _CampusWorkspaceState extends State<CampusWorkspace> {
                               return Padding(
                                 padding: const EdgeInsets.only(bottom: 16),
                                 child: FilledButton.icon(
-                                  onPressed: () => _corrective(tab: 2),
+                                  onPressed: () => _corrective(
+                                    tab: CorrectiveMobileTab.updates,
+                                  ),
                                   icon: const Icon(
                                     Icons.notifications_active_outlined,
                                   ),
@@ -321,11 +322,11 @@ class _ModuleTile extends StatelessWidget {
     this.palette,
   });
   final String title, description;
-  final String? disabledLabel;
   final IconData icon;
   final Color color, tint;
   final VoidCallback? onOpen;
   final NeomorphicPalette? palette;
+  final String? disabledLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -364,6 +365,7 @@ class _ModuleTile extends StatelessWidget {
       const SizedBox(width: 13),
       Expanded(
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(

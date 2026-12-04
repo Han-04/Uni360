@@ -12,7 +12,7 @@ abstract interface class AccountRepository {
     String phone, {
     Uint8List? photo,
   });
-  Future<String?> photoUrl(Account account);
+  Future<Uint8List?> loadProfilePhoto(Account account);
   Future<void> changePassword(String current, String next);
 }
 

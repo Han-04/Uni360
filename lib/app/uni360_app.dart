@@ -1,14 +1,13 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../core/theme/app_theme.dart';
 import '../core/widgets/phone_viewport.dart';
 import '../features/corrective/corrective_access.dart';
-import '../features/corrective/corrective_admin.dart';
 import '../features/corrective/corrective_repository.dart';
+import '../features/corrective/corrective_widgets.dart';
 import '../features/preventive/admin/admin_dashboard.dart';
 import '../features/preventive/admin/admin_data.dart';
 import '../features/preventive/data/assigned_work_repository.dart';
@@ -52,11 +51,16 @@ class Uni360App extends StatefulWidget {
 }
 
 class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
-  late final _accounts = AccountController(widget.accounts);
+  late final _accounts = AccountController(
+    widget.accounts,
+    administratorsUsePortal:
+        widget.corrective != null || widget.administration != null,
+  );
   final _darkAppearance = ValueNotifier(false);
   late final _adminVisible = ValueNotifier(
     widget.administration != null && Uri.base.fragment == adminPortalRoute,
   );
+  Route<dynamic>? _adminEntry;
   Timer? _sessionTimer;
   StreamSubscription<AuthState>? _recoverySubscription;
   late bool _recovering = widget.initialRecovery;
@@ -102,14 +106,21 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
         _recovering ? 'corrective-recovery' : _accounts.account?.id,
       ),
       title: 'Uni360',
-      initialRoute: _adminVisible.value ? adminPortalRoute : null,
+      initialRoute: !_recovering && _adminVisible.value
+          ? adminPortalRoute
+          : null,
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),
       navigatorObservers: [
-        _AdminRouteObserver((visible) {
+        _AdminRouteObserver((topRoute) {
+          if (topRoute.settings.name == adminPortalRoute) {
+            _adminEntry = topRoute;
+          }
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) {
-              _adminVisible.value = widget.administration != null && visible;
+              _adminVisible.value =
+                  widget.administration != null &&
+                  _adminEntry?.isActive == true;
             }
           });
         }),
@@ -117,14 +128,8 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
       builder: (context, child) => ValueListenableBuilder<bool>(
         valueListenable: _adminVisible,
         child: Listener(onPointerDown: (_) => _accounts.touch(), child: child!),
-        builder: (context, visible, navigator) => PhoneViewport(
-          fullWidth:
-              visible ||
-              (kIsWeb &&
-                  widget.corrective != null &&
-                  _accounts.account?.role.isAdministrator == true),
-          child: navigator!,
-        ),
+        builder: (context, visible, navigator) =>
+            PhoneViewport(fullWidth: visible, child: navigator!),
       ),
       routes: {
         adminPortalRoute: (context) {
@@ -140,18 +145,12 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
                       ),
                     ),
                   )
-                : AdminDashboard(accounts: _accounts, data: data),
+                : AdminDashboard(
+                    accounts: _accounts,
+                    data: data,
+                    corrective: widget.corrective,
+                  ),
           );
-        },
-        correctiveAdminRoute: (context) {
-          final account = _accounts.account;
-          final repository = widget.corrective;
-          if (account == null ||
-              !account.role.isAdministrator ||
-              repository == null) {
-            return _home();
-          }
-          return CorrectiveAdmin(repository: repository, account: account);
         },
       },
       home: _home(),
@@ -175,7 +174,9 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
             ? null
             : (context, register) {
                 Navigator.of(context).push(
-                  MaterialPageRoute<void>(
+                  correctivePage<void>(
+                    context,
+                    theme: buildWorkerTheme(Theme.of(context)),
                     builder: (_) => CorrectiveAccessScreen(
                       client: corrective.client,
                       register: register,
@@ -229,7 +230,8 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
         workerStatus: workerStatus,
       );
     }
-    if (widget.corrective case final corrective?) {
+    if (widget.corrective case final corrective?
+        when account.role == AccountRole.reporter) {
       return CampusWorkspace(
         accounts: _accounts,
         account: account,
@@ -261,12 +263,10 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
 
 class _AdminRouteObserver extends NavigatorObserver {
   _AdminRouteObserver(this.onChanged);
-  final ValueChanged<bool> onChanged;
+  final ValueChanged<Route<dynamic>> onChanged;
 
   @override
   void didChangeTop(Route<dynamic> topRoute, Route<dynamic>? previousTopRoute) {
-    if (topRoute is PageRoute) {
-      onChanged(topRoute.settings.name == adminPortalRoute);
-    }
+    onChanged(topRoute);
   }
 }

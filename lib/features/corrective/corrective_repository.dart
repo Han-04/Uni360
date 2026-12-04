@@ -21,6 +21,21 @@ const correctiveCategories = [
 const correctiveUrgencies = ['Low', 'Medium', 'High', 'Critical'];
 bool correctiveHighPriority(String value) =>
     value == 'High' || value == 'Critical';
+bool correctiveIsVideo(String path) =>
+    path.endsWith('.mp4') || path.endsWith('.mov');
+
+String? correctivePhotoAssessment(CorrectiveRow? triage) {
+  final observation = triage?['observation'] as String?;
+  if (observation != null && observation.trim().isNotEmpty) return observation;
+  return switch (triage?['vision_status']) {
+    'normal' || 'device_normal' => 'No obvious visible fault in the photo.',
+    'unavailable' || 'not_configured' || 'device_unavailable' =>
+      'Photo analysis was unavailable. Uni360 used the written description.',
+    'unclear' ||
+    'device_unclear' => 'The photo was inconclusive. Staff can review it.',
+    _ => null,
+  };
+}
 
 const correctiveStatuses = {
   'reported': 'Awaiting review',
@@ -64,11 +79,14 @@ class CorrectiveIncident {
   String get category => data['category'] as String;
   String get urgency => data['urgency'] as String;
   String get status => data['status'] as String;
-  String get statusLabel => data['withdrawn_at'] == null
-      ? correctiveStatuses[status] ?? status
-      : 'Withdrawn';
+  bool get withdrawn => data['withdrawn_at'] != null;
+  String get statusLabel =>
+      !withdrawn ? correctiveStatuses[status] ?? status : 'Withdrawn';
   bool get archived => data['archived_at'] != null;
-  bool get canEditReport =>
+  bool get closed => withdrawn || closedCorrectiveStatuses.contains(status);
+  bool canEditReport(String? actorId) =>
+      actorId == reporterId &&
+      !withdrawn &&
       const {'reported', 'needs_info'}.contains(status) &&
       data['approved_at'] == null;
   String get reporter => data['reporter_name'] as String;
@@ -76,13 +94,19 @@ class CorrectiveIncident {
   String? get worker => data['worker_name'] as String?;
   String? get workerId => data['worker_id'] as String?;
   String? get reportPhoto => data['report_photo'] as String?;
+  List<String> get priorReportPhotos =>
+      (data['prior_report_photos'] as List? ?? const []).cast<String>();
+  CorrectiveRow? get triage => data['triage'] as CorrectiveRow?;
+  bool get isDemo => triage?['demo_seed'] != null || title.startsWith('[Demo]');
+  String? get photoAssessment => correctivePhotoAssessment(triage);
+  String? get photoCategory => triage?['photo_category'] as String?;
+  String? get photoPriority => triage?['photo_priority'] as String?;
   String get description => data['description'] as String;
   DateTime get created => DateTime.parse(data['created_at'] as String);
   DateTime? get due => DateTime.tryParse('${data['due_at']}');
   DateTime? get target => DateTime.tryParse('${data['target_at']}');
   bool get overdue =>
-      !closedCorrectiveStatuses.contains(status) &&
-      (target?.isBefore(DateTime.now()) ?? false);
+      !closed && !archived && (target?.isBefore(DateTime.now()) ?? false);
   DateTime? get resolved => DateTime.tryParse('${data['resolved_at']}');
   int get attempt => data['attempt'] as int;
   List<String> get checklist => (data['checklist'] as List).cast<String>();
@@ -101,9 +125,31 @@ class CorrectiveDetail {
   }
 }
 
+String correctiveStatusExplanation(CorrectiveIncident incident) {
+  if (incident.withdrawn) return 'The reporter withdrew this report.';
+  return switch (incident.status) {
+    'reported' => 'Campus operations will review the report.',
+    'needs_info' =>
+      'Campus operations asked the reporter for more information.',
+    'inspection' => 'An inspection was requested before the next decision.',
+    'approved' => 'The report is approved and waiting for a worker.',
+    'assigned' || 'acknowledged' => 'A worker has been assigned to the repair.',
+    'checked_in' || 'in_progress' => 'The worker is handling the repair.',
+    'submitted' => 'The worker submitted evidence for final review.',
+    'rework' => 'Campus operations asked the worker to do more work.',
+    'resolved' => 'Campus operations verified the completed repair.',
+    'escalated' || 'external' => 'Campus operations is arranging further help.',
+    'merged' => 'This report was linked to another case for tracking.',
+    'rejected' || 'dismissed' => 'Campus operations closed the case. See the incident history for the decision.',
+    _ => 'See the incident history for more information.',
+  };
+}
+
 class CorrectiveRepository {
-  CorrectiveRepository(this.client);
+  CorrectiveRepository(this.client, {this._actorId});
   final SupabaseClient client;
+  final String? _actorId;
+  String? get actorId => _actorId ?? client.auth.currentUser?.id;
   static const _bucket = 'corrective-evidence';
   static const _uuid = Uuid();
   SupabaseQuerySchema get _maintenance => client.schema('maintenance_api');
@@ -112,6 +158,18 @@ class CorrectiveRepository {
 
   Future<CorrectiveRow> catalog() async =>
       await client.rpc('corrective_catalog') as CorrectiveRow;
+
+  Future<String?> helpIntent(String question, List<String> topics) async {
+    final response = await client.functions
+        .invoke(
+          'corrective-assistant',
+          body: {'question': question, 'topics': topics},
+        )
+        .timeout(const Duration(seconds: 15));
+    final data = response.data;
+    final intent = data is Map ? data['intent'] : null;
+    return intent is String && topics.contains(intent) ? intent : null;
+  }
 
   Future<List<CorrectiveRow>> categories() =>
       _maintenance.from('corrective_category').select().order('name');
@@ -209,7 +267,7 @@ class CorrectiveRepository {
                 ),
           callback: (_) => onChange(),
         );
-    final recipientId = client.auth.currentUser?.id;
+    final recipientId = _actorId ?? client.auth.currentUser?.id;
     if (incidentId == null && recipientId != null) {
       channel.onPostgresChanges(
         event: PostgresChangeEvent.all,
@@ -313,28 +371,69 @@ class CorrectiveRepository {
     );
   }
 
-  Future<String> reportReference(String id) async {
+  Future<CorrectiveRow> inspectReportEvidence(String path) async {
+    try {
+      final response = await client.functions.invoke(
+        'corrective-intake',
+        body: {'path': path, 'photo_analysis_provider': 'openrouter'},
+      );
+      final result = response.data as CorrectiveRow;
+      if (result['error'] case final String message) {
+        throw CorrectiveException(message);
+      }
+      return result;
+    } on FunctionException catch (error) {
+      final details = error.details;
+      throw CorrectiveException(
+        details is Map && details['error'] is String
+            ? details['error'] as String
+            : 'Could not check this attachment. Try again.',
+      );
+    }
+  }
+
+  Future<String> reportReceipt(String id) async {
     final row = await client
         .from('corrective_incident')
-        .select('reference')
+        .select('reference,category,urgency,status,worker_name,triage')
         .eq('id', id)
         .single();
-    return 'CM-${row['reference'].toString().padLeft(4, '0')}';
+    final reference = 'CM-${row['reference'].toString().padLeft(4, '0')}';
+    final status = correctiveStatuses[row['status']] ?? 'Report saved';
+    final worker = row['worker_name'] as String?;
+    final triage = row['triage'] as CorrectiveRow?;
+    final photoCheck = correctivePhotoAssessment(triage);
+    return [
+      '$reference · ${row['category']} · ${row['urgency']} priority',
+      worker == null ? status : 'Assigned to $worker',
+      ?photoCheck,
+    ].join('\n');
   }
 
   Future<String> upload(
     String id,
     Uint8List bytes, {
     required bool report,
+    bool video = false,
   }) async {
-    final actor = client.auth.currentUser?.id;
+    final actor = actorId;
     if (actor == null) throw const CorrectiveException('Sign in to continue.');
     if (bytes.length > 10485760) {
       throw const CorrectiveException(
-        'Choose a photograph smaller than 10 MB.',
+        'Choose an attachment of 10 MB or smaller.',
       );
     }
     final (extension, mimeType) = switch (bytes) {
+      [_, _, _, _, 0x66, 0x74, 0x79, 0x70, 0x71, 0x74, 0x20, 0x20, ...]
+          when video && report =>
+        ('mov', 'video/quicktime'),
+      [_, _, _, _, 0x66, 0x74, 0x79, 0x70, ...] when video && report => (
+        'mp4',
+        'video/mp4',
+      ),
+      _ when video => throw const CorrectiveException(
+        'Choose an MP4 or MOV video.',
+      ),
       [0xff, 0xd8, 0xff, ...] => ('jpg', 'image/jpeg'),
       [0x89, 0x50, 0x4e, 0x47, ...] => ('png', 'image/png'),
       [0x52, 0x49, 0x46, 0x46, _, _, _, _, 0x57, 0x45, 0x42, 0x50, ...] => (

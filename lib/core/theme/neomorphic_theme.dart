@@ -97,6 +97,7 @@ class NeomorphicPage extends StatelessWidget {
     this.titleStyle,
     this.darkAppearance,
     this.actions = const [],
+    this.bottomNavigationBar,
   });
 
   final String title;
@@ -104,6 +105,7 @@ class NeomorphicPage extends StatelessWidget {
   final Widget Function(BuildContext, NeomorphicPalette) builder;
   final ValueNotifier<bool>? darkAppearance;
   final List<Widget> actions;
+  final Widget? bottomNavigationBar;
 
   @override
   Widget build(BuildContext context) {
@@ -140,6 +142,7 @@ class NeomorphicPage extends StatelessWidget {
         ),
       ),
       child: Scaffold(
+        bottomNavigationBar: bottomNavigationBar,
         extendBodyBehindAppBar: true,
         appBar: AppBar(
           title: Text(title, style: titleStyle),

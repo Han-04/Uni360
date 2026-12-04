@@ -580,7 +580,7 @@ class _FixtureResponse<T> extends Fake implements PostgrestFilterBuilder<T> {
       };
 }
 
-Future<void> enterAdmin(
+Future<void> _enterAdmin(
   WidgetTester tester,
   AccountRole role, {
   AdminData? data,
@@ -616,7 +616,7 @@ void main() {
     'Overview opens first and updates the interactive work order trend',
     (tester) async {
       final data = _TestAdministration();
-      await enterAdmin(tester, AccountRole.administrator, data: data);
+      await _enterAdmin(tester, AccountRole.administrator, data: data);
       final sidebar = find.byType(ListTile);
       expect(
         (tester.widget<ListTile>(sidebar.first).title as Text).data,
@@ -722,7 +722,7 @@ void main() {
   testWidgets('Workforce profile styles columns and illustrates an empty day', (
     tester,
   ) async {
-    await enterAdmin(
+    await _enterAdmin(
       tester,
       AccountRole.administrator,
       data: _WorkforceProfileFixture(
@@ -933,7 +933,7 @@ void main() {
         },
       ],
     );
-    await enterAdmin(tester, AccountRole.administrator, data: data);
+    await _enterAdmin(tester, AccountRole.administrator, data: data);
     await tester.tap(find.text('Workforce management'));
     await tester.pumpAndSettle();
     await tester.tap(
@@ -984,7 +984,7 @@ void main() {
     const photoUrl = 'https://example.invalid/worker-photo.png';
     final admin = _TestAdministration()
       ..workerPhotos['EMP-GARDEN-01'] = photoUrl;
-    await enterAdmin(tester, AccountRole.administrator, data: admin);
+    await _enterAdmin(tester, AccountRole.administrator, data: admin);
     await tester.tap(find.text('Workforce management'));
     await tester.pumpAndSettle();
     final workforce = tester.widget<DataTable>(find.byType(DataTable));
@@ -1022,7 +1022,7 @@ void main() {
   });
 
   testWidgets('Administrator can open the overdue alert list', (tester) async {
-    await enterAdmin(tester, AccountRole.administrator);
+    await _enterAdmin(tester, AccountRole.administrator);
     expect(find.byType(Badge), findsOneWidget);
     await tester.tap(find.widgetWithText(ListTile, 'Overdue tasks'));
     await tester.pumpAndSettle();
@@ -1042,7 +1042,7 @@ void main() {
         {'full_name': 'Enabled Worker', 'is_active': true},
         {'full_name': 'Disabled Worker', 'is_active': false},
       ]);
-    await enterAdmin(tester, AccountRole.administrator, data: data);
+    await _enterAdmin(tester, AccountRole.administrator, data: data);
     await tester.tap(find.text('Account management'));
     await tester.pumpAndSettle();
     expect(find.text('Enabled Worker'), findsOneWidget);
@@ -1087,7 +1087,7 @@ void main() {
         'is_active': true,
         'profile_photo_path': 'worker-1/old.png',
       });
-    await enterAdmin(tester, AccountRole.administrator, data: data);
+    await _enterAdmin(tester, AccountRole.administrator, data: data);
     await tester.tap(find.text('Account management'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(AdminCommandButton, 'Edit'));
@@ -1123,7 +1123,7 @@ void main() {
             'job_role': index.isEven ? 'Cleaner' : 'Gardener',
           },
       ]);
-    await enterAdmin(tester, AccountRole.administrator, data: data);
+    await _enterAdmin(tester, AccountRole.administrator, data: data);
 
     await tester.tap(find.text('Account management'));
     await tester.pumpAndSettle();
@@ -1189,7 +1189,7 @@ void main() {
   testWidgets(
     'Flutter Web keeps admin sign-in, facility hierarchy and sign-out on the admin route',
     (tester) async {
-      await enterAdmin(tester, AccountRole.administrator);
+      await _enterAdmin(tester, AccountRole.administrator);
       await tester.tap(find.text('Account management'));
       await tester.pumpAndSettle();
       expect(find.text('Worker accounts'), findsOneWidget);
@@ -1277,7 +1277,7 @@ void main() {
     tester,
   ) async {
     final admin = _TestAdministration();
-    await enterAdmin(tester, AccountRole.superAdministrator, data: admin);
+    await _enterAdmin(tester, AccountRole.superAdministrator, data: admin);
     await tester.tap(find.text('Facilities').first);
     await tester.pumpAndSettle();
 
@@ -1392,7 +1392,7 @@ void main() {
         'is_active': true,
         'effective_active': true,
       });
-    await enterAdmin(tester, AccountRole.administrator, data: admin);
+    await _enterAdmin(tester, AccountRole.administrator, data: admin);
     await tester.tap(find.text('Facilities').first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('DK C ›'));
@@ -1468,7 +1468,7 @@ void main() {
               'effective_active': false,
             },
         ]);
-      await enterAdmin(tester, AccountRole.administrator, data: admin);
+      await _enterAdmin(tester, AccountRole.administrator, data: admin);
       await tester.tap(find.text('Facilities').first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Block D ›'));
@@ -1538,7 +1538,7 @@ void main() {
   testWidgets('Scheduling and approvals start at the top of the dashboard', (
     tester,
   ) async {
-    await enterAdmin(tester, AccountRole.administrator);
+    await _enterAdmin(tester, AccountRole.administrator);
     await tester.tap(find.text('Facilities').first);
     await tester.pumpAndSettle();
     final top = tester.getTopLeft(find.text('Facilities').last).dy;
@@ -1618,7 +1618,7 @@ void main() {
     'Task checklist uses saved categories, editable steps and worker roles',
     (tester) async {
       final admin = _TestAdministration(emptyLists: true);
-      await enterAdmin(tester, AccountRole.administrator, data: admin);
+      await _enterAdmin(tester, AccountRole.administrator, data: admin);
       await tester.tap(find.text('Schedule Task'));
       await tester.pumpAndSettle();
       final create = find.widgetWithText(
@@ -1735,7 +1735,7 @@ void main() {
   testWidgets('Empty admin lists display the task illustration and a message', (
     tester,
   ) async {
-    await enterAdmin(
+    await _enterAdmin(
       tester,
       AccountRole.administrator,
       data: _TestAdministration(emptyLists: true),
@@ -1759,7 +1759,7 @@ void main() {
   testWidgets('Flutter Web admin login rejects worker accounts', (
     tester,
   ) async {
-    await enterAdmin(tester, AccountRole.worker);
+    await _enterAdmin(tester, AccountRole.worker);
     expect(
       find.text('Use an Administrator or Super Administrator account.'),
       findsOneWidget,
@@ -1797,7 +1797,7 @@ void main() {
           'is_active': true,
         },
       ]);
-    await enterAdmin(tester, AccountRole.administrator, data: data);
+    await _enterAdmin(tester, AccountRole.administrator, data: data);
     await tester.tap(find.text('Facilities'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(AdminCommandButton, 'Schedules'));
@@ -1923,7 +1923,7 @@ void main() {
             'effective_active': true,
           },
       ]);
-    await enterAdmin(tester, AccountRole.administrator, data: data);
+    await _enterAdmin(tester, AccountRole.administrator, data: data);
     await tester.tap(find.text('Facilities'));
     await tester.pumpAndSettle();
     expect(

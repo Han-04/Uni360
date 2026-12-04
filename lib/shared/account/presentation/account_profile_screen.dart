@@ -111,11 +111,7 @@ class AccountProfileScreen extends StatelessWidget {
           ?workforceDetails,
           const SectionHeading('Account'),
           OutlinedButton.icon(
-            onPressed: () => Navigator.of(context).push<void>(
-              MaterialPageRoute(
-                builder: (_) => _PasswordScreen(controller: controller),
-              ),
-            ),
+            onPressed: () => _changePassword(context),
             icon: const Icon(Icons.lock_outline),
             label: const Text('Change password'),
           ),
@@ -147,6 +143,17 @@ class AccountProfileScreen extends StatelessWidget {
     if (changed == true && context.mounted) {
       showMessage(context, 'Profile updated.');
     }
+  }
+
+  void _changePassword(BuildContext context) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => _PasswordScreen(
+          controller: controller,
+          darkAppearance: darkAppearance,
+        ),
+      ),
+    );
   }
 
   Widget _workerProfile(
@@ -261,17 +268,7 @@ class AccountProfileScreen extends StatelessWidget {
                 leading: const Icon(Icons.lock_outline),
                 title: const Text('Change password'),
                 trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.of(context).push<void>(
-                  MaterialPageRoute(
-                    builder: (_) => InheritedTheme.captureAll(
-                      context,
-                      _PasswordScreen(
-                        controller: controller,
-                        darkAppearance: darkAppearance,
-                      ),
-                    ),
-                  ),
-                ),
+                onTap: () => _changePassword(context),
               ),
               ListTile(
                 leading: const Icon(Icons.logout),
@@ -305,25 +302,45 @@ class AccountAvatar extends StatefulWidget {
 }
 
 class _AccountAvatarState extends State<AccountAvatar> {
-  late var _url = widget.controller.profilePhotoUrl(widget.profile);
+  late var _photo = widget.controller.profilePhoto(widget.profile);
 
   @override
   void didUpdateWidget(AccountAvatar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.profile.photoPath != widget.profile.photoPath) {
-      _url = widget.controller.profilePhotoUrl(widget.profile);
+    if (oldWidget.profile.photoPath != widget.profile.photoPath ||
+        oldWidget.profile.id != widget.profile.id ||
+        oldWidget.controller != widget.controller) {
+      _photo = widget.controller.profilePhoto(widget.profile);
     }
   }
 
   @override
   Widget build(BuildContext context) => FutureBuilder(
-    future: _url,
-    builder: (context, snapshot) => ProfileAvatar(
-      name: widget.profile.name,
-      dimension: widget.dimension,
-      preview: widget.preview,
-      photoUrl: snapshot.data,
-    ),
+    key: ValueKey((
+      widget.controller,
+      widget.profile.id,
+      widget.profile.photoPath,
+    )),
+    future: _photo,
+    builder: (context, snapshot) {
+      if (widget.preview == null &&
+          widget.profile.photoPath != null &&
+          snapshot.connectionState == ConnectionState.waiting) {
+        return SizedBox.square(
+          dimension: widget.dimension,
+          child: const Center(
+            child: CircularProgressIndicator.adaptive(
+              semanticsLabel: 'Loading profile photo',
+            ),
+          ),
+        );
+      }
+      return ProfileAvatar(
+        name: widget.profile.name,
+        dimension: widget.dimension,
+        preview: widget.preview ?? snapshot.data,
+      );
+    },
   );
 }
 
@@ -563,75 +580,69 @@ class _PasswordScreenState extends State<_PasswordScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.darkAppearance case final appearance?) {
-      return NeomorphicPage(
-        title: 'Change password',
-        darkAppearance: appearance,
-        builder: (context, palette) => _formBody(context, palette),
-      );
-    }
-    return Scaffold(
-      appBar: AppBar(
-        leading: widget.controller.account?.role == AccountRole.worker
-            ? CurvedBackButton.forRoute(context)
-            : null,
-        title: const Text('Change password'),
-      ),
-      body: _formBody(context),
+    return NeomorphicPage(
+      title: 'Change password',
+      darkAppearance: widget.darkAppearance,
+      builder: (context, palette) => _formBody(context, palette),
     );
   }
 
-  Widget _formBody(
-    BuildContext context, [
-    NeomorphicPalette? palette,
-  ]) => Center(
+  Widget _formBody(BuildContext context, NeomorphicPalette palette) => Center(
     child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 560),
       child: ListView(
         padding: const EdgeInsets.all(24),
         children: [
-          Form(
-            key: _form,
-            child: Column(
-              children: [
-                TextFormField(
-                  controller: _current,
-                  obscureText: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Current password',
+          NeomorphicPanel(
+            palette: palette,
+            child: Form(
+              key: _form,
+              child: Column(
+                children: [
+                  TextFormField(
+                    controller: _current,
+                    autofillHints: const [AutofillHints.password],
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Current password',
+                    ),
+                    validator: (v) => v == null || v.isEmpty
+                        ? 'Enter your current password.'
+                        : null,
                   ),
-                  validator: (v) => v == null || v.isEmpty
-                      ? 'Enter your current password.'
-                      : null,
-                ),
-                const SizedBox(height: 16),
-                TextFormField(
-                  controller: _next,
-                  obscureText: true,
-                  decoration: const InputDecoration(labelText: 'New password'),
-                  validator: (v) => (v?.length ?? 0) < 8
-                      ? 'Use at least 8 characters.'
-                      : null,
-                ),
-                const SizedBox(height: 16),
-                TextFormField(
-                  controller: _confirm,
-                  obscureText: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Confirm new password',
-                  ),
-                  validator: (v) =>
-                      v != _next.text ? 'Passwords do not match.' : null,
-                ),
-                const SizedBox(height: 24),
-                if (_error != null) ...[
-                  if (palette == null)
-                    InfoBanner(_error!, warning: true)
-                  else
-                    NeomorphicPanel(palette: palette, child: Text(_error!)),
                   const SizedBox(height: 16),
-                ],
-                if (palette != null)
+                  TextFormField(
+                    controller: _next,
+                    autofillHints: const [AutofillHints.newPassword],
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                      labelText: 'New password',
+                      helperText: 'Use at least 8 characters.',
+                    ),
+                    validator: (v) => (v?.length ?? 0) < 8
+                        ? 'Use at least 8 characters.'
+                        : null,
+                  ),
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    controller: _confirm,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Confirm new password',
+                    ),
+                    validator: (v) =>
+                        v != _next.text ? 'Passwords do not match.' : null,
+                  ),
+                  const SizedBox(height: 24),
+                  if (_error != null) ...[
+                    Text(
+                      _error!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
                   SizedBox(
                     width: double.infinity,
                     child: AccountAccessButton(
@@ -640,18 +651,9 @@ class _PasswordScreenState extends State<_PasswordScreen> {
                           : () => _updatePassword(context),
                       label: 'Update password',
                     ),
-                  )
-                else
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      onPressed: _saving
-                          ? null
-                          : () => _updatePassword(context),
-                      child: Text(_saving ? 'Updating…' : 'Update password'),
-                    ),
                   ),
-              ],
+                ],
+              ),
             ),
           ),
         ],

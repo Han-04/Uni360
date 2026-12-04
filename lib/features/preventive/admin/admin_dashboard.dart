@@ -7,6 +7,8 @@ import '../../../core/widgets/curved_back_button.dart';
 import '../../../shared/account/account.dart';
 import '../../../shared/account/account_controller.dart';
 import '../../../shared/account/account_repository.dart';
+import '../../corrective/corrective_admin.dart';
+import '../../corrective/corrective_repository.dart';
 import 'admin_accounts.dart';
 import 'admin_approvals.dart';
 import 'admin_catalog.dart';
@@ -18,9 +20,15 @@ import 'admin_scheduling.dart';
 import 'admin_workforce.dart';
 
 class AdminDashboard extends StatelessWidget {
-  const AdminDashboard({super.key, required this.accounts, required this.data});
+  const AdminDashboard({
+    super.key,
+    required this.accounts,
+    required this.data,
+    this.corrective,
+  });
   final AccountController accounts;
   final AdminData data;
+  final CorrectiveRepository? corrective;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -55,6 +63,7 @@ class AdminDashboard extends StatelessWidget {
         data: data,
         account: account,
         signOut: accounts.signOut,
+        corrective: corrective,
       );
     },
   );
@@ -296,10 +305,12 @@ class _Workspace extends StatefulWidget {
     required this.account,
     required this.data,
     required this.signOut,
+    this.corrective,
   });
   final Account account;
   final AdminData data;
   final VoidCallback signOut;
+  final CorrectiveRepository? corrective;
 
   @override
   State<_Workspace> createState() => _WorkspaceState();
@@ -324,6 +335,8 @@ enum _AdminSection {
 class _WorkspaceState extends State<_Workspace> {
   _AdminSection selected = _AdminSection.overview;
   AdminOverviewDestination? overviewSchedule;
+  CorrectiveAdminPage? correctivePage;
+  int _correctiveSelection = 0;
   int overdueCount = 0;
   Timer? overdueTimer;
 
@@ -401,17 +414,59 @@ class _WorkspaceState extends State<_Workspace> {
                         : Icon(section.icon, color: Colors.white70),
                     title: Text(section.label),
                     textColor: Colors.white,
-                    selected: section == selected,
+                    selected: correctivePage == null && section == selected,
                     selectedColor: Colors.white,
                     selectedTileColor: Colors.white12,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(10),
                     ),
                     onTap: () {
+                      setState(() {
+                        correctivePage = null;
+                      });
                       select(section);
                       if (compact) Navigator.of(context).pop();
                     },
                   ),
+                if (widget.corrective != null) ...[
+                  const Divider(
+                    color: Colors.white24,
+                    indent: 10,
+                    endIndent: 10,
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(12, 10, 10, 6),
+                    child: Text(
+                      'Corrective Maintenance',
+                      style: TextStyle(
+                        color: Color(0xFFADE2DC),
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  for (final page in CorrectiveAdminPage.values)
+                    ListTile(
+                      key: ValueKey(('corrective-nav', page)),
+                      visualDensity: VisualDensity.compact,
+                      leading: Icon(page.icon, size: 20, color: Colors.white70),
+                      title: Text(page.label),
+                      textColor: Colors.white,
+                      selected: correctivePage == page,
+                      selectedColor: Colors.white,
+                      selectedTileColor: Colors.white12,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      onTap: () {
+                        setState(() {
+                          if (correctivePage == page) _correctiveSelection++;
+                          correctivePage = page;
+                        });
+                        if (compact) Navigator.of(context).pop();
+                      },
+                    ),
+                ],
               ],
             ),
           ),
@@ -451,6 +506,7 @@ class _WorkspaceState extends State<_Workspace> {
   @override
   Widget build(BuildContext context) {
     final data = widget.data;
+    final corrective = widget.corrective;
     final superAdmin = widget.account.role == AccountRole.superAdministrator;
     return LayoutBuilder(
       builder: (context, size) {
@@ -513,7 +569,18 @@ class _WorkspaceState extends State<_Workspace> {
                 if (!compact)
                   SizedBox(width: 246, child: sidebar(compact: false)),
                 Expanded(
-                  child: selected == _AdminSection.facilities
+                  child: corrective != null && correctivePage != null
+                      ? CorrectiveAdmin(
+                          key: ValueKey(_correctiveSelection),
+                          repository: corrective,
+                          administratorId: widget.account.id,
+                          page: correctivePage!,
+                          onNavigate: (page) => setState(() {
+                            if (correctivePage == page) _correctiveSelection++;
+                            correctivePage = page;
+                          }),
+                        )
+                      : selected == _AdminSection.facilities
                       ? section
                       : SingleChildScrollView(
                           key: ValueKey((selected, overviewSchedule)),
