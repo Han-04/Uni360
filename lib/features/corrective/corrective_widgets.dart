@@ -158,10 +158,10 @@ class CorrectivePanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Material(
-    color: Colors.white,
+    color: Theme.of(context).colorScheme.surface,
     clipBehavior: Clip.antiAlias,
     shape: RoundedRectangleBorder(
-      side: const BorderSide(color: Color(0xFFE0E6EE)),
+      side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
       borderRadius: BorderRadius.circular(16),
     ),
     child: Padding(padding: padding, child: child),
@@ -251,13 +251,13 @@ class IncidentTile extends StatelessWidget {
   Widget build(BuildContext context) => Material(
     color: selected
         ? Theme.of(context).colorScheme.primary.withValues(alpha: .10)
-        : Colors.white,
+        : Theme.of(context).colorScheme.surface,
     shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(16),
       side: BorderSide(
         color: selected
             ? Theme.of(context).colorScheme.primary
-            : const Color(0xFFE0E6EE),
+            : Theme.of(context).colorScheme.outlineVariant,
       ),
     ),
     clipBehavior: Clip.antiAlias,
@@ -285,6 +285,8 @@ class IncidentTile extends StatelessWidget {
                       ),
                       CorrectiveBadge.priority(incident.urgency),
                       CorrectiveBadge.status(incident),
+                      if (incident.reportAmount > 1)
+                        Text('${incident.reportAmount} reports'),
                     ],
                   ),
                   correctiveGap(8),
@@ -584,6 +586,8 @@ class IncidentSummary extends StatelessWidget {
           children: [
             if (showHeading) CorrectiveBadge(incident.reference),
             CorrectiveBadge.priority(incident.urgency),
+            if (!incident.verifiedPriority)
+              const Text('AI estimate · Pending review'),
             if (showHeading) CorrectiveBadge.status(incident),
           ],
         ),

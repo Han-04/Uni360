@@ -1348,6 +1348,20 @@ void main() {
       expect(find.text(customType), findsOneWidget);
       expect(find.text('$name ›'), findsOneWidget);
       expect(find.byType(AdminIllustratedEmptyState), findsNothing);
+      if (type == 'room') {
+        await tester.tap(
+          find.widgetWithText(AdminCommandButton, 'Generate QR'),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Room reporting QR'), findsOneWidget);
+        expect(find.text('Test Arena / Ground Floor / T001'), findsOneWidget);
+        final link = tester
+            .widget<SelectableText>(find.byType(SelectableText))
+            .data!;
+        expect(Uri.parse(link).queryParameters['reportFacility'], 'new-2');
+        await tester.tap(find.text('Close'));
+        await tester.pumpAndSettle();
+      }
       await tester.tap(find.text('$name ›'));
       await tester.pumpAndSettle();
     }

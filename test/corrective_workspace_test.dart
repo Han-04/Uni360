@@ -865,7 +865,7 @@ void main() {
     expect(find.text('Burst pipe'), findsOneWidget);
   });
 
-  testWidgets('Analytics can exclude demo incidents', (tester) async {
+  testWidgets('Analytics always excludes demo incidents', (tester) async {
     final repository = _CorrectiveFixture('admin', status: 'reported');
     final demo = CorrectiveIncident({
       ...repository.incident.data,
@@ -880,18 +880,7 @@ void main() {
         ),
       ),
     );
-    expect(find.text('1 demo report included'), findsOneWidget);
-    expect(find.text('Reports by month'), findsOneWidget);
-    expect(find.byTooltip('November 2026: 1 report'), findsOneWidget);
-    expect(find.byTooltip('October 2026: 0 reports'), findsOneWidget);
-    expect(
-      find.text(
-        'No reports are available for the selected period and filters.',
-      ),
-      findsNothing,
-    );
-    await tester.tap(find.text('Include demo reports'));
-    await tester.pumpAndSettle();
+    expect(find.text('Include demo reports'), findsNothing);
     expect(find.text('1 demo report included'), findsNothing);
     expect(find.text('Reports by month'), findsNothing);
     expect(

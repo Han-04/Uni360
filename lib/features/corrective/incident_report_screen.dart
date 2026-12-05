@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../core/theme/app_theme.dart';
@@ -10,7 +9,10 @@ import '../../core/widgets/curved_back_button.dart';
 import '../preventive/admin/admin_widgets.dart';
 import 'corrective_facility_scanner.dart';
 import 'corrective_photo_diagnostics.dart';
+import 'corrective_report_location.dart';
 import 'corrective_repository.dart';
+import 'corrective_speech_stub.dart'
+    if (dart.library.js_interop) 'corrective_speech_web.dart';
 import 'corrective_widgets.dart';
 
 typedef IncidentReportResult = ({String id, bool openDetails});
@@ -37,12 +39,16 @@ class IncidentReportScreen extends StatefulWidget {
     this.recentLocation,
     this.administrator = false,
     this.onExit,
+    this.initialFacility,
+    this.fromReportingQr = false,
   });
   final CorrectiveRepository repository;
   final CorrectiveIncident? pending;
   final CorrectiveIncident? recentLocation;
   final bool administrator;
   final ValueChanged<IncidentReportResult?>? onExit;
+  final String? initialFacility;
+  final bool fromReportingQr;
 
   @override
   State<IncidentReportScreen> createState() => _IncidentReportScreenState();
@@ -57,7 +63,10 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
   );
   late final String _id = widget.pending?.id ?? widget.repository.newId();
   late Future<CorrectiveRow> _catalog = widget.repository.catalog();
-  late String? _facility = widget.pending?.facilityId;
+  late String? _facility = widget.pending?.facilityId ?? widget.initialFacility;
+  late bool _fixedReportingLocation = widget.fromReportingQr;
+  String _speechLocale = '';
+  CorrectiveRow? _position;
   int _facilitySearchVersion = 0;
   _FaultStarter? _starter;
   String? _suggestedLocation;
@@ -122,7 +131,9 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
       optionsBuilder: (value) {
         final query = value.text.trim().toLowerCase();
         if (query.isEmpty) return const [];
-        final terms = query.split(RegExp(r'\s+'));
+        final terms = query
+            .split(RegExp(r'[\s/]+'))
+            .where((term) => term.isNotEmpty);
         return locations
             .where((row) {
               final path = '${label(row)} ${row['zone'] ?? ''}'.toLowerCase();
@@ -155,8 +166,8 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
           }
         },
         decoration: const InputDecoration(
-          labelText: 'Facility or asset',
-          hintText: 'Search for a building, room or asset',
+          labelText: 'Campus location',
+          hintText: 'Search for a building, floor or room',
           prefixIcon: Icon(Icons.search),
         ),
         validator: (_) => _facility == null
@@ -242,13 +253,26 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
       _error = null;
     });
     try {
-      final facility = await widget.repository.lookupFacility(code);
+      final linkFacility = Uri.tryParse(code)
+          ?.queryParameters['reportFacility'];
+      final facility =
+          linkFacility ?? await widget.repository.lookupFacility(code);
       final locations = correctiveRows((await _catalog)['facilities']);
+      if (!locations.any(
+        (row) =>
+            row['id'] == facility &&
+            (widget.administrator || row['type'] != 'asset'),
+      )) {
+        throw const CorrectiveException(
+          'Scan an active building, floor or room QR.',
+        );
+      }
       if (mounted) {
         setState(() {
           if (_facility != facility) _clearSuggestedLocation();
           _facility = facility;
-          _qr = code;
+          _qr = linkFacility == null ? code : null;
+          _fixedReportingLocation = linkFacility != null;
           _facilitySearchVersion++;
           if (_location.text.trim().isEmpty) {
             for (final row in locations) {
@@ -273,18 +297,38 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
       _error = null;
     });
     try {
-      final spoken = await const MethodChannel('uni360/speech')
-          .invokeMethod<String>('listen');
+      final spoken = await dictateCorrectiveDescription(
+        _speechLocale.isEmpty ? null : _speechLocale,
+      );
       if (!mounted || spoken == null || spoken.trim().isEmpty) return;
       final full = [
         if (_description.text.trim().isNotEmpty) _description.text.trim(),
         spoken.trim(),
       ].join(' ');
       _description.text = full.length > 2000 ? full.substring(0, 2000) : full;
-    } on PlatformException {
+    } catch (_) {
       if (mounted) {
         setState(
           () => _error = 'Voice input is unavailable on this device. You can type the description.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _capturePosition() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final position = await captureCorrectiveReportLocation();
+      if (mounted) setState(() => _position = position);
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _error = 'Location is unavailable. Check device permissions or continue with the selected facility.',
         );
       }
     } finally {
@@ -472,6 +516,7 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
         'title': _title.text.trim(),
         'description': _description.text.trim(),
         'location_detail': _location.text.trim(),
+        if (_position != null) 'position': _position,
         if (_photoDiagnostics != null) 'photo_diagnostics': _photoDiagnostics,
       };
       if (widget.pending != null) {
@@ -584,9 +629,22 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
               }
               final locations = correctiveRows(snapshot.data!['facilities'])
                   .where(
-                    (row) => !widget.administrator || row['can_manage'] == true,
+                    (row) => widget.administrator
+                        ? row['can_manage'] == true
+                        : row['type'] != 'asset',
                   )
                   .toList();
+              final qrLocation = _fixedReportingLocation
+                  ? locations.where((row) => row['id'] == _facility).firstOrNull
+                  : null;
+              if (_fixedReportingLocation && qrLocation == null) {
+                return const Padding(
+                  padding: EdgeInsets.all(20),
+                  child: CorrectiveMessage(
+                    'This reporting QR points to an unavailable location.',
+                  ),
+                );
+              }
               return Form(
                 key: _form,
                 child: ListView(
@@ -630,9 +688,10 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
                         ),
                         correctiveGap(),
                         if (widget.recentLocation case final recent?
-                            when locations.any(
-                              (row) => row['id'] == recent.facilityId,
-                            )) ...[
+                            when !_fixedReportingLocation &&
+                                locations.any(
+                                  (row) => row['id'] == recent.facilityId,
+                                )) ...[
                           OutlinedButton.icon(
                             onPressed: _busy
                                 ? null
@@ -647,7 +706,9 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
                           correctiveGap(),
                         ],
                       ],
-                      if (_nativeCamera && widget.pending == null) ...[
+                      if (_nativeCamera &&
+                          widget.pending == null &&
+                          !widget.fromReportingQr) ...[
                         FilledButton.tonalIcon(
                           onPressed: _busy ? null : _scan,
                           icon: const Icon(Icons.qr_code_scanner),
@@ -665,6 +726,13 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
                       ],
                       if (widget.pending case final report?)
                         Text(report.facility)
+                      else if (qrLocation != null)
+                        InputDecorator(
+                          decoration: const InputDecoration(
+                            labelText: 'Campus location',
+                          ),
+                          child: Text(qrLocation['label'] as String),
+                        )
                       else
                         _facilitySearch(locations),
                       correctiveGap(),
@@ -706,12 +774,54 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
                             ? 'Describe the fault in at least ten characters.'
                             : null,
                       ),
-                      if (!kIsWeb &&
-                          defaultTargetPlatform == TargetPlatform.android)
+                      if (browserDictationAvailable ||
+                          (!kIsWeb &&
+                              defaultTargetPlatform ==
+                                  TargetPlatform.android)) ...[
+                        DropdownButtonFormField<String>(
+                          isExpanded: true,
+                          initialValue: _speechLocale,
+                          decoration: const InputDecoration(
+                            labelText: 'Dictation language',
+                          ),
+                          items: const [
+                            DropdownMenuItem(
+                              value: '',
+                              child: Text('Device default'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'ms-MY',
+                              child: Text('Bahasa Melayu'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'cmn-Hans-CN',
+                              child: Text('Mandarin'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'en-MY',
+                              child: Text('English'),
+                            ),
+                          ],
+                          onChanged: _busy
+                              ? null
+                              : (value) =>
+                                    setState(() => _speechLocale = value ?? ''),
+                        ),
                         OutlinedButton.icon(
                           onPressed: _busy ? null : _dictate,
                           icon: const Icon(Icons.mic_none),
                           label: const Text('Dictate description'),
+                        ),
+                      ],
+                      if (widget.pending == null)
+                        OutlinedButton.icon(
+                          onPressed: _busy ? null : _capturePosition,
+                          icon: const Icon(Icons.my_location),
+                          label: Text(
+                            _position == null
+                                ? 'Share GPS with admin'
+                                : 'Refresh shared GPS',
+                          ),
                         ),
                       correctiveGap(16),
                       if (widget.pending?.reportPhoto case final saved?) ...[

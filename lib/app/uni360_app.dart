@@ -6,6 +6,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../core/theme/app_theme.dart';
 import '../core/widgets/phone_viewport.dart';
 import '../features/corrective/corrective_access.dart';
+import '../features/corrective/corrective_public_report.dart';
+import '../features/corrective/incident_report_screen.dart';
 import '../features/corrective/corrective_repository.dart';
 import '../features/corrective/corrective_widgets.dart';
 import '../features/preventive/admin/admin_dashboard.dart';
@@ -64,6 +66,20 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
   Timer? _sessionTimer;
   StreamSubscription<AuthState>? _recoverySubscription;
   late bool _recovering = widget.initialRecovery;
+  late String? _qrFacility = _readQrFacility();
+  bool _signInForFacility = false;
+
+  String? _readQrFacility() {
+    final facility = Uri.base.queryParameters['reportFacility'];
+    return facility != null &&
+            RegExp(
+              r'^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$',
+              caseSensitive: false,
+            ).hasMatch(facility)
+        ? facility
+        : null;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -165,6 +181,48 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
         client: corrective.client,
         onDone: () => setState(() => _recovering = false),
       );
+    }
+    if (_qrFacility case final facility? when corrective != null) {
+      if (account != null) {
+        return Theme(
+          data: buildWorkerTheme(buildAppTheme()),
+          child: IncidentReportScreen(
+            corrective,
+            initialFacility: facility,
+            fromReportingQr: true,
+            onExit: (_) => setState(() => _qrFacility = null),
+          ),
+        );
+      }
+      if (!_signInForFacility) {
+        return Builder(
+          builder: (context) => Scaffold(
+            appBar: AppBar(title: const Text('Report a campus fault')),
+            body: ListView(
+              padding: const EdgeInsets.all(20),
+              children: [
+                FilledButton(
+                  onPressed: () => setState(() => _signInForFacility = true),
+                  child: const Text('Sign in to report'),
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton(
+                  onPressed: () => Navigator.of(context).push(
+                    correctivePage<void>(
+                      context,
+                      builder: (_) => CorrectivePublicReport(
+                        repository: corrective,
+                        facility: facility,
+                      ),
+                    ),
+                  ),
+                  child: const Text('Report without an account'),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
     }
     if (account == null) {
       return LoginScreen(

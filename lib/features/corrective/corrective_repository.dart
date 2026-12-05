@@ -85,12 +85,16 @@ class CorrectiveIncident {
   bool get archived => data['archived_at'] != null;
   bool get closed => withdrawn || closedCorrectiveStatuses.contains(status);
   bool canEditReport(String? actorId) =>
+      actorId != null &&
       actorId == reporterId &&
       !withdrawn &&
       const {'reported', 'needs_info'}.contains(status) &&
       data['approved_at'] == null;
   String get reporter => data['reporter_name'] as String;
-  String get reporterId => data['reporter_id'] as String;
+  String? get reporterId => data['reporter_id'] as String?;
+  bool get fakeReport => data['fake_report_at'] != null;
+  bool get verifiedPriority => data['approved_at'] != null;
+  int get reportAmount => data['report_amount'] as int? ?? 1;
   String? get worker => data['worker_name'] as String?;
   String? get workerId => data['worker_id'] as String?;
   String? get reportPhoto => data['report_photo'] as String?;
@@ -244,7 +248,26 @@ class CorrectiveRepository {
       (a, b) =>
           (b['updated_at'] as String).compareTo(a['updated_at'] as String),
     );
-    return reports.map(CorrectiveIncident.new).toList();
+    final incidents = reports
+        .map(CorrectiveIncident.new)
+        .where((incident) => !incident.isDemo)
+        .toList();
+    if (!admin) return incidents;
+    final counts = <String, int>{};
+    for (final report in incidents) {
+      if (report.data['merged_into'] case final String primary
+          when !report.withdrawn) {
+        counts.update(primary, (count) => count + 1, ifAbsent: () => 2);
+      }
+    }
+    return incidents
+        .map(
+          (incident) => CorrectiveIncident({
+            ...incident.data,
+            'report_amount': counts[incident.id] ?? 1,
+          }),
+        )
+        .toList();
   }
 
   RealtimeChannel watch(
@@ -404,7 +427,7 @@ class CorrectiveRepository {
     final triage = row['triage'] as CorrectiveRow?;
     final photoCheck = correctivePhotoAssessment(triage);
     return [
-      '$reference · ${row['category']} · ${row['urgency']} priority',
+      '$reference · ${row['category']} · AI-estimated priority: ${row['urgency']}',
       worker == null ? status : 'Assigned to $worker',
       ?photoCheck,
     ].join('\n');
