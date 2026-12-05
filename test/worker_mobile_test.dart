@@ -6,10 +6,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'
     show CachingAssetBundle, MethodChannel, rootBundle;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
+import 'package:supabase_flutter/supabase_flutter.dart'
+    show PostgrestException, SupabaseClient;
 import 'package:uni360/app/uni360_app.dart';
 import 'package:uni360/core/theme/app_theme.dart';
+import 'package:uni360/core/theme/neomorphic_theme.dart';
 import 'package:uni360/core/utils/formatters.dart';
+import 'package:uni360/features/corrective/corrective_repository.dart';
+import 'package:uni360/features/corrective/incident_report_screen.dart';
 import 'package:uni360/features/preventive/application/preventive_controller.dart';
 import 'package:uni360/features/preventive/data/assigned_work_repository.dart';
 import 'package:uni360/features/preventive/data/campus_position.dart';
@@ -38,27 +42,66 @@ Future<void> reveal(WidgetTester tester, Finder target) async {
 
 Future<List<AssignedWork>> noWork(String worker, DateTime? date) async => [];
 
-AssignedWork cleaningOn(DateTime date) => AssignedWork(
+Finder captureButton(String tooltip) => find.byWidgetPredicate(
+  (widget) => widget is IconButton && widget.tooltip == tooltip,
+);
+
+AssignedWork cleaningOn(
+  DateTime date, {
+  List<String> checklist = const ['Clean fixtures'],
+}) => AssignedWork(
   id: 'approved-work-order',
   title: 'Approved toilet cleaning',
   instructions: 'Clean the assigned washroom.',
   starts: DateTime(date.year, date.month, date.day, 11),
   ends: DateTime(date.year, date.month, date.day, 12, 30),
   locations: const ['Block D / Level 1 / Female Toilet'],
-  checklist: const ['Clean fixtures'],
+  checklist: checklist,
 );
 
+const _testPhotoPath = 'assigned-worker/approved-work-order/camera-photo.jpg';
+const _testVideoPath = 'assigned-worker/approved-work-order/camera-clip.mp4';
+const _replacementPhotoPath =
+    'assigned-worker/approved-work-order/camera-photo-replacement.jpg';
+const _replacementVideoPath =
+    'assigned-worker/approved-work-order/camera-clip-replacement.mp4';
+
 class TestWorkActions implements AssignedWorkActions {
-  TestWorkActions([DateTime? day])
-    : initial = cleaningOn(day ?? malaysiaToday());
+  List<FacilityCheck> qrChecks = [];
+  String? scannedCode;
+
+  @override
+  Future<List<FacilityCheck>> facilityChecks(String orderId) async => qrChecks;
+
+  @override
+  Future<List<FacilityCheck>> scanFacility(String orderId, String code) async {
+    expect(orderId, initial.id);
+    scannedCode = code;
+    qrChecks = [
+      (
+        path: qrChecks.single.path,
+        position: 1,
+        sequence: 1,
+        scannedAt: DateTime.utc(2026, 11, 17, 3, 42),
+      ),
+    ];
+    return qrChecks;
+  }
+
+  TestWorkActions([
+    DateTime? day,
+    List<String> checklist = const ['Clean fixtures'],
+  ]) : initial = cleaningOn(day ?? malaysiaToday(), checklist: checklist);
 
   final AssignedWork initial;
   AssignedWorkStatus status = AssignedWorkStatus.assigned;
   final checkedItems = <int>{};
-  final evidencePaths = <String>[];
+  final evidence = <AssignedWorkEvidence>[];
+  List<String> get evidencePaths => evidence.map((item) => item.path).toList();
   Future<String> Function(String)? loadPhotoUrl;
   String notes = '';
-  DateTime? location;
+  DateTime? startedAt;
+  DateTime? submittedAt;
 
   @override
   Future<AssignedWork> loadOrder(String workerId, String orderId) async {
@@ -74,21 +117,30 @@ class TestWorkActions implements AssignedWorkActions {
       checklist: initial.checklist,
       status: status,
       checkedItems: Set.of(checkedItems),
-      evidencePaths: List.of(evidencePaths),
+      evidence: List.of(evidence),
       notes: notes,
-      locationVerifiedAt: location,
+      startedAt: startedAt,
+      submittedAt: submittedAt,
     );
   }
 
   @override
-  Future<void> start(String orderId) async {
+  Future<void> start(String orderId, CampusPosition position) async {
+    if (position.latitude < 3.2) {
+      throw const PostgrestException(
+        code: '23514',
+        message: 'Your GPS reading is outside the TAR UMT Kuala Lumpur campus.',
+      );
+    }
+    startedAt = position.timestamp;
     status = AssignedWorkStatus.inProgress;
   }
 
   @override
   Future<void> checkItem(String orderId, int index, bool checked) async {
-    expect(index, 0);
+    expect(index, inInclusiveRange(0, initial.checklist.length - 1));
     if (checked) {
+      expect(evidence.any((item) => item.checklistIndex == index), isTrue);
       checkedItems.add(index);
     } else {
       checkedItems.remove(index);
@@ -102,47 +154,82 @@ class TestWorkActions implements AssignedWorkActions {
     CampusPosition position,
   ) async {
     this.notes = notes;
+    submittedAt = DateTime.utc(2026, 11, 17, 8, 45);
     status = AssignedWorkStatus.submitted;
-  }
-
-  @override
-  Future<void> verifyLocation(String orderId, CampusPosition position) async {
-    if (position.latitude < 3.2) {
-      throw const PostgrestException(
-        code: '23514',
-        message: 'Your GPS reading is outside the TAR UMT Kuala Lumpur campus.',
-      );
-    }
-    location = position.timestamp;
   }
 
   @override
   Future<void> attachPhoto(
     String workerId,
     String orderId,
-    Uint8List bytes,
-  ) async {
+    Uint8List bytes, {
+    required int? checklistIndex,
+    String? replacesPath,
+  }) async {
     expect(workerId, 'assigned-worker');
     expect(orderId, initial.id);
     expect(bytes, [7, 8, 9]);
-    evidencePaths.add('camera-photo.jpg');
+    final path = replacesPath == null ? _testPhotoPath : _replacementPhotoPath;
+    _saveEvidence(path, checklistIndex, replacesPath);
+  }
+
+  @override
+  Future<void> removeEvidence(
+    String workerId,
+    String orderId,
+    String path,
+  ) async {
+    expect(workerId, 'assigned-worker');
+    expect(orderId, initial.id);
+    expect(evidencePaths, contains(path));
+    final index = evidence
+        .singleWhere((item) => item.path == path)
+        .checklistIndex;
+    evidence.removeWhere((item) => item.path == path);
+    if (!evidence.any((item) => item.checklistIndex == index)) {
+      checkedItems.remove(index);
+    }
   }
 
   @override
   Future<void> attachVideo(
     String workerId,
     String orderId,
-    Uint8List bytes,
-  ) async {
+    Uint8List bytes, {
+    required int? checklistIndex,
+    String? replacesPath,
+  }) async {
     expect(workerId, 'assigned-worker');
     expect(orderId, initial.id);
     expect(bytes, [1, 2, 3]);
-    evidencePaths.add('camera-clip.mp4');
+    final path = replacesPath == null ? _testVideoPath : _replacementVideoPath;
+    _saveEvidence(path, checklistIndex, replacesPath);
+  }
+
+  void _saveEvidence(String path, int? checklistIndex, String? replacesPath) {
+    final attachment = (path: path, checklistIndex: checklistIndex);
+    if (replacesPath == null) {
+      evidence.add(attachment);
+      return;
+    }
+    final index = evidence.indexWhere((item) => item.path == replacesPath);
+    expect(index, isNonNegative);
+    expect(evidence[index].checklistIndex, checklistIndex);
+    evidence[index] = attachment;
   }
 
   @override
   Future<String> evidenceUrl(String path) =>
       loadPhotoUrl?.call(path) ?? Future.error(UnimplementedError());
+}
+
+class _ReportClient extends Fake implements SupabaseClient {}
+
+class _ReportRepository extends CorrectiveRepository {
+  _ReportRepository() : super(_ReportClient());
+
+  @override
+  Future<CorrectiveRow> catalog() async => {'facilities': []};
 }
 
 class _CapturedFile extends Fake implements File {
@@ -233,7 +320,15 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final actions = TestWorkActions();
+    final actions = TestWorkActions(null, ['Clean fixtures', 'Mop the floor']);
+    actions.qrChecks = [
+      (
+        path: actions.initial.locations.single,
+        position: 1,
+        sequence: null,
+        scannedAt: null,
+      ),
+    ];
     final appearance = ValueNotifier(false);
     final mapBundle = _CampusMapBundle();
     var gpsReads = 0;
@@ -247,6 +342,8 @@ void main() {
           workerId: 'assigned-worker',
           darkAppearance: appearance,
           actions: actions,
+          corrective: _ReportRepository(),
+          openFacilityScanner: (_) async => 'uni360-work:test-fixture',
           readPosition: () async {
             gpsReads++;
             if (gpsReads == 1) {
@@ -267,20 +364,71 @@ void main() {
         ),
       ),
     );
-    final checklist = find.byType(CheckboxListTile);
+    final checklist = find.widgetWithText(CheckboxListTile, 'Clean fixtures');
+    final secondItem = find.widgetWithText(CheckboxListTile, 'Mop the floor');
     final submit = find.widgetWithText(FilledButton, 'Submit for approval');
-    final camera = find.widgetWithText(OutlinedButton, 'Take photo');
+    final camera = captureButton('Take photo for checklist item 1');
     expect(tester.widget<CheckboxListTile>(checklist).onChanged, isNull);
-    expect(find.text('0/1 completed'), findsOneWidget);
+    expect(find.text('0/2 completed'), findsOneWidget);
     await reveal(tester, find.text('Start task'));
     await tester.tap(find.text('Start task'));
     await tester.pumpAndSettle();
+    final map = find.byType(CampusMap);
+    expect(gpsReads, 1);
+    expect(actions.status, AssignedWorkStatus.assigned);
+    expect(find.text('Could not start task'), findsOneWidget);
+    expect(find.byIcon(Icons.close_rounded), findsOneWidget);
+    expect(tester.widget<CampusMap>(map).position?.latitude, 3.13);
+    expect(tester.widget<CampusMap>(map).showVerificationBoundary, isTrue);
+    expect(
+      find.descendant(of: map, matching: find.byType(InteractiveViewer)),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Your GPS reading is outside the TAR UMT Kuala Lumpur campus.'),
+      findsOneWidget,
+    );
+    await tester.ensureVisible(find.text('Focus on campus'));
+    await tester.tap(find.text('Focus on campus'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<CampusMap>(map).position, isNull);
+    await tester.tap(find.text('Show both locations'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<CampusMap>(map).position?.latitude, 3.13);
+    await tester.ensureVisible(find.text('OK'));
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    await reveal(tester, find.text('Start task'));
+    await tester.tap(find.text('Start task'));
+    await tester.pumpAndSettle();
+    expect(gpsReads, 2);
+    expect(find.text('Task Started'), findsOneWidget);
+    expect(map, findsNothing);
+    expect(find.widgetWithText(NeomorphicPrimaryButton, 'OK'), findsOneWidget);
+    expect(find.text('Date · 17 Nov 2026'), findsOneWidget);
+    expect(find.text('Time · 8:00 AM Malaysia time'), findsOneWidget);
+    await tester.ensureVisible(find.text('OK'));
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
     expect(find.text('In progress'), findsOneWidget);
+    expect(find.text('Location verification'), findsNothing);
     await reveal(tester, checklist);
     await tester.tap(checklist);
     await tester.pumpAndSettle();
-    expect(actions.checkedItems, {0});
-    expect(find.text('1/1 completed'), findsOneWidget);
+    expect(actions.checkedItems, isEmpty);
+    expect(find.text('Please provide the evidence.'), findsOneWidget);
+    await reveal(tester, secondItem);
+    await tester.tap(secondItem);
+    await tester.pumpAndSettle();
+    expect(actions.checkedItems, isEmpty);
+    expect(find.text('Please provide the evidence.'), findsNWidgets(2));
+    final report = find.widgetWithText(OutlinedButton, 'Report');
+    await reveal(tester, report);
+    await tester.tap(report);
+    await tester.pumpAndSettle();
+    expect(find.byType(IncidentReportScreen), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     expect(
       tester.widget<Text>(find.text('Clean fixtures')).style?.decoration,
       TextDecoration.none,
@@ -291,13 +439,13 @@ void main() {
       Theme.of(tester.element(find.text('Work order'))).brightness,
       Brightness.dark,
     );
-    expect(tester.widget<CheckboxListTile>(checklist).value, isTrue);
+    expect(tester.widget<CheckboxListTile>(checklist).value, isFalse);
     await reveal(tester, submit);
     expect(tester.widget<FilledButton>(submit).onPressed, isNull);
 
     expect(find.text('Upload photo'), findsNothing);
     await reveal(tester, camera);
-    expect(tester.widget<OutlinedButton>(camera).onPressed, isNotNull);
+    expect(tester.widget<IconButton>(camera).onPressed, isNotNull);
 
     const cameraChannel = MethodChannel('plugins.flutter.io/camera');
     final messenger =
@@ -324,15 +472,21 @@ void main() {
     final photo = _CapturedFile('/recordings/photo.jpg', [7, 8, 9]);
     Navigator.of(tester.element(cameraPage)).pop<File>(photo);
     await tester.pumpAndSettle();
-    expect(actions.evidencePaths, contains('camera-photo.jpg'));
-    expect(gpsReads, 0);
+    expect(actions.evidencePaths, contains(_testPhotoPath));
+    expect(actions.evidence.single.checklistIndex, 0);
+    expect(gpsReads, 2);
+    await reveal(tester, checklist);
+    await tester.tap(checklist);
+    await tester.pumpAndSettle();
+    expect(actions.checkedItems, {0});
+    expect(find.text('1/2 completed'), findsOneWidget);
     final workOrder = find.text('Work order');
     expect(Theme.of(tester.element(workOrder)).brightness, Brightness.light);
 
     final photoUrl = Completer<String>();
     var photoRequests = 0;
     actions.loadPhotoUrl = (path) {
-      expect(path, 'camera-photo.jpg');
+      expect(path, _testPhotoPath);
       photoRequests++;
       return photoUrl.future;
     };
@@ -363,9 +517,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(Theme.of(tester.element(workOrder)).brightness, Brightness.dark);
 
-    final video = find.widgetWithText(OutlinedButton, 'Record video');
+    final video = captureButton('Record video for checklist item 2');
     await reveal(tester, video);
-    expect(tester.widget<OutlinedButton>(video).onPressed, isNotNull);
+    expect(tester.widget<IconButton>(video).onPressed, isNotNull);
     final previousPlayer = VideoPlayerPlatform.instance;
     final player = _PreviewPlayer();
     VideoPlayerPlatform.instance = player;
@@ -381,7 +535,7 @@ void main() {
     expect(Theme.of(tester.element(review)).brightness, Brightness.dark);
     expect(player.sources.single.sourceType, DataSourceType.file);
     expect(player.sources.single.uri, Uri.file(firstClip.path).toString());
-    expect(actions.evidencePaths, isNot(contains('camera-clip.mp4')));
+    expect(actions.evidencePaths, isNot(contains(_testVideoPath)));
     await tester.tap(find.byTooltip('Play video'));
     await tester.pump();
     expect(find.byTooltip('Pause video'), findsOneWidget);
@@ -393,28 +547,109 @@ void main() {
     await tester.pumpAndSettle();
     expect(firstClip.discarded, isTrue);
     expect(Theme.of(tester.element(videoCamera)).brightness, Brightness.light);
-    expect(actions.evidencePaths, isNot(contains('camera-clip.mp4')));
+    expect(actions.evidencePaths, isNot(contains(_testVideoPath)));
 
     final secondClip = _CapturedFile('/recordings/second.mp4', [1, 2, 3]);
     Navigator.of(tester.element(videoCamera)).pop<File>(secondClip);
     await tester.pumpAndSettle();
     expect(player.sources.last.uri, Uri.file(secondClip.path).toString());
-    expect(actions.evidencePaths, isNot(contains('camera-clip.mp4')));
+    expect(actions.evidencePaths, isNot(contains(_testVideoPath)));
     await tester.tap(find.byTooltip('Use dark appearance'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Upload video'));
     await tester.pumpAndSettle();
-    expect(actions.evidencePaths, contains('camera-clip.mp4'));
+    expect(actions.evidencePaths, contains(_testVideoPath));
     expect(secondClip.discarded, isTrue);
-    expect(gpsReads, 0);
-    expect(actions.location, isNull);
-    actions.evidencePaths.remove('camera-photo.jpg');
+    expect(gpsReads, 2);
+    await reveal(tester, secondItem);
+    await tester.tap(secondItem);
+    await tester.pumpAndSettle();
+    expect(actions.checkedItems, {0, 1});
+    final replacePhoto = captureButton('Replace photo 1');
+    await reveal(tester, replacePhoto);
+    await tester.tap(replacePhoto);
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(actions.evidencePaths, [_testPhotoPath, _testVideoPath]);
+    await reveal(tester, replacePhoto);
+    await tester.tap(replacePhoto);
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(cameraPage))
+        .pop<File>(_CapturedFile('/recordings/replacement.jpg', [7, 8, 9]));
+    await tester.pumpAndSettle();
+    expect(actions.evidencePaths, [_replacementPhotoPath, _testVideoPath]);
+
+    final replaceVideo = captureButton('Replace video 2');
+    await reveal(tester, replaceVideo);
+    await tester.tap(replaceVideo);
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(videoCamera))
+        .pop<File>(_CapturedFile('/recordings/replacement.mp4', [1, 2, 3]));
+    await tester.pumpAndSettle();
+    expect(actions.evidencePaths, [_replacementPhotoPath, _testVideoPath]);
+    await tester.tap(find.text('Upload video'));
+    await tester.pumpAndSettle();
+    expect(actions.evidencePaths, [
+      _replacementPhotoPath,
+      _replacementVideoPath,
+    ]);
+
+    final removeVideo = captureButton('Remove video 2');
+    await reveal(tester, removeVideo);
+    await tester.tap(removeVideo);
+    await tester.pumpAndSettle();
+    expect(find.text('Remove video 2?'), findsOneWidget);
+    await tester.tap(
+      find.widgetWithText(NeomorphicPrimaryButton, 'Remove video'),
+    );
+    await tester.pumpAndSettle();
+    expect(actions.evidencePaths, [_replacementPhotoPath]);
+    expect(actions.checkedItems, {0});
+    await reveal(tester, video);
+    await tester.tap(video);
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(videoCamera))
+        .pop<File>(_CapturedFile('/recordings/another.mp4', [1, 2, 3]));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Upload video'));
+    await tester.pumpAndSettle();
+    await reveal(tester, secondItem);
+    await tester.tap(secondItem);
+    await tester.pumpAndSettle();
+    expect(actions.checkedItems, {0, 1});
+    final removePhoto = find.byTooltip('Remove photo 1');
+    await reveal(tester, removePhoto);
+    await tester.tap(removePhoto);
+    await tester.pumpAndSettle();
+    final removeDialog = find.widgetWithText(Dialog, 'Remove photo 1?');
+    final removePanel = find.descendant(
+      of: removeDialog,
+      matching: find.byType(NeomorphicPanel),
+    );
+    expect(tester.widget<NeomorphicPanel>(removePanel).palette.dark, isTrue);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Cancel'));
+    await tester.pumpAndSettle();
+    expect(actions.evidencePaths, contains(_replacementPhotoPath));
+    await tester.tap(find.byTooltip('Use light appearance'));
+    await tester.pumpAndSettle();
+    await tester.tap(removePhoto);
+    await tester.pumpAndSettle();
+    expect(tester.widget<NeomorphicPanel>(removePanel).palette.dark, isFalse);
+    await tester.tap(
+      find.widgetWithText(NeomorphicPrimaryButton, 'Remove photo'),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Photo 1'), findsNothing);
+    expect(actions.evidencePaths, [_testVideoPath]);
+    expect(actions.evidence.single.checklistIndex, 1);
+    expect(tester.widget<IconButton>(camera).onPressed, isNotNull);
+    await tester.tap(find.byTooltip('Use dark appearance'));
+    await tester.pumpAndSettle();
     actions.loadPhotoUrl = (path) {
-      expect(path, 'camera-clip.mp4');
+      expect(path, _testVideoPath);
       return Future.error(StateError(path));
     };
-    await tester.tap(find.byTooltip('Refresh work order'));
-    await tester.pumpAndSettle();
     final videoRow = find.text('Video 1');
     await reveal(tester, videoRow);
     await tester.tap(videoRow);
@@ -426,52 +661,80 @@ void main() {
 
     await reveal(tester, submit);
     expect(tester.widget<FilledButton>(submit).onPressed, isNull);
-    final verify = find.text('Verify location');
-    await reveal(tester, verify);
-    await tester.tap(verify);
+    expect(actions.checkedItems, {1});
+    await reveal(tester, camera);
+    await tester.tap(camera);
     await tester.pumpAndSettle();
-    expect(gpsReads, 1);
-    final map = find.byType(CampusMap);
-    expect(tester.widget<CampusMap>(map).position?.latitude, 3.13);
-    expect(tester.widget<CampusMap>(map).showVerificationBoundary, isTrue);
-    expect(tester.widget<CampusMap>(map).dark, isTrue);
+    Navigator.of(tester.element(cameraPage))
+        .pop<File>(_CapturedFile('/recordings/new-photo.jpg', [7, 8, 9]));
+    await tester.pumpAndSettle();
+    await reveal(tester, checklist);
+    await tester.tap(checklist);
+    await tester.pumpAndSettle();
+    expect(actions.checkedItems, {0, 1});
+    await reveal(tester, submit);
+    expect(tester.widget<FilledButton>(submit).onPressed, isNull);
     expect(
-      find.descendant(of: map, matching: find.byType(InteractiveViewer)),
+      find.text('Scan the required facility QR before submitting.'),
       findsOneWidget,
     );
-    expect(find.text('Location not verified'), findsOneWidget);
-    expect(
-      find.text('Your GPS reading is outside the TAR UMT Kuala Lumpur campus.'),
-      findsOneWidget,
-    );
-    await reveal(tester, find.text('Focus on campus'));
-    await tester.tap(find.text('Focus on campus'));
+    final scanner = find.text('Scan facility QR');
+    await reveal(tester, scanner);
+    await tester.tap(scanner);
     await tester.pumpAndSettle();
-    expect(tester.widget<CampusMap>(map).position, isNull);
-    await tester.tap(find.text('Show both locations'));
-    await tester.pumpAndSettle();
-    expect(tester.widget<CampusMap>(map).position?.latitude, 3.13);
-    final retry = find.text('Verify again');
-    await reveal(tester, retry);
-    await tester.tap(retry);
-    await tester.pumpAndSettle();
-    expect(gpsReads, 2);
-    expect(tester.widget<CampusMap>(map).position?.latitude, 3.216);
-    expect(find.text('Location verified'), findsOneWidget);
-    await reveal(tester, find.text('Done'));
-    await tester.tap(find.text('Done'));
-    await tester.pumpAndSettle();
+    expect(actions.scannedCode, 'uni360-work:test-fixture');
+    expect(find.text('Awaiting scan'), findsNothing);
+
     await reveal(tester, submit);
     await tester.tap(submit);
     await tester.pumpAndSettle();
-    expect(
-      Theme.of(tester.element(find.byType(AlertDialog))).brightness,
-      Brightness.dark,
+    final submitDialog = find.widgetWithText(Dialog, 'Submit for approval?');
+    final panel = find.descendant(
+      of: submitDialog,
+      matching: find.byType(NeomorphicPanel),
     );
+    expect(tester.widget<NeomorphicPanel>(panel).palette.dark, isTrue);
+    expect(
+      find.descendant(
+        of: submitDialog,
+        matching: find.widgetWithText(NeomorphicPrimaryButton, 'Submit'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Cancel'));
+    await tester.pumpAndSettle();
+    expect(submitDialog, findsNothing);
+    expect(gpsReads, 2);
+    await tester.tap(find.byTooltip('Use light appearance'));
+    await tester.pumpAndSettle();
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(tester.widget<NeomorphicPanel>(panel).palette.dark, isFalse);
     await tester.tap(find.text('Submit'));
     await tester.pumpAndSettle();
     expect(gpsReads, 3);
+    final submittedDialog = find.widgetWithText(
+      Dialog,
+      'Task Submitted for Approval',
+    );
+    expect(submittedDialog, findsOneWidget);
+    expect(
+      find.descendant(
+        of: submittedDialog,
+        matching: find.byIcon(Icons.check_rounded),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Date · 17 Nov 2026'), findsOneWidget);
+    expect(find.text('Time · 4:45 PM Malaysia time'), findsOneWidget);
+    expect(map, findsNothing);
+    expect(find.widgetWithText(NeomorphicPrimaryButton, 'OK'), findsOneWidget);
+    await tester.ensureVisible(find.text('OK'));
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
     expect(find.text('Awaiting approval'), findsOneWidget);
+    expect(captureButton('Remove video 1'), findsNothing);
+    expect(captureButton('Replace video 1'), findsNothing);
     expect(tester.widget<CheckboxListTile>(checklist).onChanged, isNull);
     expect(find.text('Upload photo'), findsNothing);
   });
@@ -494,19 +757,13 @@ void main() {
         ),
       );
 
-      final verify = find.widgetWithText(OutlinedButton, 'Verify location');
-      final camera = find.widgetWithText(OutlinedButton, 'Take photo');
-      await reveal(tester, verify);
-      expect(tester.widget<OutlinedButton>(verify).onPressed, isNull);
-      expect(
-        find.text('GPS verification requires the Uni360 Android or iOS app.'),
-        findsOneWidget,
-      );
+      final camera = captureButton('Take photo for checklist item 1');
+      expect(find.text('Verify location'), findsNothing);
       await reveal(tester, camera);
-      expect(tester.widget<OutlinedButton>(camera).onPressed, isNull);
-      final video = find.widgetWithText(OutlinedButton, 'Record video');
+      expect(tester.widget<IconButton>(camera).onPressed, isNull);
+      final video = captureButton('Record video for checklist item 1');
       await reveal(tester, video);
-      expect(tester.widget<OutlinedButton>(video).onPressed, isNull);
+      expect(tester.widget<IconButton>(video).onPressed, isNull);
       expect(
         find.text(
           'Capture photos and videos in the Uni360 Android or iOS app.',

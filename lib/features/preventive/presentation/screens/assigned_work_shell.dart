@@ -10,9 +10,11 @@ import '../../../../core/utils/formatters.dart';
 import '../../../../core/widgets/common.dart';
 import '../../../../shared/account/account_controller.dart';
 import '../../../../shared/account/presentation/account_profile_screen.dart';
+import '../../../corrective/corrective_repository.dart';
 import '../../data/assigned_work_repository.dart';
 import '../../data/preventive_alert_repository.dart';
 import '../../../workforce/worker_profile_repository.dart';
+import '../widgets/assigned_work_status_badge.dart';
 import 'assigned_work_details.dart';
 import 'notification_details.dart';
 import 'work_calendar.dart';
@@ -25,6 +27,7 @@ class AssignedWorkShell extends StatefulWidget {
     required this.workerId,
     required this.load,
     this.actions,
+    this.corrective,
     this.alerts,
     this.workforceDetails,
     this.loadWorkerProfile,
@@ -36,6 +39,7 @@ class AssignedWorkShell extends StatefulWidget {
   final String workerId;
   final AssignedWorkLoader load;
   final AssignedWorkActions? actions;
+  final CorrectiveRepository? corrective;
   final PreventiveAlertRepository? alerts;
   final Widget? workforceDetails, workerStatus;
   final WorkerProfileLoader? loadWorkerProfile;
@@ -362,6 +366,7 @@ class _AssignedWorkShellState extends State<AssignedWorkShell>
           workerId: widget.workerId,
           darkAppearance: widget.darkAppearance,
           actions: widget.actions,
+          corrective: widget.corrective,
           accounts: widget.accounts,
           patrolRoutes: switch (widget.actions) {
             final AssignedWorkRepository repo => repo.patrolRoutes,

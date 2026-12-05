@@ -15,6 +15,7 @@ import '../features/preventive/admin/admin_data.dart';
 import '../features/preventive/data/assigned_work_repository.dart';
 import '../features/preventive/data/preventive_alert_repository.dart';
 import '../features/preventive/presentation/screens/assigned_work_shell.dart';
+import '../features/workforce/worker_attendance_screen.dart';
 import '../features/workforce/worker_profile_repository.dart';
 import '../features/workforce/worker_leave_repository.dart';
 import '../features/workforce/worker_leave_screen.dart';
@@ -253,29 +254,33 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
         ),
         null => null,
       };
-      final workforceDetails = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (widget.leave case final repository?)
-            WorkerLeaveEntry(
+      final corrective = widget.corrective;
+      final workforceDetails = widget.leave == null && corrective == null
+          ? null
+          : WorkerLeaveEntry(
               workerId: account.id,
-              repository: repository,
+              repository: widget.leave,
               darkAppearance: _darkAppearance,
-            ),
-        ],
-      );
+              attendance: corrective == null
+                  ? null
+                  : WorkerAttendanceEntry(
+                      client: corrective.client,
+                      workerId: account.id,
+                      darkAppearance: _darkAppearance,
+                    ),
+            );
       final preventive = AssignedWorkShell(
         accounts: _accounts,
         darkAppearance: _darkAppearance,
         workerId: account.id,
         load: widget.loadAssignedWork,
         actions: widget.workActions,
+        corrective: widget.corrective,
         alerts: widget.alerts,
         workforceDetails: workforceDetails,
         loadWorkerProfile: widget.loadWorkerProfile,
         workerStatus: workerStatus,
       );
-      final corrective = widget.corrective;
       if (corrective == null) return preventive;
       return CampusWorkspace(
         accounts: _accounts,

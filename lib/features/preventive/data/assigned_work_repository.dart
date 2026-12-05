@@ -22,6 +22,24 @@ DateTime malaysiaToday() {
 
 bool isEvidenceVideo(String path) => path.endsWith('.mp4');
 
+typedef AssignedWorkEvidence = ({String path, int? checklistIndex});
+typedef FacilityCheck = ({
+  String path,
+  int position,
+  int? sequence,
+  DateTime? scannedAt,
+});
+
+List<FacilityCheck> facilityChecksFromRows(List<dynamic> rows) => [
+  for (final row in rows)
+    (
+      path: row['facility_path'] as String,
+      position: row['checkpoint_position'] as int,
+      sequence: row['sequence'] as int?,
+      scannedAt: DateTime.tryParse(row['scanned_at']?.toString() ?? ''),
+    ),
+];
+
 class AssignedWork {
   const AssignedWork({
     required this.id,
@@ -33,10 +51,11 @@ class AssignedWork {
     required this.checklist,
     this.status = AssignedWorkStatus.assigned,
     this.checkedItems = const {},
-    this.evidencePaths = const [],
+    this.evidence = const [],
     this.notes = '',
     this.feedback = '',
-    this.locationVerifiedAt,
+    this.startedAt,
+    this.submittedAt,
     this.requiresPatrolRoute = false,
   });
 
@@ -45,9 +64,10 @@ class AssignedWork {
   final List<String> locations, checklist;
   final AssignedWorkStatus status;
   final Set<int> checkedItems;
-  final List<String> evidencePaths;
+  final List<AssignedWorkEvidence> evidence;
   final String notes, feedback;
-  final DateTime? locationVerifiedAt;
+  final DateTime? startedAt;
+  final DateTime? submittedAt;
   final bool requiresPatrolRoute;
 
   AssignedWorkStatus get displayStatus {
@@ -60,7 +80,14 @@ class AssignedWork {
   }
 
   bool get hasCameraEvidence =>
-      evidencePaths.any((path) => path.split('/').last.startsWith('camera-'));
+      evidence.any((item) => item.path.split('/').last.startsWith('camera-'));
+
+  bool hasEvidenceFor(int index) =>
+      evidence.any((item) => item.checklistIndex == index);
+
+  bool isChecklistItemComplete(int index) =>
+      checkedItems.contains(index) &&
+      (status != AssignedWorkStatus.inProgress || hasEvidenceFor(index));
 }
 
 enum AssignedWorkStatus {
@@ -76,11 +103,25 @@ enum AssignedWorkStatus {
 
 abstract interface class AssignedWorkActions {
   Future<AssignedWork> loadOrder(String workerId, String orderId);
-  Future<void> start(String orderId);
+  Future<List<FacilityCheck>> facilityChecks(String orderId);
+  Future<List<FacilityCheck>> scanFacility(String orderId, String code);
+  Future<void> start(String orderId, CampusPosition position);
   Future<void> checkItem(String orderId, int index, bool checked);
-  Future<void> verifyLocation(String orderId, CampusPosition position);
-  Future<void> attachPhoto(String workerId, String orderId, Uint8List bytes);
-  Future<void> attachVideo(String workerId, String orderId, Uint8List bytes);
+  Future<void> attachPhoto(
+    String workerId,
+    String orderId,
+    Uint8List bytes, {
+    required int? checklistIndex,
+    String? replacesPath,
+  });
+  Future<void> removeEvidence(String workerId, String orderId, String path);
+  Future<void> attachVideo(
+    String workerId,
+    String orderId,
+    Uint8List bytes, {
+    required int? checklistIndex,
+    String? replacesPath,
+  });
   Future<void> submit(String orderId, String notes, CampusPosition position);
   Future<String> evidenceUrl(String path);
 }
@@ -90,8 +131,8 @@ class AssignedWorkRepository implements AssignedWorkActions {
   final SupabaseClient _client;
   PatrolRouteRepository get patrolRoutes => PatrolRouteRepository(_client);
   static const _fields = '''
-    id,title,instructions,checklist,scheduled_for,due_at,status,checked_items,worker_notes,review_note,location_verified_at,requires_patrol_route,
-    preventive_work_order_target(facility_path),preventive_work_evidence(path)
+    id,title,instructions,checklist,scheduled_for,due_at,status,checked_items,worker_notes,review_note,started_at,submitted_at,requires_patrol_route,
+    preventive_work_order_target(facility_path),preventive_work_evidence(path,checklist_item_index)
   ''';
   static const maxEvidenceBytes = 10485760;
   static const _bucket = 'preventive-work-evidence';
@@ -166,15 +207,23 @@ class AssignedWorkRepository implements AssignedWorkActions {
         (status) => status.value == row['status'],
       ),
       checkedItems: (row['checked_items'] as List).cast<int>().toSet(),
-      evidencePaths: (row['preventive_work_evidence'] as List)
-          .map((photo) => photo['path'] as String)
+      evidence: (row['preventive_work_evidence'] as List)
+          .map(
+            (item) => (
+              path: item['path'] as String,
+              checklistIndex: item['checklist_item_index'] as int?,
+            ),
+          )
           .toList(),
       notes: row['worker_notes'] as String,
       feedback: row['review_note'] as String,
       requiresPatrolRoute: row['requires_patrol_route'] == true,
-      locationVerifiedAt: row['location_verified_at'] == null
+      startedAt: row['started_at'] == null
           ? null
-          : DateTime.parse(row['location_verified_at'] as String),
+          : DateTime.parse(row['started_at'] as String),
+      submittedAt: row['submitted_at'] == null
+          ? null
+          : DateTime.parse(row['submitted_at'] as String),
     );
   }
 
@@ -193,15 +242,30 @@ class AssignedWorkRepository implements AssignedWorkActions {
   }
 
   @override
-  Future<void> start(String orderId) => _action(orderId, 'start');
+  Future<List<FacilityCheck>> facilityChecks(String orderId) async =>
+      facilityChecksFromRows(
+        await _client.rpc<List<dynamic>>(
+          'work_order_qr_checks',
+          params: {'target_order': orderId},
+        ),
+      );
+
+  @override
+  Future<List<FacilityCheck>> scanFacility(String orderId, String code) async =>
+      facilityChecksFromRows(
+        await _client.rpc<List<dynamic>>(
+          'scan_work_order_qr',
+          params: {'target_order': orderId, 'scanned_code': code},
+        ),
+      );
+
+  @override
+  Future<void> start(String orderId, CampusPosition position) =>
+      _campusAction(orderId, 'start', position);
 
   @override
   Future<void> checkItem(String orderId, int index, bool checked) =>
       _action(orderId, 'check', {'item_index': index, 'item_checked': checked});
-
-  @override
-  Future<void> verifyLocation(String orderId, CampusPosition position) =>
-      _campusAction(orderId, 'verify', position);
 
   @override
   Future<void> submit(String orderId, String notes, CampusPosition position) =>
@@ -235,18 +299,64 @@ class AssignedWorkRepository implements AssignedWorkActions {
       _client.storage.from(_bucket).createSignedUrl(path, 300);
 
   @override
-  Future<void> attachPhoto(String workerId, String orderId, Uint8List bytes) =>
-      _attachEvidence(workerId, orderId, bytes, video: false);
+  Future<void> attachPhoto(
+    String workerId,
+    String orderId,
+    Uint8List bytes, {
+    required int? checklistIndex,
+    String? replacesPath,
+  }) => _attachEvidence(
+    workerId,
+    orderId,
+    bytes,
+    video: false,
+    checklistIndex: checklistIndex,
+    replacesPath: replacesPath,
+  );
 
   @override
-  Future<void> attachVideo(String workerId, String orderId, Uint8List bytes) =>
-      _attachEvidence(workerId, orderId, bytes, video: true);
+  Future<void> removeEvidence(
+    String workerId,
+    String orderId,
+    String path,
+  ) async {
+    _requireWorker(workerId);
+    await _action(orderId, 'remove_evidence', {'evidence_path': path});
+    await _discardDetachedFile(workerId, path);
+  }
+
+  Future<void> _discardDetachedFile(String workerId, String path) async {
+    if (_client.auth.currentUser?.id != workerId) return;
+    try {
+      await _client.storage.from(_bucket).remove([path]);
+    } on Exception {
+      // Storage protects files that are still attached to a work order.
+    }
+  }
+
+  @override
+  Future<void> attachVideo(
+    String workerId,
+    String orderId,
+    Uint8List bytes, {
+    required int? checklistIndex,
+    String? replacesPath,
+  }) => _attachEvidence(
+    workerId,
+    orderId,
+    bytes,
+    video: true,
+    checklistIndex: checklistIndex,
+    replacesPath: replacesPath,
+  );
 
   Future<void> _attachEvidence(
     String workerId,
     String orderId,
     Uint8List bytes, {
     required bool video,
+    required int? checklistIndex,
+    required String? replacesPath,
   }) async {
     _requireWorker(workerId);
     if (bytes.isEmpty || bytes.length > maxEvidenceBytes) {
@@ -271,14 +381,22 @@ class AssignedWorkRepository implements AssignedWorkActions {
     );
     try {
       _requireWorker(workerId);
-      await _action(orderId, 'attach', {'evidence_path': path});
+      await _action(
+        orderId,
+        replacesPath == null ? 'attach' : 'replace_evidence',
+        {
+          'evidence_path': path,
+          'item_index': checklistIndex,
+          // The replacement action uses this input for the previous file path.
+          'notes': ?replacesPath,
+        },
+      );
     } catch (_) {
-      try {
-        await storage.remove([path]);
-      } catch (_) {
-        // The server refuses to delete evidence already attached to an order.
-      }
+      await _discardDetachedFile(workerId, path);
       rethrow;
+    }
+    if (replacesPath != null) {
+      await _discardDetachedFile(workerId, replacesPath);
     }
   }
 }

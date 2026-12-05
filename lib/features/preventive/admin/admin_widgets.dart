@@ -780,20 +780,23 @@ Widget adminCheck(
   },
 );
 
-Future<DateTime?> pickAdminDate(BuildContext context, DateTime date) =>
-    showDatePicker(
-      context: context,
-      initialDate: date,
-      firstDate: DateTime(1900),
-      lastDate: DateTime(2200),
-      builder: (context, child) => Theme(
-        data: Theme.of(context).copyWith(
-          datePickerTheme: DatePickerTheme.of(context)
-              .copyWith(cancelButtonStyle: AdminCommandButton.pickerStyle),
-        ),
-        child: child!,
-      ),
-    );
+Future<DateTime?> pickAdminDate(
+  BuildContext context,
+  DateTime date, {
+  DateTime? lastDate,
+}) => showDatePicker(
+  context: context,
+  initialDate: date,
+  firstDate: DateTime(1900),
+  lastDate: lastDate ?? DateTime(2200),
+  builder: (context, child) => Theme(
+    data: Theme.of(context).copyWith(
+      datePickerTheme: DatePickerTheme.of(context)
+          .copyWith(cancelButtonStyle: AdminCommandButton.pickerStyle),
+    ),
+    child: child!,
+  ),
+);
 
 String fieldText(AdminRow values, String key) =>
     (values[key]?.toString() ?? '').trim();

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uni360/app/uni360_app.dart';
+import 'package:uni360/core/widgets/worker_calendar_dialog.dart';
 import 'package:uni360/features/preventive/data/assigned_work_repository.dart';
 import 'package:uni360/features/preventive/data/preventive_alert_repository.dart';
 import 'package:uni360/features/workforce/worker_leave_repository.dart';
@@ -239,6 +240,11 @@ void main() {
       await tester.tap(find.text('Start date'));
       await tester.pumpAndSettle();
       expect(find.text('Select start date'), findsOneWidget);
+      final calendar = find.byType(WorkerCalendarDialog);
+      expect(
+        tester.widget<WorkerCalendarDialog>(calendar).palette?.dark,
+        isTrue,
+      );
       expect(
         Theme.of(tester.element(find.text('Select start date'))).brightness,
         Brightness.dark,
@@ -262,10 +268,16 @@ void main() {
       await tester.tap(find.byTooltip(todayLabel));
       await tester.pumpAndSettle();
       expect(find.text('You are applying for 1 day of leave.'), findsOneWidget);
+      await tester.tap(find.byTooltip('Use light appearance'));
+      await tester.pumpAndSettle();
       await tester.ensureVisible(find.textContaining('Ends ·'));
       await tester.tap(find.textContaining('Ends ·'));
       await tester.pumpAndSettle();
       expect(find.text('Select end date'), findsOneWidget);
+      expect(
+        tester.widget<WorkerCalendarDialog>(calendar).palette?.dark,
+        isFalse,
+      );
       final tomorrow = DateTime(today.year, today.month, today.day + 1);
       if (tomorrow.month != today.month) {
         await tester.tap(find.byTooltip('Next month'));
@@ -277,6 +289,8 @@ void main() {
         find.text('You are applying for 2 days of leave.'),
         findsOneWidget,
       );
+      await tester.tap(find.byTooltip('Use dark appearance'));
+      await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField), 'Family event');
       await tester.ensureVisible(find.text('Submit request'));
       await tester.tap(find.text('Submit request'));

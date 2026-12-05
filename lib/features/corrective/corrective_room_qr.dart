@@ -31,19 +31,35 @@ void showCorrectiveRoomQr(
   ).toString();
   showDialog<void>(
     context: context,
-    builder: (_) => _RoomQrDialog(roomId, roomPath, link),
+    builder: (_) => _FacilityQrDialog(roomId, roomPath, link, reporting: true),
   );
 }
 
-class _RoomQrDialog extends StatefulWidget {
-  const _RoomQrDialog(this.roomId, this.roomPath, this.link);
+void showFacilityWorkQr(
+  BuildContext context, {
+  required String facilityId,
+  required String facilityPath,
+  required String code,
+}) => showDialog<void>(
+  context: context,
+  builder: (_) => _FacilityQrDialog(facilityId, facilityPath, code),
+);
+
+class _FacilityQrDialog extends StatefulWidget {
+  const _FacilityQrDialog(
+    this.roomId,
+    this.roomPath,
+    this.link, {
+    this.reporting = false,
+  });
   final String roomId, roomPath, link;
+  final bool reporting;
 
   @override
-  State<_RoomQrDialog> createState() => _RoomQrDialogState();
+  State<_FacilityQrDialog> createState() => _FacilityQrDialogState();
 }
 
-class _RoomQrDialogState extends State<_RoomQrDialog> {
+class _FacilityQrDialogState extends State<_FacilityQrDialog> {
   bool _exporting = false;
   String? _message;
 
@@ -69,7 +85,9 @@ class _RoomQrDialogState extends State<_RoomQrDialog> {
             mainAxisAlignment: pw.MainAxisAlignment.center,
             children: [
               pw.Text(
-                'Report a campus fault',
+                widget.reporting
+                    ? 'Report a campus fault'
+                    : 'Uni360 work verification',
                 style: pw.TextStyle(fontSize: 22),
               ),
               pw.SizedBox(height: 12),
@@ -84,14 +102,19 @@ class _RoomQrDialogState extends State<_RoomQrDialog> {
                   height: 180,
                 ),
               ),
-              pw.Text('Scan with your phone camera to open the report form.'),
+              pw.Text(
+                widget.reporting
+                    ? 'Scan with your phone camera to open the report form.'
+                    : 'Open your Uni360 work order and tap Scan facility QR.',
+              ),
             ],
           ),
         ),
       );
       final bytes = await pdf.save();
       if (mounted) {
-        downloadCorrectivePdf('uni360-room-${widget.roomId}-qr.pdf', bytes);
+        final type = widget.reporting ? 'room' : 'facility-work';
+        downloadCorrectivePdf('uni360-$type-${widget.roomId}-qr.pdf', bytes);
       }
     } catch (_) {
       if (mounted) {
@@ -104,7 +127,7 @@ class _RoomQrDialogState extends State<_RoomQrDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Room reporting QR'),
+    title: Text(widget.reporting ? 'Room reporting QR' : 'Facility work QR'),
     content: SingleChildScrollView(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -112,7 +135,7 @@ class _RoomQrDialogState extends State<_RoomQrDialog> {
           Text(widget.roomPath, textAlign: TextAlign.center),
           const SizedBox(height: 12),
           Semantics(
-            label: 'Reporting QR for ${widget.roomPath}',
+            label: 'QR code for ${widget.roomPath}',
             image: true,
             child: CustomPaint(
               size: const Size.square(192),
@@ -120,13 +143,17 @@ class _RoomQrDialogState extends State<_RoomQrDialog> {
             ),
           ),
           const SizedBox(height: 12),
-          SelectableText(widget.link),
-          if (const {
-            'localhost',
-            '127.0.0.1',
-            '::1',
-            '',
-          }.contains(Uri.parse(widget.link).host)) ...[
+          if (widget.reporting)
+            SelectableText(widget.link)
+          else
+            const Text('Scan from the Uni360 work order.'),
+          if (widget.reporting &&
+              const {
+                'localhost',
+                '127.0.0.1',
+                '::1',
+                '',
+              }.contains(Uri.parse(widget.link).host)) ...[
             const SizedBox(height: 12),
             const Text(
               'Use the deployed Uni360 address before printing QR codes for phones.',
@@ -141,11 +168,12 @@ class _RoomQrDialogState extends State<_RoomQrDialog> {
         onPressed: () => Navigator.of(context).pop(),
         child: const Text('Close'),
       ),
-      OutlinedButton.icon(
-        onPressed: _copy,
-        icon: const Icon(Icons.copy_outlined),
-        label: const Text('Copy link'),
-      ),
+      if (widget.reporting)
+        OutlinedButton.icon(
+          onPressed: _copy,
+          icon: const Icon(Icons.copy_outlined),
+          label: const Text('Copy link'),
+        ),
       if (kIsWeb)
         FilledButton.icon(
           onPressed: _exporting ? null : _download,

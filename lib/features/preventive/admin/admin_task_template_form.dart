@@ -3,6 +3,14 @@ import 'package:flutter/material.dart';
 import 'admin_data.dart';
 import 'admin_widgets.dart';
 
+const cleaningSpaceTypes = {
+  'room': 'Room',
+  'toilet': 'Toilet',
+  'corridor': 'Corridor',
+  'stairs': 'Stairs',
+  'lecture_hall': 'Lecture hall',
+};
+
 Future<void> showTaskTemplateDetails(
   BuildContext context,
   AdminRow template, {
@@ -117,6 +125,9 @@ Future<bool> showTaskTemplateForm(
 }) {
   final catalog = Map.of(categories);
   final drafts = <String, List<AdminChecklistStep>>{};
+  final spaces = (template?['cleaning_space_types'] as List? ?? [])
+      .cast<String>()
+      .toSet();
   if (existingCategory != null) {
     catalog.putIfAbsent(existingCategory, () => const []);
     drafts[existingCategory] = [
@@ -145,6 +156,8 @@ Future<bool> showTaskTemplateForm(
       'duration_minutes': template?['duration_minutes'],
       'required_job_role': template?['required_job_role'] ?? '',
       'instructions': template?['instructions'],
+      'cleaning_certification': template?['cleaning_certification'],
+      'cleaning_equipment': template?['cleaning_equipment'],
     },
     (values, refresh) {
       final category = fieldText(values, 'category');
@@ -209,6 +222,42 @@ Future<bool> showTaskTemplateForm(
           roleOptions,
           refresh,
         ),
+        if (category.toLowerCase().contains('clean') || spaces.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          const Text('Cleaning space types'),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final entry in cleaningSpaceTypes.entries)
+                FilterChip(
+                  label: Text(entry.value),
+                  selected: spaces.contains(entry.key),
+                  onSelected: (selected) {
+                    if (selected) {
+                      spaces.add(entry.key);
+                    } else {
+                      spaces.remove(entry.key);
+                    }
+                    refresh();
+                  },
+                ),
+            ],
+          ),
+          if (spaces.isNotEmpty) ...[
+            adminText(
+              values,
+              'cleaning_certification',
+              'Required certification (optional)',
+              max: 120,
+            ),
+            adminText(
+              values,
+              'cleaning_equipment',
+              'Shared equipment name (optional)',
+              max: 120,
+            ),
+          ],
+        ],
         AdminChecklistEditor(
           title: 'Checklist',
           steps: steps,
@@ -235,6 +284,14 @@ Future<bool> showTaskTemplateForm(
         'checklist': [for (final step in drafts[category]!) step.text.trim()],
         'required_job_role': optionalField(values, 'required_job_role'),
         'duration_minutes': int.parse(fieldText(values, 'duration_minutes')),
+        if (spaces.isNotEmpty || template?['cleaning_space_types'] != null) ...{
+          'cleaning_space_types': spaces.toList(),
+          'cleaning_certification': optionalField(
+            values,
+            'cleaning_certification',
+          ),
+          'cleaning_equipment': optionalField(values, 'cleaning_equipment'),
+        },
       }, id: template?['id'] as String?);
     },
     action: template == null ? 'Create task checklist' : 'Save changes',

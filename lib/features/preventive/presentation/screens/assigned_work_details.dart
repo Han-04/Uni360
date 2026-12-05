@@ -9,14 +9,20 @@ import '../../../../core/theme/neomorphic_theme.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../core/widgets/common.dart';
 import '../../../../shared/account/account_controller.dart';
+import '../../../corrective/corrective_mobile.dart' show CorrectiveJobScreen;
+import '../../../corrective/corrective_repository.dart';
+import '../../../corrective/corrective_widgets.dart' show correctivePage;
+import '../../../corrective/incident_report_screen.dart';
 import '../../data/assigned_work_repository.dart';
 import '../../data/campus_position.dart';
 import '../../data/patrol_recorder.dart';
 import '../../data/patrol_route.dart';
+import '../widgets/assigned_work_status_badge.dart';
 import 'work_evidence_camera.dart';
 import 'work_evidence_preview.dart';
 import 'work_evidence_video_review.dart';
-import 'worker_location_verification.dart';
+import 'work_order_result.dart';
+import 'work_order_facility_checks.dart';
 
 String assignedWorkTime(AssignedWork order) {
   final end = sameDay(order.starts, order.ends)
@@ -31,10 +37,12 @@ class AssignedWorkDetails extends StatefulWidget {
     required this.initial,
     required this.workerId,
     this.actions,
+    this.corrective,
     this.accounts,
     this.darkAppearance,
     this.patrolRoutes,
     this.readPosition = readCampusPosition,
+    this.openFacilityScanner,
   });
 
   final AssignedWork initial;
@@ -42,8 +50,10 @@ class AssignedWorkDetails extends StatefulWidget {
   final AssignedWorkActions? actions;
   final AccountController? accounts;
   final ValueNotifier<bool>? darkAppearance;
+  final CorrectiveRepository? corrective;
   final PatrolRouteRepository? patrolRoutes;
   final Future<CampusPosition> Function() readPosition;
+  final Future<String?> Function(BuildContext)? openFacilityScanner;
 
   @override
   State<AssignedWorkDetails> createState() => _AssignedWorkDetailsState();
@@ -53,7 +63,7 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
   late AssignedWork _order = widget.initial;
   late final _notes = TextEditingController(text: widget.initial.notes);
   bool _busy = false;
-  bool _verifyAgain = false;
+  final _missingEvidence = <int>{};
   String? _error;
   bool get _editing =>
       !_busy &&
@@ -61,6 +71,14 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
       _order.displayStatus == AssignedWorkStatus.inProgress;
   Timer? _dayRefresh;
   PatrolRecorder? _patrol;
+  late Future<List<FacilityCheck>>? _facilityChecks = _loadFacilityChecks();
+
+  Future<List<FacilityCheck>>? _loadFacilityChecks() =>
+      widget.actions?.facilityChecks(_order.id);
+
+  void _refreshFacilityChecks() => setState(() {
+    _facilityChecks = _loadFacilityChecks();
+  });
 
   @override
   void initState() {
@@ -106,163 +124,234 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
     if (widget.accounts?.account?.id != widget.workerId) _patrol?.pause();
   }
 
-  Future<void> _startTask() => _change((actions) async {
-    await actions.start(_order.id);
-    if (mounted &&
-        (widget.accounts == null ||
-            widget.accounts!.account?.id == widget.workerId)) {
-      await _patrol?.start();
-    }
-  });
+  Future<void> _startTask(
+    BuildContext context,
+    NeomorphicPalette palette,
+  ) async {
+    CampusPosition? position;
+    String? failure;
+    final started = await _change((actions) async {
+      final fix = await widget.readPosition();
+      if (!mounted) return;
+      position = fix;
+      await actions.start(_order.id, fix);
+      if (mounted &&
+          (widget.accounts == null ||
+              widget.accounts!.account?.id == widget.workerId)) {
+        await _patrol?.start();
+      }
+    }, onFailure: (message) => failure = message);
+    if (!mounted || !context.mounted || (!started && failure == null)) return;
+    final stamp = _order.startedAt;
+    await showDialog<void>(
+      context: context,
+      builder: (_) => WorkOrderResult(
+        palette: palette,
+        title: started ? 'Task Started' : 'Could not start task',
+        position: started ? null : position,
+        recordedAt: started && stamp != null ? malaysiaTime(stamp) : null,
+        error: failure,
+      ),
+    );
+  }
 
-  Future<void> _change(
+  Future<bool> _change(
     Future<void> Function(AssignedWorkActions) action, {
-    bool checksLocation = false,
+    ValueChanged<String>? onFailure,
   }) async {
     final actions = widget.actions;
-    if (actions == null || _busy) return;
+    if (actions == null || _busy) return false;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
       await action(actions);
+      if (!mounted) return false;
       final order = await actions.loadOrder(widget.workerId, _order.id);
-      if (mounted) {
-        setState(() {
-          _order = order;
-          if (checksLocation) _verifyAgain = false;
-        });
+      if (!mounted) return false;
+      setState(() {
+        _order = order;
+        _missingEvidence.removeWhere(order.hasEvidenceFor);
+      });
+      return true;
+    } catch (error) {
+      if (!mounted) return false;
+      final message = switch (error) {
+        PostgrestException(code: '42501' || '23514', :final message) => message,
+        FormatException(:final message) => message,
+        _ => 'Could not finish the request. Refresh and try again.',
+      };
+      if (onFailure != null) {
+        onFailure(message);
+      } else {
+        setState(() => _error = message);
       }
-    } on PostgrestException catch (error) {
-      if (mounted) {
-        setState(() {
-          if (checksLocation) _verifyAgain = true;
-          _error = ['42501', '23514'].contains(error.code)
-              ? error.message
-              : 'Could not save the work order. Refresh and try again.';
-        });
-      }
-    } on FormatException catch (error) {
-      if (mounted) {
-        setState(() {
-          if (checksLocation) _verifyAgain = true;
-          _error = error.message;
-        });
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(() {
-          if (checksLocation) _verifyAgain = true;
-          _error = 'Could not finish the request. Refresh and try again.';
-        });
-      }
+      return false;
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _verifyLocation(BuildContext context) =>
-      _change((actions) async {
-        final orderId = _order.id;
-        Future<void>? verification;
-        _verifyAgain = true;
-        await Navigator.of(context).push<void>(
-          MaterialPageRoute(
-            builder: (_) => WorkerLocationVerification(
-              readPosition: widget.readPosition,
-              verifyPosition: (position) =>
-                  verification = actions.verifyLocation(orderId, position),
-              darkAppearance: widget.darkAppearance,
-            ),
-          ),
-        );
-        // The worker can close the map while the last server check is still pending.
-        try {
-          if (verification case final request?) {
-            await request;
-            _verifyAgain = false;
-          }
-        } on Exception {
-          // The map displays the verification error and allows another attempt.
+  Future<void> _checkItem(int index, bool checked) async {
+    if (checked && !_order.hasEvidenceFor(index)) {
+      setState(() => _missingEvidence.add(index));
+      return;
+    }
+    await _change(
+      (actions) => actions.checkItem(_order.id, index, checked),
+      onFailure: (message) => setState(() {
+        if (message == 'Please provide the evidence.') {
+          _missingEvidence.add(index);
+        } else {
+          _error = message;
         }
-      });
+      }),
+    );
+  }
 
-  Future<void> _captureEvidence(BuildContext context, {required bool video}) =>
-      _change((actions) async {
-        final navigator = Navigator.of(context);
-        final theme = InheritedTheme.capture(
-          from: context,
-          to: navigator.context,
-        );
-        while (mounted && navigator.mounted) {
-          final camera = MaterialPageRoute<File>(
+  Future<void> _captureEvidence(
+    BuildContext context,
+    int? checklistIndex, {
+    required bool video,
+    String? replacesPath,
+  }) => _change((actions) async {
+    final navigator = Navigator.of(context);
+    final theme = InheritedTheme.capture(from: context, to: navigator.context);
+    while (mounted && navigator.mounted) {
+      final camera = MaterialPageRoute<File>(
+        builder: (_) => theme.wrap(
+          WorkEvidenceCamera(
+            darkAppearance: widget.darkAppearance,
+            recordVideo: video,
+          ),
+        ),
+      );
+      final evidence = await navigator.push(camera);
+      if (evidence == null) return;
+      try {
+        await camera.completed;
+        if (!mounted || !navigator.mounted) return;
+        if (video) {
+          final preview = MaterialPageRoute<EvidenceVideoChoice>(
             builder: (_) => theme.wrap(
-              WorkEvidenceCamera(
+              WorkEvidenceVideoReview(
+                recording: evidence,
                 darkAppearance: widget.darkAppearance,
-                recordVideo: video,
               ),
             ),
           );
-          final evidence = await navigator.push(camera);
-          if (evidence == null) return;
-          try {
-            await camera.completed;
-            if (!mounted || !navigator.mounted) return;
-            if (video) {
-              final preview = MaterialPageRoute<EvidenceVideoChoice>(
-                builder: (_) => theme.wrap(
-                  WorkEvidenceVideoReview(
-                    recording: evidence,
-                    darkAppearance: widget.darkAppearance,
-                  ),
-                ),
-              );
-              final choice = await navigator.push(preview);
-              await preview.completed;
-              if (choice == EvidenceVideoChoice.retake) continue;
-              if (choice != EvidenceVideoChoice.upload || !mounted) return;
-            }
-            final bytes = await evidence.readAsBytes();
-            if (!mounted) return;
-            final attach = video ? actions.attachVideo : actions.attachPhoto;
-            await attach(widget.workerId, _order.id, bytes);
-            return;
-          } finally {
-            await discardCapturedEvidence(evidence);
-          }
+          final choice = await navigator.push(preview);
+          await preview.completed;
+          if (choice == EvidenceVideoChoice.retake) continue;
+          if (choice != EvidenceVideoChoice.upload || !mounted) return;
         }
-      });
+        final bytes = await evidence.readAsBytes();
+        if (!mounted) return;
+        final attach = video ? actions.attachVideo : actions.attachPhoto;
+        await attach(
+          widget.workerId,
+          _order.id,
+          bytes,
+          checklistIndex: checklistIndex,
+          replacesPath: replacesPath,
+        );
+        return;
+      } finally {
+        await discardCapturedEvidence(evidence);
+      }
+    }
+  });
 
-  Future<void> _submit(BuildContext context) async {
-    final accepted = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Submit for approval?'),
-        content: const Text(
-          'Uni360 will check your location again before sending the checklist and evidence to your administrator.',
+  Future<bool?> _confirmWorkOrderAction(
+    BuildContext context,
+    NeomorphicPalette palette, {
+    required String title,
+    required String message,
+    required String confirmLabel,
+    required IconData icon,
+    required IconData confirmIcon,
+  }) => showDialog<bool>(
+    context: context,
+    builder: (context) => Dialog(
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      insetPadding: const EdgeInsets.all(24),
+      constraints: const BoxConstraints(maxWidth: 360),
+      child: NeomorphicPanel(
+        palette: palette,
+        prominent: true,
+        padding: const EdgeInsets.all(22),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: NeomorphicIconTile(icon),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                title,
+                style: Theme.of(context).textTheme.titleLarge
+                    ?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                message,
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(color: palette.muted),
+              ),
+              const SizedBox(height: 20),
+              NeomorphicPrimaryButton(
+                onPressed: () => Navigator.pop(context, true),
+                label: confirmLabel,
+                icon: confirmIcon,
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton(
+                onPressed: () => Navigator.pop(context, false),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: palette.link,
+                  side: BorderSide(color: palette.muted.withValues(alpha: .45)),
+                  shape: const StadiumBorder(),
+                ),
+                child: const Text('Cancel'),
+              ),
+            ],
+          ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Submit'),
-          ),
-        ],
+      ),
+    ),
+  );
+
+  Future<void> _submit(BuildContext context, NeomorphicPalette palette) async {
+    final accepted = await _confirmWorkOrderAction(
+      context,
+      palette,
+      title: 'Submit for approval?',
+      message: 'Uni360 will check your location again before sending the checklist and evidence to your administrator.',
+      confirmLabel: 'Submit',
+      icon: Icons.fact_check_outlined,
+      confirmIcon: Icons.send_rounded,
+    );
+    if (accepted != true || !mounted || !context.mounted) return;
+    final submitted = await _change((actions) async {
+      final fix = await widget.readPosition();
+      if (!mounted) return;
+      await actions.submit(_order.id, _notes.text, fix);
+    });
+    if (!submitted || !mounted || !context.mounted) return;
+    final stamp = _order.submittedAt;
+    await showDialog<void>(
+      context: context,
+      builder: (_) => WorkOrderResult(
+        palette: palette,
+        title: 'Task Submitted for Approval',
+        recordedAt: stamp == null ? null : malaysiaTime(stamp),
       ),
     );
-    if (accepted == true && mounted) {
-      await _change((actions) async {
-        await actions.submit(
-          _order.id,
-          _notes.text,
-          await widget.readPosition(),
-        );
-      }, checksLocation: true);
-    }
   }
 
   void _viewEvidence(BuildContext context, String path, int number) {
@@ -285,6 +374,113 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
     );
   }
 
+  Future<void> _reportIncident(
+    BuildContext context,
+    CorrectiveRepository repository,
+  ) async {
+    final navigator = Navigator.of(context);
+    final theme = Theme.of(context);
+    final result = await navigator.push(
+      correctivePage<IncidentReportResult>(
+        context,
+        builder: (_) => IncidentReportScreen(repository),
+      ),
+    );
+    if (!mounted || !context.mounted || result?.openDetails != true) return;
+    final account = widget.accounts?.account;
+    if (account == null || account.id != widget.workerId) return;
+    await navigator.push(
+      correctivePage<void>(
+        context,
+        theme: theme,
+        builder: (_) => CorrectiveJobScreen(
+          repository: repository,
+          account: account,
+          id: result!.id,
+        ),
+      ),
+    );
+  }
+
+  Widget _evidenceTile(
+    BuildContext context,
+    NeomorphicPalette palette,
+    AssignedWorkEvidence evidence,
+    int number,
+  ) {
+    final path = evidence.path;
+    final video = isEvidenceVideo(path);
+    final kind = video ? 'video' : 'photo';
+    final canManage =
+        _order.displayStatus == AssignedWorkStatus.inProgress &&
+        widget.actions != null &&
+        path.startsWith('${widget.workerId}/${_order.id}/');
+    return ListTile(
+      dense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+      leading: Icon(
+        video ? Icons.videocam_outlined : Icons.image_outlined,
+        color: palette.link,
+      ),
+      title: Text('${video ? 'Video' : 'Photo'} $number'),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (canManage && supportsCampusCapture)
+            IconButton(
+              tooltip: 'Replace $kind $number',
+              icon: const Icon(Icons.swap_horiz_rounded),
+              color: palette.link,
+              onPressed: _editing
+                  ? () => _captureEvidence(
+                      context,
+                      evidence.checklistIndex,
+                      video: video,
+                      replacesPath: path,
+                    )
+                  : null,
+            ),
+          if (canManage)
+            IconButton(
+              tooltip: 'Remove $kind $number',
+              icon: const Icon(Icons.delete_outline),
+              color: Theme.of(context).colorScheme.error,
+              onPressed: _editing
+                  ? () => _removeEvidence(context, palette, path, kind, number)
+                  : null,
+            ),
+          Icon(Icons.chevron_right, color: palette.link),
+        ],
+      ),
+      onTap: widget.actions == null
+          ? null
+          : () => _viewEvidence(context, path, number),
+    );
+  }
+
+  Future<void> _removeEvidence(
+    BuildContext context,
+    NeomorphicPalette palette,
+    String path,
+    String kind,
+    int number,
+  ) async {
+    final confirmed = await _confirmWorkOrderAction(
+      context,
+      palette,
+      title: 'Remove $kind $number?',
+      message:
+          'You can ${kind == 'photo' ? 'take' : 'record'} a replacement $kind before submitting.',
+      confirmLabel: 'Remove $kind',
+      icon: Icons.delete_outline,
+      confirmIcon: Icons.delete_rounded,
+    );
+    if (confirmed != true || !mounted || !_editing) return;
+    await _change(
+      (actions) => actions.removeEvidence(widget.workerId, _order.id, path),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final page = NeomorphicPage(
@@ -295,25 +491,42 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
           IconButton(
             tooltip: 'Refresh work order',
             icon: const Icon(Icons.refresh),
-            onPressed: _busy ? null : () => _change((_) async {}),
+            onPressed: _busy
+                ? null
+                : () {
+                    _refreshFacilityChecks();
+                    _change((_) async {});
+                  },
           ),
       ],
-      builder: _details,
+      builder: (context, palette) => FutureBuilder<List<FacilityCheck>>(
+        future: _facilityChecks,
+        builder: (context, checks) => _details(context, palette, checks),
+      ),
     );
     final patrol = _patrol;
     if (patrol == null) return page;
     return PopScope(canPop: !patrol.recording && !patrol.busy, child: page);
   }
 
-  Widget _details(BuildContext context, NeomorphicPalette palette) {
+  Widget _details(
+    BuildContext context,
+    NeomorphicPalette palette,
+    AsyncSnapshot<List<FacilityCheck>> checks,
+  ) {
     final inProgress = _order.displayStatus == AssignedWorkStatus.inProgress;
-    final verified = _order.locationVerifiedAt != null && !_verifyAgain;
+    final assigned = _order.displayStatus == AssignedWorkStatus.assigned;
     final phoneApp = supportsCampusCapture;
     final canUseMobileActions = _editing && phoneApp;
+    final qrVerified =
+        checks.connectionState == ConnectionState.done &&
+        (checks.data?.every((check) => check.scannedAt != null) ?? false);
     final canSubmit =
         canUseMobileActions &&
-        verified &&
-        _order.checkedItems.length == _order.checklist.length &&
+        qrVerified &&
+        _order.checklist.indexed.every(
+          (entry) => _order.isChecklistItemComplete(entry.$1),
+        ) &&
         _order.hasCameraEvidence &&
         (!_order.requiresPatrolRoute || _patrol?.saved == true);
     return ListView(
@@ -360,44 +573,54 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
           const SectionHeading('GPS route'),
           _patrolControls(phoneApp, palette),
         ],
-        if (inProgress || _order.locationVerifiedAt != null) ...[
-          const SectionHeading('Location verification'),
-          NeomorphicPanel(
+        if (widget.actions case final actions?)
+          WorkOrderFacilityChecks(
+            order: _order,
+            actions: actions,
             palette: palette,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  verified ? 'Verified inside TAR UMT Kuala Lumpur campus' : 'Verify that you are inside TAR UMT Kuala Lumpur campus.',
-                ),
-                if (inProgress) ...[
-                  const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    onPressed: canUseMobileActions
-                        ? () => _verifyLocation(context)
-                        : null,
-                    icon: const Icon(Icons.my_location),
-                    label: Text(verified ? 'Verify again' : 'Verify location'),
-                  ),
-                  if (!phoneApp)
-                    const Text(
-                      'GPS verification requires the Uni360 Android or iOS app.',
-                    ),
-                ],
-              ],
-            ),
+            canScan: canUseMobileActions,
+            checks: checks,
+            onRetry: _refreshFacilityChecks,
+            onScanned: (updated) => setState(() {
+              _facilityChecks = Future.value(updated);
+            }),
+            openScanner: widget.openFacilityScanner,
           ),
-        ],
-        if (_order.checklist.isNotEmpty) ...[
+        if (_order.checklist.isNotEmpty ||
+            inProgress ||
+            _order.evidence.isNotEmpty) ...[
           const SizedBox(height: 14),
           _WorkOrderChecklist(
             order: _order,
             palette: palette,
-            onChanged: _editing
-                ? (index, checked) => _change(
-                    (actions) => actions.checkItem(_order.id, index, checked),
-                  )
+            missingEvidence: _missingEvidence,
+            showCapture: widget.actions != null && (assigned || inProgress),
+            onCapture: canUseMobileActions
+                ? (index, {required video}) =>
+                      _captureEvidence(context, index, video: video)
                 : null,
+            evidenceTile: (evidence, number) =>
+                _evidenceTile(context, palette, evidence, number),
+            onChanged: _editing ? _checkItem : null,
+          ),
+          if (inProgress && !phoneApp) ...[
+            const SizedBox(height: 8),
+            const Text(
+              'Capture photos and videos in the Uni360 Android or iOS app.',
+            ),
+          ],
+        ],
+        if (widget.corrective case final repository?) ...[
+          const SizedBox(height: 12),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: OutlinedButton.icon(
+              onPressed: _busy
+                  ? null
+                  : () => _reportIncident(context, repository),
+              icon: const Icon(Icons.add),
+              label: const Text('Report'),
+            ),
           ),
         ],
         if (widget.actions != null &&
@@ -406,66 +629,18 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
           NeomorphicPrimaryButton(
             onPressed:
                 _busy ||
+                    !phoneApp ||
                     _patrol?.recording == true ||
                     (_order.requiresPatrolRoute &&
-                        (!phoneApp || _patrol == null || _patrol!.loading))
+                        (_patrol == null || _patrol!.loading))
                 ? null
-                : _startTask,
+                : () => _startTask(context, palette),
             label: _order.requiresPatrolRoute ? 'Start patrol' : 'Start task',
           ),
-          if (_order.requiresPatrolRoute && !phoneApp)
+          if (!phoneApp)
             const Text(
-              'Open this patrol in the Uni360 Android or iOS app to record the route.',
+              'Open Uni360 on Android or iOS to verify your location and start the task.',
             ),
-        ],
-        if (inProgress || _order.evidencePaths.isNotEmpty) ...[
-          const SectionHeading('Evidence'),
-          NeomorphicPanel(
-            palette: palette,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final (index, path) in _order.evidencePaths.indexed)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      isEvidenceVideo(path)
-                          ? Icons.videocam_outlined
-                          : Icons.image_outlined,
-                      color: palette.link,
-                    ),
-                    title: Text(
-                      '${isEvidenceVideo(path) ? 'Video' : 'Photo'} ${index + 1}',
-                    ),
-                    trailing: Icon(Icons.chevron_right, color: palette.link),
-                    onTap: widget.actions == null
-                        ? null
-                        : () => _viewEvidence(context, path, index + 1),
-                  ),
-                if (inProgress) ...[
-                  OutlinedButton.icon(
-                    onPressed: canUseMobileActions
-                        ? () => _captureEvidence(context, video: false)
-                        : null,
-                    icon: const Icon(Icons.photo_camera_outlined),
-                    label: const Text('Take photo'),
-                  ),
-                  const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    onPressed: canUseMobileActions
-                        ? () => _captureEvidence(context, video: true)
-                        : null,
-                    icon: const Icon(Icons.videocam_outlined),
-                    label: const Text('Record video'),
-                  ),
-                  if (!phoneApp)
-                    const Text(
-                      'Capture photos and videos in the Uni360 Android or iOS app.',
-                    ),
-                ],
-              ],
-            ),
-          ),
         ],
         if (inProgress) ...[
           const SizedBox(height: 16),
@@ -478,15 +653,25 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
           const SizedBox(height: 12),
           if (phoneApp && !canSubmit) ...[
             Text(
-              _order.requiresPatrolRoute && _patrol?.saved != true
+              checks.hasError
+                  ? 'Retry loading facility checks before submitting.'
+                  : checks.connectionState != ConnectionState.done
+                  ? 'Checking facility QR progress…'
+                  : !qrVerified
+                  ? _order.requiresPatrolRoute
+                        ? 'Scan every patrol checkpoint QR before submitting.'
+                        : 'Scan the required facility QR before submitting.'
+                  : _order.requiresPatrolRoute && _patrol?.saved != true
                   ? 'Finish and sync your GPS route before submitting.'
-                  : 'Before submitting, verify your campus location, complete the checklist and attach at least one photo or video.',
+                  : _order.checklist.isEmpty
+                  ? 'Attach a photo or video before submitting.'
+                  : 'Attach a photo or video to each checklist item and mark it complete.',
               style: TextStyle(color: palette.muted),
             ),
             const SizedBox(height: 12),
           ],
           NeomorphicPrimaryButton(
-            onPressed: canSubmit ? () => _submit(context) : null,
+            onPressed: canSubmit ? () => _submit(context, palette) : null,
             label: 'Submit for approval',
           ),
         ] else if (_order.notes.isNotEmpty) ...[
@@ -661,20 +846,34 @@ class _WorkOrderChecklist extends StatelessWidget {
     required this.order,
     required this.onChanged,
     required this.palette,
+    required this.showCapture,
+    required this.missingEvidence,
+    required this.onCapture,
+    required this.evidenceTile,
   });
 
   final AssignedWork order;
   final void Function(int index, bool checked)? onChanged;
   final NeomorphicPalette palette;
+  final bool showCapture;
+  final Set<int> missingEvidence;
+  final void Function(int? index, {required bool video})? onCapture;
+  final Widget Function(AssignedWorkEvidence evidence, int number) evidenceTile;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final total = order.checklist.length;
-    final completed = order.checkedItems
-        .where((index) => index >= 0 && index < total)
+    final completed = order.checklist.indexed
+        .where((entry) => order.isChecklistItemComplete(entry.$1))
         .length;
     final progress = '$completed/$total completed';
+    final attachments = <int?, List<(int, AssignedWorkEvidence)>>{};
+    for (final (position, evidence) in order.evidence.indexed) {
+      final index = evidence.checklistIndex;
+      final group = index != null && index >= 0 && index < total ? index : null;
+      (attachments[group] ??= []).add((position + 1, evidence));
+    }
     return NeomorphicPanel(
       palette: palette,
       padding: const EdgeInsets.all(14),
@@ -687,39 +886,75 @@ class _WorkOrderChecklist extends StatelessWidget {
               fontWeight: FontWeight.w800,
             ),
           ),
-          const SizedBox(height: 8),
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            spacing: 12,
-            children: [
-              Text('Progress', style: TextStyle(color: palette.muted)),
-              Text(
-                progress,
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
+          if (total > 0) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: 12,
+              children: [
+                Text('Progress', style: TextStyle(color: palette.muted)),
+                Text(
+                  progress,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
+            const SizedBox(height: 7),
+            LinearProgressIndicator(
+              value: completed / total,
+              semanticsLabel: 'Checklist progress',
+              minHeight: 6,
+              borderRadius: BorderRadius.circular(8),
+              backgroundColor: palette.muted.withValues(alpha: .26),
+              color: palette.link,
+            ),
+            const SizedBox(height: 14),
+            for (final (index, item) in order.checklist.indexed) ...[
+              if (index > 0) const SizedBox(height: 7),
+              _item(context, index, item, attachments[index] ?? const []),
             ],
-          ),
-          const SizedBox(height: 7),
-          LinearProgressIndicator(
-            value: completed / total,
-            semanticsLabel: 'Checklist progress',
-            minHeight: 6,
-            borderRadius: BorderRadius.circular(8),
-            backgroundColor: palette.muted.withValues(alpha: .26),
-            color: palette.link,
-          ),
-          const SizedBox(height: 14),
-          for (final (index, item) in order.checklist.indexed) ...[
-            if (index > 0) const SizedBox(height: 7),
-            _item(context, index, item),
+          ],
+          if (attachments.containsKey(null) || (total == 0 && showCapture)) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                const Expanded(child: Text('Task attachments')),
+                if (total == 0 && showCapture) ..._captureButtons(null),
+              ],
+            ),
+            for (final (number, evidence)
+                in attachments[null] ?? const <(int, AssignedWorkEvidence)>[])
+              evidenceTile(evidence, number),
           ],
         ],
       ),
     );
   }
 
-  Widget _item(BuildContext context, int index, String item) {
-    final checked = order.checkedItems.contains(index);
+  List<Widget> _captureButtons(int? index) => [
+    for (final (video, label, icon) in [
+      (false, 'Take photo', Icons.photo_camera_outlined),
+      (true, 'Record video', Icons.videocam_outlined),
+    ])
+      IconButton(
+        tooltip: index == null
+            ? label
+            : '$label for checklist item ${index + 1}',
+        icon: Icon(icon),
+        color: palette.link,
+        onPressed: onCapture == null
+            ? null
+            : () => onCapture!(index, video: video),
+      ),
+  ];
+
+  Widget _item(
+    BuildContext context,
+    int index,
+    String item,
+    List<(int, AssignedWorkEvidence)> attachments,
+  ) {
+    final checked = order.isChecklistItemComplete(index);
     return Material(
       color: checked
           ? Theme.of(context).colorScheme.secondaryContainer
@@ -729,67 +964,51 @@ class _WorkOrderChecklist extends StatelessWidget {
         side: BorderSide(color: palette.muted.withValues(alpha: .35)),
       ),
       clipBehavior: Clip.antiAlias,
-      child: CheckboxListTile(
-        contentPadding: const EdgeInsets.only(left: 2, right: 10),
-        controlAffinity: ListTileControlAffinity.leading,
-        dense: true,
-        activeColor: WorkerColors.blue,
-        checkColor: Colors.white,
-        title: Text(
-          item,
-          style: Theme.of(context).textTheme.bodyMedium
-              ?.copyWith(color: checked ? palette.muted : palette.ink),
-        ),
-        value: checked,
-        onChanged: onChanged == null
-            ? null
-            : (value) => onChanged!(index, value == true),
-      ),
-    );
-  }
-}
-
-class AssignedWorkStatusBadge extends StatelessWidget {
-  const AssignedWorkStatusBadge({super.key, required this.status});
-
-  final AssignedWorkStatus status;
-
-  @override
-  Widget build(BuildContext context) {
-    final (ink, background) = switch (status) {
-      AssignedWorkStatus.assigned => (WorkerColors.deepBlue, WorkerColors.tint),
-      AssignedWorkStatus.overdue => (
-        const Color(0xFF9C2525),
-        const Color(0xFFFFE4E4),
-      ),
-      AssignedWorkStatus.inProgress => (
-        const Color(0xFF825000),
-        const Color(0xFFFFEECF),
-      ),
-      AssignedWorkStatus.submitted => (
-        const Color(0xFF5936A9),
-        const Color(0xFFF1E9FF),
-      ),
-      AssignedWorkStatus.completed => (
-        const Color(0xFF146345),
-        const Color(0xFFDDF6E9),
-      ),
-    };
-    return DecoratedBox(
-      decoration: ShapeDecoration(
-        color: background,
-        shape: const StadiumBorder(),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        child: Text(
-          status.label,
-          style: TextStyle(
-            color: ink,
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: CheckboxListTile(
+                  contentPadding: const EdgeInsets.only(left: 2, right: 10),
+                  controlAffinity: ListTileControlAffinity.leading,
+                  dense: true,
+                  activeColor: WorkerColors.blue,
+                  checkColor: Colors.white,
+                  title: Text(
+                    item,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: checked ? palette.muted : palette.ink,
+                    ),
+                  ),
+                  value: checked,
+                  onChanged: onChanged == null
+                      ? null
+                      : (value) => onChanged!(index, value == true),
+                ),
+              ),
+              if (showCapture) ..._captureButtons(index),
+            ],
           ),
-        ),
+          if (missingEvidence.contains(index))
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(12, 0, 12, 9),
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    'Please provide the evidence.',
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          for (final (number, evidence) in attachments)
+            evidenceTile(evidence, number),
+        ],
       ),
     );
   }

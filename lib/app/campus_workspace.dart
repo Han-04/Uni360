@@ -10,7 +10,6 @@ import '../features/corrective/corrective_mobile.dart';
 import '../features/corrective/corrective_repository.dart';
 import '../features/corrective/corrective_widgets.dart';
 import '../features/workforce/worker_profile_repository.dart';
-import '../features/workforce/staff_attendance_screen.dart';
 import '../shared/account/account.dart';
 import '../shared/account/account_controller.dart';
 import '../shared/account/presentation/account_profile_screen.dart';
@@ -183,17 +182,6 @@ class _CampusWorkspaceState extends State<CampusWorkspace> {
           ],
         ),
         actions: [
-          if (_worker)
-            IconButton(
-              tooltip: 'Attendance',
-              icon: const Icon(Icons.punch_clock_outlined),
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) =>
-                      StaffAttendanceScreen(widget.corrective.client),
-                ),
-              ),
-            ),
           if (palette != null)
             NeomorphicAppearanceButton(
               darkAppearance: widget.darkAppearance!,

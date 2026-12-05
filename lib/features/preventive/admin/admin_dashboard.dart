@@ -13,6 +13,7 @@ import '../../workforce/staff_attendance_screen.dart';
 import 'admin_accounts.dart';
 import 'admin_approvals.dart';
 import 'admin_catalog.dart';
+import 'admin_cleaning_optimizer.dart';
 import 'admin_data.dart';
 import 'admin_leave_requests.dart';
 import 'admin_overview.dart';
@@ -322,7 +323,8 @@ enum _AdminSection {
   accounts('Account management', Icons.manage_accounts_outlined),
   workforce('Workforce management', Icons.groups_outlined),
   facilities('Facilities', Icons.apartment_outlined),
-  scheduling('Schedule Task', Icons.event_available_outlined),
+  scheduling('Task Template', Icons.fact_check_outlined),
+  autoSchedule('Auto Schedule Task', Icons.event_available_outlined),
   approvals('Task approvals', Icons.fact_check_outlined),
   leave('Leave requests', Icons.event_busy_outlined),
   overdue('Overdue tasks', Icons.warning_amber_rounded);
@@ -380,7 +382,7 @@ class _WorkspaceState extends State<_Workspace> {
     switch (destination) {
       case AdminOverviewDestination.scheduledToday:
       case AdminOverviewDestination.coverage:
-        select(_AdminSection.scheduling, schedule: destination);
+        select(_AdminSection.autoSchedule, schedule: destination);
       case AdminOverviewDestination.overdue:
         select(_AdminSection.overdue);
       case AdminOverviewDestination.approvals:
@@ -528,7 +530,7 @@ class _WorkspaceState extends State<_Workspace> {
             data: data,
             padding: padding,
           ),
-          _AdminSection.scheduling when overviewSchedule != null => Column(
+          _AdminSection.autoSchedule when overviewSchedule != null => Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               TextButton.icon(
@@ -550,6 +552,7 @@ class _WorkspaceState extends State<_Workspace> {
             ],
           ),
           _AdminSection.scheduling => AdminTaskTemplates(data: data),
+          _AdminSection.autoSchedule => AdminCleaningOptimizer(data: data),
           _AdminSection.approvals => AdminApprovals(data: data),
           _AdminSection.leave => AdminLeaveRequests(data: data),
           _AdminSection.overdue => AdminOverdueTasks(data: data),

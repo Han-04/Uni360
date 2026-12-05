@@ -1,0 +1,84 @@
+import unittest
+
+from optimizer import optimize
+
+
+def job(index, *, duration=45, earliest=480, cutoff=1020, level="L1", building="D", equipment=None):
+    return dict(id=str(index), title=f"Cleaning {index}", path=f"Space {index}",
+                facility_id=str(index), building_id=building, level_id=level,
+                earliest=earliest, cutoff=cutoff, duration=duration, equipment=equipment,
+                eligible=["a", "b"])
+
+
+def fixture(tasks):
+    return dict(revision="fixture", now_minute=0, tasks=tasks, space_busy=[], equipment_busy=[],
+                equipment={}, workers=[
+                    dict(id=worker, name=worker, capacity=480, availability=[[480, 1020]], busy=[])
+                    for worker in ("a", "b")
+                ])
+
+def combined_daily_snapshot():
+    return fixture([
+        {**job(1), "title": "Toilet Cleaning", "facility_id": "toilet"},
+        {**job(2, duration=10), "title": "Sweep floor", "facility_id": "stairs"},
+        {**job(3, duration=10), "title": "Mop floor", "facility_id": "stairs"},
+    ])
+
+def twice_daily_snapshot():
+    return fixture([
+        {**job(1, earliest=540, cutoff=840), "title": "Toilet Cleaning", "facility_id": "toilet"},
+        {**job(2, earliest=840), "title": "Toilet Cleaning", "facility_id": "toilet"},
+        {**job(3, duration=10), "title": "Sweep floor", "facility_id": "stairs"},
+        {**job(4, duration=10, earliest=495), "title": "Mop floor", "facility_id": "stairs"},
+    ])
+
+
+class CleaningRoutes(unittest.TestCase):
+    def test_two_daily_toilet_occurrences_survive_one_draft(self):
+        assignments = optimize(twice_daily_snapshot())["assignments"]
+        self.assertEqual(4, len(assignments))
+        toilet = [item for item in assignments if item["title"] == "Toilet Cleaning"]
+        self.assertEqual([540, 840], [item["starts"] for item in toilet])
+
+    def test_daily_toilet_sweep_and_mop_can_share_one_cleaner(self):
+        assignments = optimize(combined_daily_snapshot())["assignments"]
+        self.assertEqual({"Toilet Cleaning", "Sweep floor", "Mop floor"}, {a["title"] for a in assignments})
+        self.assertEqual(1, len({a["worker_id"] for a in assignments}))
+        self.assertEqual(70, assignments[-1]["ends"] - assignments[0]["starts"])
+        by_title = {assignment["title"]: assignment for assignment in assignments}
+        self.assertLessEqual(by_title["Sweep floor"]["ends"], by_title["Mop floor"]["starts"])
+
+    def test_four_same_level_toilets_stay_with_one_cleaner(self):
+        result = optimize(fixture([job(i) for i in range(4)]))
+        assignments = result["assignments"]
+        self.assertEqual([], result["unassigned"])
+        self.assertEqual(1, len({a["worker_id"] for a in assignments}))
+        self.assertEqual([0, 5, 5, 5], [a["travel"] for a in assignments])
+        self.assertEqual(195, assignments[-1]["ends"] - assignments[0]["starts"])
+
+    def test_work_and_travel_respect_lunch_and_capacity(self):
+        snapshot = fixture([job(1, duration=230), job(2, duration=240, level="L2"),
+                            job(3, duration=10, building="K")])
+        result = optimize(snapshot)
+        self.assertEqual([], result["unassigned"])
+        self.assertEqual(2, len({a["worker_id"] for a in result["assignments"]}))
+        for row in result["assignments"]:
+            self.assertTrue(row["ends"] <= 720 or row["starts"] >= 780)
+
+    def test_one_machine_cannot_be_booked_twice(self):
+        snapshot = fixture([job(1, duration=10, earliest=480, cutoff=490, equipment="scrubber"),
+                            job(2, duration=10, earliest=480, cutoff=490, equipment="scrubber")])
+        snapshot["equipment"] = {"scrubber": 1}
+        result = optimize(snapshot)
+        self.assertEqual(1, len(result["assignments"]))
+        self.assertEqual(1, len(result["unassigned"]))
+
+    def test_cleaning_jobs_cannot_overlap_at_the_same_space(self):
+        snapshot = fixture([job(1, duration=10, earliest=480, cutoff=490),
+                            {**job(2, duration=10, earliest=480, cutoff=490), "facility_id": "1"}])
+        result = optimize(snapshot)
+        self.assertEqual(1, len(result["assignments"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

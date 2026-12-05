@@ -9,6 +9,7 @@ import 'package:uni360/app/uni360_app.dart';
 import 'package:uni360/core/widgets/worker_calendar_dialog.dart';
 import 'package:uni360/features/preventive/admin/admin_approvals.dart';
 import 'package:uni360/features/preventive/admin/admin_catalog.dart';
+import 'package:uni360/features/preventive/admin/admin_daily_cleaning_schedule.dart';
 import 'package:uni360/features/preventive/admin/admin_data.dart';
 import 'package:uni360/features/preventive/admin/admin_day_timetable.dart';
 import 'package:uni360/features/preventive/admin/admin_overview_chart.dart';
@@ -16,6 +17,8 @@ import 'package:uni360/features/preventive/admin/admin_schedule_review.dart';
 import 'package:uni360/features/preventive/admin/admin_scheduling.dart';
 import 'package:uni360/features/preventive/admin/admin_widgets.dart';
 import 'package:uni360/features/preventive/admin/pointer_hover_fill.dart';
+import 'package:uni360/features/preventive/presentation/widgets/assigned_work_status_badge.dart';
+import 'package:uni360/features/preventive/presentation/widgets/campus_map.dart';
 import 'package:uni360/shared/account/account.dart';
 import 'package:uni360/shared/account/presentation/profile_avatar.dart';
 
@@ -451,6 +454,60 @@ class _TestAdministration extends AdminData {
   );
 
   @override
+  Future<AdminRow> workerMonthlyPerformance(
+    String workerId,
+    DateTime month,
+  ) async => {
+    'score': 91,
+    'late': 1,
+    'absences': 0,
+    'late_clock_ins': 1,
+    'attitude_penalties': 1,
+    'penalties': [],
+  };
+
+  @override
+  Future<void> penalizeWorkSubmission(String id, String reason) async {
+    expect(id, 'submitted-cleaning');
+    expect(reason, 'Evidence shows a different room.');
+  }
+
+  @override
+  Future<String?> facilityWorkQr(String id) async {
+    expect(id, 'new-2');
+    return 'uni360-work:a91016f3-5be8-4e42-9144-956eef1958d7';
+  }
+
+  @override
+  Future<List<AdminRow>> workOrderQrChecks(String id) async => [
+    {
+      'position': 1,
+      'sequence': 1,
+      'facility_path': 'TARUMT Arena / Ground Floor / T001 - Toilet',
+      'scanned_at': '2026-11-17T11:42:16+08:00',
+    },
+  ];
+
+  @override
+  Future<List<AdminRow>> workOrderLocations(String id) async {
+    expect(id, 'submitted-cleaning');
+    return [
+      for (final (event, latitude, time) in [
+        ('start', 3.2162, '11:00'),
+        ('submit', 3.2163, '11:45'),
+      ])
+        {
+          'event': event,
+          'latitude': latitude,
+          'longitude': 101.7298,
+          'accuracy': 12,
+          'fix_at': '2026-11-17T$time:00+08:00',
+          'verified_at': '2026-11-17T$time:00+08:00',
+        },
+    ];
+  }
+
+  @override
   Future<List<AdminRow>> scheduledTasksOn(String title, DateTime date) async {
     expect(title, 'Toilet Cleaning');
     reviewDay = date;
@@ -514,11 +571,31 @@ class _WorkforceProfileFixture extends _TestAdministration {
     this.availability = const [],
     this.orders = const [],
     this.certifications = const [],
+    this.attendance = const {},
   });
 
   final List<AdminRow> availability;
   final List<AdminRow> orders;
   final List<AdminRow> certifications;
+  AdminRow attendance;
+  String? editedWorker;
+
+  @override
+  Future<AdminRow> workerAttendance(String workerId, DateTime date) async =>
+      attendance;
+
+  @override
+  Future<void> updateWorkerAttendance(
+    String workerId,
+    DateTime date, {
+    required String clockIn,
+    required String? clockOut,
+    required AdminRow original,
+  }) async {
+    expect(original, attendance);
+    editedWorker = workerId;
+    attendance = {'clock_in': clockIn, 'clock_out': clockOut};
+  }
 
   @override
   SupabaseQueryBuilder table(String name) => _FixtureQuery(switch (name) {
@@ -611,7 +688,275 @@ Future<void> _enterAdmin(
   await tester.pumpAndSettle();
 }
 
+class _BatchCleaningAdmin extends _TestAdministration {
+  static const defaults = [
+    ('mop', 'Mop floor', 'stairs', 'Block D / Level 1 / Stairs 1'),
+    ('sweep', 'Sweep floor', 'corridor', 'Block D / Level 1 / Corridor 1'),
+    ('toilet', 'Toilet Cleaning', 'toilet', 'Block D / Level 1 / Toilet 1'),
+  ];
+
+  AdminRow? savedSchedule;
+  AdminRow? publishedDraft;
+
+  @override
+  Future<List<AdminRow>> cleaningTemplates() async => [
+    for (final (id, title, type, _) in defaults)
+      {
+        'id': id,
+        'title': title,
+        'cleaning_space_types': [type],
+      },
+  ];
+
+  @override
+  Future<List<AdminRow>> cleaningBuildings() async => [
+    {'id': 'block-d', 'name': 'Block D'},
+  ];
+
+  @override
+  Future<ScheduleLocationPage> cleaningScheduleLocations({
+    required List<String> spaceTypes,
+    required String search,
+    required String building,
+    required int? page,
+  }) async => (
+    rows: [
+      for (final (id, _, type, path) in defaults)
+        if (spaceTypes.contains(type))
+          {'id': 'space-$id', 'path': path, 'building': 'Block D'},
+    ],
+    buildings: ['Block D'],
+    total: 1,
+  );
+
+  @override
+  Future<int> saveDailyCleaningSchedules(AdminRow request) async {
+    savedSchedule = request;
+    return adminRows(request['schedule_templates']).fold<int>(
+      0,
+      (count, row) =>
+          count +
+          (row['facility_ids'] as List).length *
+              (row['start_times'] as List).length,
+    );
+  }
+
+  @override
+  Future<AdminRow> generateCleaningDraft(AdminRow scope) async {
+    expect(scope['template_ids'], ['mop', 'sweep', 'toilet']);
+    expect(scope['building_ids'], ['block-d']);
+    return {
+      'revision': 'reviewed-fixture',
+      'optimal': true,
+      'assignments': [
+        for (final (index, (id, title, _, path)) in defaults.indexed)
+          {
+            'task_id': id,
+            'worker_id': 'cleaner',
+            'worker_name': 'Test Cleaner',
+            'title': title,
+            'path': path,
+            'starts': id == 'toilet' ? 540 : 480 + index * 15,
+            'ends': id == 'toilet' ? 585 : 490 + index * 15,
+            'travel': index == 0 ? 0 : 5,
+          },
+        {
+          'task_id': 'toilet-afternoon',
+          'worker_id': 'cleaner',
+          'worker_name': 'Test Cleaner',
+          'title': 'Toilet Cleaning',
+          'path': 'Block D / Level 1 / Toilet 1',
+          'starts': 840,
+          'ends': 885,
+          'travel': 0,
+        },
+      ],
+      'unassigned': [],
+    };
+  }
+
+  @override
+  Future<int> publishCleaningDraft(AdminRow request) async {
+    publishedDraft = request;
+    return adminRows(request['assignments']).length;
+  }
+}
+
+class _PagedDailyLocationsAdmin extends _BatchCleaningAdmin {
+  final requests = <(String, int?)>[];
+
+  @override
+  Future<ScheduleLocationPage> cleaningScheduleLocations({
+    required List<String> spaceTypes,
+    required String search,
+    required String building,
+    required int? page,
+  }) async {
+    requests.add((building, page));
+    final results = [
+      if (building != 'Block D')
+        {'id': 'k', 'path': 'Block K / Corridor 1', 'building': 'Block K'},
+      if (building != 'Block K')
+        for (var index = 1; index <= 51; index++)
+          {
+            'id': 'd-$index',
+            'path': 'Block D / Corridor $index',
+            'building': 'Block D',
+          },
+    ];
+    return (
+      rows: page == null ? results : results.skip(page * 50).take(50).toList(),
+      buildings: ['Block D', 'Block K'],
+      total: results.length,
+    );
+  }
+}
+
 void main() {
+  testWidgets(
+    'Daily location select all covers every matching page and keeps selections in other buildings',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final data = _PagedDailyLocationsAdmin();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: AdminDailyCleaningSchedule(
+                data: data,
+                templates: const [
+                  {
+                    'id': 'sweep',
+                    'title': 'Sweep floor',
+                    'cleaning_space_types': ['corridor'],
+                  },
+                ],
+                initialDate: adminToday(),
+                back: () {},
+                onSaved: (_, _, _) {},
+              ),
+            ),
+          ),
+        ),
+      );
+
+      Future<void> tap(Finder finder) async {
+        await tester.ensureVisible(finder);
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.widgetWithText(FilterChip, 'Sweep floor'));
+      await tap(find.widgetWithText(CheckboxListTile, 'Block K / Corridor 1'));
+      await tap(find.byType(DropdownButton<String>));
+      await tap(find.text('Block D').last);
+      final all = find.widgetWithText(
+        CheckboxListTile,
+        'Select all matching locations',
+      );
+      expect(tester.widget<CheckboxListTile>(all).value, isFalse);
+      await tap(all);
+      expect(data.requests.last, ('Block D', null));
+      expect(find.text('52 fixed locations selected'), findsOneWidget);
+      expect(tester.widget<CheckboxListTile>(all).value, isTrue);
+      await tap(find.widgetWithText(TextButton, 'Next'));
+      final last = find.widgetWithText(
+        CheckboxListTile,
+        'Block D / Corridor 51',
+      );
+      expect(tester.widget<CheckboxListTile>(last).value, isTrue);
+      await tap(all);
+      expect(find.text('1 fixed locations selected'), findsOneWidget);
+      expect(tester.widget<CheckboxListTile>(all).value, isFalse);
+      expect(tester.widget<CheckboxListTile>(last).value, isFalse);
+      await tap(find.widgetWithText(AdminCommandButton, 'Save daily schedule'));
+      expect(data.savedSchedule?['schedule_templates'], [
+        {
+          'template_id': 'sweep',
+          'facility_ids': ['k'],
+          'start_times': ['08:00'],
+        },
+      ]);
+    },
+  );
+
+  testWidgets(
+    'Admin saves, reviews and publishes three cleaning templates in one daily schedule',
+    (tester) async {
+      final data = _BatchCleaningAdmin();
+      await _enterAdmin(tester, AccountRole.administrator, data: data);
+      final templatesTab = find.text('Task Template');
+      final scheduleTab = find.text('Auto Schedule Task');
+      expect(
+        tester.getTopLeft(scheduleTab).dy,
+        greaterThan(tester.getTopLeft(templatesTab).dy),
+      );
+      await tester.tap(scheduleTab);
+      await tester.pumpAndSettle();
+
+      Future<void> tap(Finder finder) async {
+        await tester.ensureVisible(finder);
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      final create = find.widgetWithText(
+        AdminCommandButton,
+        'Create daily schedule',
+      );
+      await tap(create);
+      expect(find.text('Create daily schedule'), findsOneWidget);
+      final save = find.widgetWithText(
+        AdminCommandButton,
+        'Save daily schedule',
+      );
+      for (final (_, title, _, path) in _BatchCleaningAdmin.defaults) {
+        await tap(find.widgetWithText(FilterChip, title));
+        expect(tester.widget<AdminCommandButton>(save).onPressed, isNull);
+        await tap(find.widgetWithText(CheckboxListTile, path));
+      }
+      await tap(find.widgetWithText(OutlinedButton, '8:00 AM'));
+      final picker = find.byType(TimePickerDialog);
+      final timeFields = find.descendant(
+        of: picker,
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(timeFields.first, '9');
+      await tap(find.descendant(of: picker, matching: find.text('OK')));
+      await tap(find.widgetWithText(AdminCommandButton, 'Add time'));
+      await tester.enterText(timeFields.first, '2');
+      await tap(find.descendant(of: picker, matching: find.text('PM')));
+      await tap(find.descendant(of: picker, matching: find.text('OK')));
+      expect(find.widgetWithText(OutlinedButton, '9:00 AM'), findsOneWidget);
+      expect(find.widgetWithText(OutlinedButton, '2:00 PM'), findsOneWidget);
+      await tap(save);
+      expect(data.savedSchedule?['schedule_templates'], [
+        for (final (id, _, _, _) in _BatchCleaningAdmin.defaults)
+          {
+            'template_id': id,
+            'facility_ids': ['space-$id'],
+            'start_times': id == 'toilet' ? ['09:00', '14:00'] : ['08:00'],
+          },
+      ]);
+      expect(data.publishedDraft, isNull);
+      await tap(find.widgetWithText(AdminCommandButton, 'Generate draft'));
+      expect(find.textContaining('4 assignments · 1 cleaner'), findsOneWidget);
+      expect(data.publishedDraft, isNull);
+      await tap(find.widgetWithText(AdminCommandButton, 'Publish assignments'));
+      await tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.widgetWithText(FilledButton, 'Publish assignments'),
+        ),
+      );
+      expect(data.publishedDraft?['reviewed_revision'], 'reviewed-fixture');
+      expect(adminRows(data.publishedDraft?['assignments']), hasLength(4));
+    },
+  );
+
   testWidgets(
     'Overview opens first and updates the interactive work order trend',
     (tester) async {
@@ -903,6 +1248,61 @@ void main() {
     );
   });
 
+  testWidgets(
+    'Admin can edit a worker’s attendance between availability and performance',
+    (tester) async {
+      final today = isoDate(adminToday());
+      final data = _WorkforceProfileFixture(
+        attendance: {
+          'clock_in': '${today}T08:00:21+08:00',
+          'clock_out': '${today}T17:00:42+08:00',
+        },
+      );
+      await _enterAdmin(tester, AccountRole.administrator, data: data);
+      await tester.tap(find.text('Workforce management'));
+      await tester.pumpAndSettle();
+      final open = find
+          .widgetWithText(AdminCommandButton, 'Open profile')
+          .first;
+      await tester.ensureVisible(open);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      final panel = find.widgetWithText(AdminSectionCard, 'Attendance');
+      final edit = find.widgetWithText(AdminCommandButton, 'Edit attendance');
+      await tester.ensureVisible(edit);
+      expect(
+        tester.getTopLeft(panel).dy,
+        greaterThan(tester.getTopLeft(find.text('Date availability')).dy),
+      );
+      expect(
+        tester.getTopLeft(panel).dy,
+        lessThan(tester.getTopLeft(find.text('Worker performance')).dy),
+      );
+      expect(find.text('91 / 100'), findsOneWidget);
+      await tester.tap(edit);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Clock out · 17:00'));
+      await tester.pumpAndSettle();
+      final picker = find.byType(TimePickerDialog);
+      final fields = find.descendant(
+        of: picker,
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(fields.last, '15');
+      await tester.tap(find.descendant(of: picker, matching: find.text('OK')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(AdminCommandButton, 'Save changes'));
+      await tester.pumpAndSettle();
+      expect(data.editedWorker, 'EMP-CLEAN-11');
+      expect(data.attendance['clock_in'], '${today}T08:00:21+08:00');
+      expect(malaysiaClock(data.attendance['clock_out']!), '17:15');
+      expect(
+        find.descendant(of: panel, matching: find.text('17:15')),
+        findsOneWidget,
+      );
+    },
+  );
+
   testWidgets('Worker timetable shows assignments, lunch and approved leave', (
     tester,
   ) async {
@@ -1032,7 +1432,11 @@ void main() {
     expect(find.widgetWithText(AdminCommandButton, 'Refresh'), findsOneWidget);
     expect(find.text('Toilet Cleaning'), findsOneWidget);
     expect(find.text('Nur Hidayah · EMP-CLEAN-11'), findsOneWidget);
-    expect(find.text('Overdue'), findsOneWidget);
+    final status = find.widgetWithText(AssignedWorkStatusBadge, 'Overdue');
+    final pill = tester.widget<DecoratedBox>(
+      find.descendant(of: status, matching: find.byType(DecoratedBox)),
+    );
+    expect((pill.decoration as ShapeDecoration).color, const Color(0xFFFFE4E4));
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -1303,7 +1707,7 @@ void main() {
             Icons.layers_outlined,
           ),
           (
-            'Add room',
+            'Add Space',
             'T001',
             'room',
             'Lecture room',
@@ -1350,7 +1754,15 @@ void main() {
       expect(find.byType(AdminIllustratedEmptyState), findsNothing);
       if (type == 'room') {
         await tester.tap(
-          find.widgetWithText(AdminCommandButton, 'Generate QR'),
+          find.widgetWithText(AdminCommandButton, 'Work QR').last,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Facility work QR'), findsOneWidget);
+        expect(find.text('Test Arena / Ground Floor / T001'), findsOneWidget);
+        await tester.tap(find.text('Close'));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.widgetWithText(AdminCommandButton, 'Reporting QR'),
         );
         await tester.pumpAndSettle();
         expect(find.text('Room reporting QR'), findsOneWidget);
@@ -1365,7 +1777,7 @@ void main() {
       await tester.tap(find.text('$name ›'));
       await tester.pumpAndSettle();
     }
-    expect(find.text('Room property'), findsOneWidget);
+    expect(find.text('Space property'), findsOneWidget);
     expect(find.text('Split unit'), findsOneWidget);
     expect(find.text('Add property'), findsNothing);
     expect(find.text('/ T001'), findsOneWidget);
@@ -1373,7 +1785,7 @@ void main() {
     expect(find.byIcon(Icons.edit_outlined), findsOneWidget);
     expect(find.byIcon(Icons.block_outlined), findsOneWidget);
     expect(
-      ModalRoute.of(tester.element(find.text('Room property')))?.settings.name,
+      ModalRoute.of(tester.element(find.text('Space property')))?.settings.name,
       'new-3',
     );
     await tester.tap(find.text('Edit'));
@@ -1387,14 +1799,14 @@ void main() {
     await tester.tap(find.text('/ T001'));
     await tester.pumpAndSettle();
     expect(find.text('Air-conditioner ›'), findsOneWidget);
-    expect(find.text('Room property'), findsNothing);
+    expect(find.text('Space property'), findsNothing);
     expect(
       ModalRoute.of(tester.element(find.text('Add property')))?.settings.name,
       'new-2',
     );
   });
 
-  testWidgets('Admin can add rooms and properties directly to a building', (
+  testWidgets('Admin can add spaces and properties directly to a building', (
     tester,
   ) async {
     final admin = _TestAdministration()
@@ -1418,7 +1830,7 @@ void main() {
     );
     for (final (label, field, name, type) in const [
       ('Add property', 'Property name', 'Light 1', 'asset'),
-      ('Add room', 'Room name', 'Store room', 'room'),
+      ('Add Space', 'Space name', 'Store room', 'room'),
     ]) {
       await tester.tap(find.widgetWithText(AdminCommandButton, label));
       await tester.pumpAndSettle();
@@ -1491,7 +1903,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(AdminCommandButton, 'Edit'));
       await tester.pumpAndSettle();
-      expect(find.text('Toilet room'), findsNothing);
+      expect(find.text('Mark as toilet'), findsNothing);
       expect(find.text('Additional facility details'), findsNothing);
       expect(find.text('Change parent'), findsNothing);
       expect(find.text('Parent facility · Annex level'), findsOneWidget);
@@ -1556,7 +1968,7 @@ void main() {
     await tester.tap(find.text('Facilities').first);
     await tester.pumpAndSettle();
     final top = tester.getTopLeft(find.text('Facilities').last).dy;
-    await tester.tap(find.text('Schedule Task'));
+    await tester.tap(find.text('Task Template').first);
     await tester.pumpAndSettle();
     expect(find.text('Zone'), findsNothing);
     expect(
@@ -1625,6 +2037,31 @@ void main() {
     await tester.tap(review);
     await tester.pumpAndSettle();
     expect(find.text('Clean the fixtures.'), findsOneWidget);
+    expect(find.text('Location checks'), findsOneWidget);
+    expect(find.text('Facility QR checks'), findsOneWidget);
+    expect(find.text('2026-11-17 11:42:16'), findsOneWidget);
+    expect(find.text('Task started'), findsOneWidget);
+    expect(find.text('Submitted for approval'), findsOneWidget);
+    final viewMap = find.widgetWithText(AdminCommandButton, 'View map').last;
+    await tester.ensureVisible(viewMap);
+    await tester.tap(viewMap);
+    await tester.pumpAndSettle();
+    final map = tester.widget<CampusMap>(find.byType(CampusMap));
+    expect(map.position?.latitude, 3.2163);
+    expect(map.showVerificationBoundary, isTrue);
+    await tester.tap(find.widgetWithText(AdminCommandButton, 'Close'));
+    await tester.pumpAndSettle();
+    final penalty = find.widgetWithText(AdminCommandButton, 'Record penalty');
+    await tester.ensureVisible(penalty);
+    await tester.tap(penalty);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('reason')),
+      'Evidence shows a different room.',
+    );
+    await tester.tap(find.widgetWithText(AdminCommandButton, 'Deduct 2 marks'));
+    await tester.pumpAndSettle();
+    expect(find.text('Penalty recorded'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -1633,7 +2070,7 @@ void main() {
     (tester) async {
       final admin = _TestAdministration(emptyLists: true);
       await _enterAdmin(tester, AccountRole.administrator, data: admin);
-      await tester.tap(find.text('Schedule Task'));
+      await tester.tap(find.text('Task Template').first);
       await tester.pumpAndSettle();
       final create = find.widgetWithText(
         AdminCommandButton,
@@ -1755,7 +2192,7 @@ void main() {
       data: _TestAdministration(emptyLists: true),
     );
     for (final (page, message) in const [
-      ('Schedule Task', 'No task templates yet.'),
+      ('Task Template', 'No task templates yet.'),
       ('Task approvals', 'No tasks are awaiting approval.'),
       ('Leave requests', 'No pending leave requests.'),
       ('Overdue tasks', 'No overdue tasks.'),
@@ -2212,7 +2649,7 @@ void main() {
       );
       expect(find.text('Patrol route (2 facilities)'), findsOneWidget);
       await tapLabel('Route locations · 2 selected');
-      expect(find.text('Block D, Block K'), findsOneWidget);
+      expect(find.text('1. Block D\n2. Block K'), findsOneWidget);
 
       await tapLabel('Approve assignments');
       await tester.tap(

@@ -8,10 +8,12 @@ class AdminScheduleReview extends StatefulWidget {
     super.key,
     required this.data,
     required this.back,
+    this.backLabel = 'Task templates',
   });
 
   final AdminData data;
   final VoidCallback back;
+  final String backLabel;
 
   @override
   State<AdminScheduleReview> createState() => _AdminScheduleReviewState();
@@ -38,7 +40,7 @@ class _AdminScheduleReviewState extends State<AdminScheduleReview> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (task == null) ...[
-          adminBackAction('Task templates', widget.back),
+          adminBackAction(widget.backLabel, widget.back),
           const AdminHeading(
             'Review auto schedule',
             subtitle: 'Select a scheduled task to view its assignments.',

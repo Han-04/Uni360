@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../corrective/corrective_room_qr.dart';
 import 'admin_data.dart';
-import 'admin_schedule_review.dart';
 import 'admin_scheduling.dart';
 import 'admin_task_template_form.dart';
 import 'admin_widgets.dart';
@@ -10,7 +9,7 @@ import 'admin_widgets.dart';
 const _types = {
   'building': 'Building',
   'floor': 'Floor',
-  'room': 'Room',
+  'room': 'Space',
   'outdoor_area': 'Outdoor area',
   'asset': 'Property',
   'other': 'Other',
@@ -33,7 +32,7 @@ const _childTypes = {
 };
 const _addLabels = {
   'floor': 'Add level',
-  'room': 'Add room',
+  'room': 'Add Space',
   'asset': 'Add property',
 };
 
@@ -190,7 +189,7 @@ class _FacilityPageState extends State<_FacilityPage> {
           'name',
           switch (createType) {
             'floor' when row == null => 'Level name',
-            'room' when row == null => 'Room name',
+            'room' when row == null => 'Space name',
             'asset' when row == null => 'Property name',
             _ => 'Facility name',
           },
@@ -212,9 +211,9 @@ class _FacilityPageState extends State<_FacilityPage> {
             'Parent facility · ${row['parent_id'] == null ? 'No parent' : parent?['name'] ?? 'Current parent'}',
           ),
         if (row == null && values['facility_type'] == 'room')
-          adminCheck(values, 'toilet', 'Toilet room', refresh),
+          adminCheck(values, 'toilet', 'Mark as toilet', refresh),
         if (row == null && values['facility_type'] == 'room')
-          const Text('This room gets a permanent reporting QR when saved.'),
+          const Text('This space gets a permanent reporting QR when saved.'),
       ],
       (values) async {
         final updatedMetadata = {...metadata};
@@ -320,7 +319,7 @@ class _FacilityPageState extends State<_FacilityPage> {
 
   Widget _roomQrAction(AdminRow room, Map<dynamic, AdminRow> byId) =>
       AdminCommandButton(
-        label: 'Generate QR',
+        label: 'Reporting QR',
         icon: Icons.qr_code,
         onPressed: () => showCorrectiveRoomQr(
           context,
@@ -328,6 +327,33 @@ class _FacilityPageState extends State<_FacilityPage> {
           roomPath: pathFor(room, byId),
         ),
       );
+
+  Widget _facilityWorkQrAction(
+    AdminRow facility,
+    Map<dynamic, AdminRow> byId,
+  ) => AdminCommandButton(
+    label: 'Work QR',
+    icon: Icons.qr_code_2,
+    onPressed: () async {
+      final id = facility['id'] as String;
+      try {
+        final code = await data.facilityWorkQr(id);
+        if (!mounted) return;
+        if (code == null) {
+          adminMessage(context, 'This facility has no work QR code.');
+          return;
+        }
+        showFacilityWorkQr(
+          context,
+          facilityId: id,
+          facilityPath: pathFor(facility, byId),
+          code: code,
+        );
+      } catch (error) {
+        if (mounted) adminMessage(context, adminError(error));
+      }
+    },
+  );
 
   Widget body(FacilityPage result) {
     final byId = {for (final row in result.trail) row['id']: row};
@@ -354,16 +380,18 @@ class _FacilityPageState extends State<_FacilityPage> {
         AdminHeading(
           (parent?['name'] as String?) ?? 'Facilities',
           subtitle: switch (currentType) {
-            'building' => 'Levels, rooms and properties in this building.',
-            'floor' => 'Rooms and properties on this level.',
-            'room' => 'Equipment and other properties in this room.',
+            'building' => 'Levels, spaces and properties in this building.',
+            'floor' => 'Spaces and properties on this level.',
+            'room' => 'Equipment and other properties in this space.',
             'asset'
                 when byId[parent?['parent_id']]?['facility_type'] == 'room' =>
-              'Room property',
+              'Space property',
             'asset' => 'Facility property',
             _ => 'Open a facility to see its locations and properties.',
           },
           actions: [
+            if (parent != null && currentType != 'asset')
+              _facilityWorkQrAction(parent, byId),
             if (parent != null && currentType == 'room')
               _roomQrAction(parent, byId),
             if (parent != null && currentType != 'asset')
@@ -443,6 +471,8 @@ class _FacilityPageState extends State<_FacilityPage> {
                   adminCell(_facilityTypeLabel(row)),
                   _facilityStatusBadge(row),
                   adminCommandRow([
+                    if (row['facility_type'] != 'asset')
+                      _facilityWorkQrAction(row, byId),
                     if (row['facility_type'] == 'room')
                       _roomQrAction(row, byId),
                     AdminCommandButton.edit(
@@ -525,7 +555,6 @@ class _AdminTaskTemplatesState extends State<AdminTaskTemplates> {
   String search = '';
   int page = 0;
   late var listing = load();
-  bool reviewing = false;
   bool openingEditor = false;
   AdminRow? template;
 
@@ -552,7 +581,6 @@ class _AdminTaskTemplatesState extends State<AdminTaskTemplates> {
   }
 
   void back() => setState(() {
-    reviewing = false;
     template = null;
     listing = load();
   });
@@ -609,7 +637,6 @@ class _AdminTaskTemplatesState extends State<AdminTaskTemplates> {
 
   @override
   Widget build(BuildContext context) {
-    if (reviewing) return AdminScheduleReview(data: data, back: back);
     if (template case final row?) {
       return AdminRangeSchedule(data: data, template: row, back: back);
     }
@@ -618,14 +645,9 @@ class _AdminTaskTemplatesState extends State<AdminTaskTemplates> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           AdminHeading(
-            'Schedule Task',
-            subtitle:
-                'Manage templates, recurring times and worker assignments.',
+            'Task Template',
+            subtitle: 'Manage reusable checklists and task requirements.',
             actions: [
-              AdminCommandButton(
-                label: 'Review auto schedule',
-                onPressed: () => setState(() => reviewing = true),
-              ),
               AdminCommandButton(
                 label: 'Create Task Check List',
                 onPressed: edit,
@@ -662,11 +684,13 @@ class _AdminTaskTemplatesState extends State<AdminTaskTemplates> {
                     ),
                     AdminCommandButton.edit(onPressed: () => edit(row)),
                     if (row['is_active'] == true) ...[
-                      AdminCommandButton(
-                        label: 'Schedule',
-                        icon: Icons.event_available_outlined,
-                        onPressed: () => setState(() => template = row),
-                      ),
+                      if ((row['cleaning_space_types'] as List? ?? const [])
+                          .isEmpty)
+                        AdminCommandButton(
+                          label: 'Schedule',
+                          icon: Icons.event_available_outlined,
+                          onPressed: () => setState(() => template = row),
+                        ),
                       AdminCommandButton.deactivate(
                         onPressed: () => _deactivateRecord(row),
                       ),

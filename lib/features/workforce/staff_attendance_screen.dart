@@ -101,9 +101,9 @@ class _StaffAttendanceScreenState extends State<StaffAttendanceScreen> {
             ),
           ),
           const SizedBox(height: 16),
-          const CorrectiveHeading('Performance score'),
+          const CorrectiveHeading('Monthly performance score'),
           const Text(
-            '+2 for verified work submitted on time, −5 for an unexcused scheduled absence, −10 for an overdue job.',
+            '−5 per overdue task or absence. −2 per clock-in up to one hour late or recorded attitude penalty.',
           ),
           const SizedBox(height: 12),
           if (widget.administrator)
@@ -113,8 +113,9 @@ class _StaffAttendanceScreenState extends State<StaffAttendanceScreen> {
                 'Attendance',
                 'Performance Score',
                 'Absences',
-                'Late jobs',
-                'On-time merits',
+                'Overdue tasks',
+                'Late clock-ins',
+                'Attitude penalties',
               ],
               [
                 for (final row in scores)
@@ -124,7 +125,8 @@ class _StaffAttendanceScreenState extends State<StaffAttendanceScreen> {
                     Text('${row['score']} / 100'),
                     Text('${row['absences']}'),
                     Text('${row['late']}'),
-                    Text('${row['merits']}'),
+                    Text('${row['late_clock_ins']}'),
+                    Text('${row['attitude_penalties']}'),
                   ],
               ],
               empty: 'No staff records.',

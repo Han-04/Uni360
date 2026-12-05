@@ -531,6 +531,9 @@ class _AdminRangeScheduleState extends State<AdminRangeSchedule> {
       : 'review_preventive_range';
 
   bool get _toiletsOnly => taskCategory(widget.template!) == 'Toilet Cleaning';
+  List<String> get _cleaningSpaces =>
+      (template?['cleaning_space_types'] as List? ?? const []).cast<String>();
+  bool get _isCleaningPlan => _cleaningSpaces.isNotEmpty;
   bool get _canGroupPatrol {
     final task = widget.template;
     return task != null &&
@@ -549,13 +552,20 @@ class _AdminRangeScheduleState extends State<AdminRangeSchedule> {
   ({String path, bool topLevel}) _locationSelection(AdminRow row) =>
       (path: row['path'] as String, topLevel: row['is_top_level'] == true);
 
-  Future<ScheduleLocationPage> _loadLocations() => data.scheduleLocations(
-    search: appliedSearch,
-    building: _building,
-    toiletsOnly: _toiletsOnly,
-    page: locationPage,
-    topLevelOnly: topLevelOnly,
-  );
+  Future<ScheduleLocationPage> _loadLocations() => _isCleaningPlan
+      ? data.cleaningScheduleLocations(
+          spaceTypes: _cleaningSpaces,
+          search: appliedSearch,
+          building: _building,
+          page: locationPage,
+        )
+      : data.scheduleLocations(
+          search: appliedSearch,
+          building: _building,
+          toiletsOnly: _toiletsOnly,
+          page: locationPage,
+          topLevelOnly: topLevelOnly,
+        );
 
   void _showLocationPage(int page) {
     searchDebounce?.cancel();
@@ -580,12 +590,19 @@ class _AdminRangeScheduleState extends State<AdminRangeSchedule> {
     final filter = (appliedSearch, _building, topLevelOnly);
     setState(() => selectingAll = true);
     try {
-      final matches = await data.allScheduleLocations(
-        search: filter.$1,
-        building: filter.$2,
-        toiletsOnly: _toiletsOnly,
-        topLevelOnly: filter.$3,
-      );
+      final matches = _isCleaningPlan
+          ? (await data.cleaningScheduleLocations(
+              spaceTypes: _cleaningSpaces,
+              search: filter.$1,
+              building: filter.$2,
+              page: null,
+            )).rows
+          : await data.allScheduleLocations(
+              search: filter.$1,
+              building: filter.$2,
+              toiletsOnly: _toiletsOnly,
+              topLevelOnly: filter.$3,
+            );
       if (!mounted || filter != (_locationSearch, _building, topLevelOnly)) {
         return;
       }
@@ -708,6 +725,11 @@ class _AdminRangeScheduleState extends State<AdminRangeSchedule> {
         if (_canGroupPatrol)
           CheckboxListTile(
             title: const Text('Schedule as one Security Patrol route'),
+            subtitle: groupedPatrol
+                ? const Text(
+                    'Checkpoints follow the order you select the facilities.',
+                  )
+                : null,
             contentPadding: EdgeInsets.zero,
             controlAffinity: ListTileControlAffinity.leading,
             value: groupedPatrol,
@@ -838,7 +860,8 @@ class _AdminRangeScheduleState extends State<AdminRangeSchedule> {
         throw const FormatException('Select at least one location.');
       }
       final last = _last;
-      if (last == null || !_validEnd(last)) {
+      if ((last == null && !_isCleaningPlan) ||
+          (last != null && !_validEnd(last))) {
         throw FormatException(
           _repeatHelp ?? 'Choose an end date on or after the start date.',
         );
@@ -846,11 +869,38 @@ class _AdminRangeScheduleState extends State<AdminRangeSchedule> {
       final checklist = widget.location == null
           ? null
           : [for (final step in _checklistFor(task)) step.text.trim()];
+      if (_isCleaningPlan) {
+        final count = await data.client.rpc<int>(
+          'save_cleaning_schedule',
+          params: {
+            'target_template': task['id'],
+            'target_facilities': targets,
+            'starts': isoDate(_first),
+            'ends': last == null ? null : isoDate(last),
+            'repeats': values['frequency'],
+            'start_times': _times(values),
+            'work_minutes': int.parse(fieldText(values, 'work_minutes')),
+            'checklist_override':
+                checklist != null &&
+                    !listEquals(checklist, _templateChecklist(task))
+                ? checklist
+                : null,
+          },
+        );
+        if (mounted) {
+          adminMessage(
+            context,
+            '$count cleaning schedules saved. Use Optimize cleaning day to assign workers.',
+          );
+          widget.back();
+        }
+        return;
+      }
       final input = {
         'target_facilities': targets,
         'target_template': task['id'],
         'first_date': isoDate(_first),
-        'last_date': isoDate(last),
+        'last_date': isoDate(last!),
         if (!groupedPatrol) ...{
           'repeat_frequency': values['frequency'],
           'times': _times(values),
@@ -966,7 +1016,13 @@ class _AdminRangeScheduleState extends State<AdminRangeSchedule> {
                   ? null
                   : generate,
               icon: Icons.auto_awesome_outlined,
-              label: busy ? 'Generating…' : 'Auto Schedule',
+              label: _isCleaningPlan
+                  ? busy
+                        ? 'Saving…'
+                        : 'Save cleaning schedule'
+                  : busy
+                  ? 'Generating…'
+                  : 'Auto Schedule',
             ),
           ),
         ],
@@ -1031,7 +1087,12 @@ class _AdminRangeScheduleState extends State<AdminRangeSchedule> {
             children: [
               Padding(
                 padding: const EdgeInsets.all(16),
-                child: Text(routeLocations.join(', ')),
+                child: Text(
+                  [
+                    for (final (index, path) in routeLocations.indexed)
+                      '${index + 1}. $path',
+                  ].join('\n'),
+                ),
               ),
             ],
           ),

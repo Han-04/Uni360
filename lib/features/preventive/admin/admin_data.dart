@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 typedef AdminRow = Map<String, dynamic>;
@@ -54,7 +56,8 @@ List<AdminRow> adminRows(Object? value) =>
     (value as List? ?? const []).cast<AdminRow>();
 
 const taskFields =
-    'id,title,category,instructions,required_job_role,checklist,is_active,duration_minutes';
+    'id,title,category,instructions,required_job_role,checklist,is_active,duration_minutes,'
+    'cleaning_space_types,cleaning_certification,cleaning_equipment';
 const orderFields =
     'id,title,worker_id,scheduled_for,due_at,status,preventive_work_order_target(facility_path)';
 const _workerDirectoryPageSize = 25;
@@ -76,6 +79,44 @@ class AdminData {
 
   SupabaseQueryBuilder table(String name) =>
       client.schema('maintenance_api').from(name);
+
+  Future<AdminRow> workerAttendance(String workerId, DateTime date) =>
+      client.rpc<AdminRow>(
+        'admin_worker_attendance',
+        params: {'target_worker': workerId, 'attendance_date': isoDate(date)},
+      );
+
+  Future<AdminRow> workerMonthlyPerformance(String workerId, DateTime month) =>
+      client.rpc<AdminRow>(
+        'admin_worker_monthly_performance',
+        params: {'target_worker': workerId, 'month_start': isoDate(month)},
+      );
+
+  Future<void> penalizeWorkSubmission(String id, String reason) =>
+      client.rpc<void>(
+        'admin_penalize_work_submission',
+        params: {'target_order': id, 'reason': reason},
+      );
+
+  Future<void> updateWorkerAttendance(
+    String workerId,
+    DateTime date, {
+    required String clockIn,
+    required String? clockOut,
+    required AdminRow original,
+  }) async {
+    await client.rpc<void>(
+      'admin_update_worker_attendance',
+      params: {
+        'target_worker': workerId,
+        'attendance_date': isoDate(date),
+        'new_clock_in': clockIn,
+        'new_clock_out': clockOut,
+        'expected_clock_in': original['clock_in'],
+        'expected_clock_out': original['clock_out'],
+      },
+    );
+  }
 
   Future<AdminOverviewSnapshot> overview() async =>
       AdminOverviewSnapshot.fromRow(
@@ -216,6 +257,91 @@ class AdminData {
     );
   }
 
+  Future<ScheduleLocationPage> cleaningScheduleLocations({
+    required List<String> spaceTypes,
+    required String search,
+    required String building,
+    required int? page,
+  }) async {
+    final result = await client.rpc<AdminRow>(
+      'cleaning_schedule_locations',
+      params: {
+        'space_types': spaceTypes,
+        'search_text': search,
+        'building_name': building,
+        'page_number': page,
+      },
+    );
+    return (
+      rows: adminRows(result['rows']),
+      buildings: (result['buildings'] as List).cast<String>(),
+      total: result['total'] as int,
+    );
+  }
+
+  Future<List<AdminRow>> cleaningTemplates() => all(
+    table('preventive_task_definition')
+        .select(taskFields)
+        .eq('is_active', true)
+        .not('cleaning_space_types', 'eq', '{}'),
+    'title',
+    'id',
+  );
+
+  Future<int> saveDailyCleaningSchedules(AdminRow request) =>
+      client.rpc<int>('save_daily_cleaning_schedules', params: request);
+
+  Future<List<AdminRow>> cleaningBuildings() => all(
+    table('preventive_facility')
+        .select('id,name')
+        .isFilter('parent_id', null)
+        .eq('is_active', true)
+        .eq('facility_type', 'building'),
+    'name',
+    'id',
+  );
+
+  Future<AdminRow> generateCleaningDraft(AdminRow scope) async {
+    const endpoint = String.fromEnvironment('UNI360_CLEANING_OPTIMIZER_URL');
+    final url = Uri.tryParse(endpoint);
+    if (url == null ||
+        !url.hasAuthority ||
+        (url.scheme != 'https' &&
+            !(url.scheme == 'http' &&
+                ['localhost', '127.0.0.1'].contains(url.host)))) {
+      throw const FormatException(
+        'Configure the cleaning optimizer service before generating a draft.',
+      );
+    }
+    final token = client.auth.currentSession?.accessToken;
+    if (token == null) {
+      throw const FormatException(
+        'Sign in again to generate the cleaning draft.',
+      );
+    }
+    final response = await http
+        .post(
+          url,
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer $token',
+          },
+          body: jsonEncode(scope),
+        )
+        .timeout(const Duration(seconds: 45));
+    final result = jsonDecode(response.body) as AdminRow;
+    if (response.statusCode != 200) {
+      throw FormatException(
+        result['message']?.toString() ??
+            'Could not generate the cleaning draft.',
+      );
+    }
+    return result;
+  }
+
+  Future<int> publishCleaningDraft(AdminRow request) =>
+      client.rpc<int>('publish_cleaning_optimizer', params: request);
+
   Future<List<AdminRow>> allScheduleLocations({
     required String search,
     required String building,
@@ -325,6 +451,22 @@ class AdminData {
       .inFilter('status', ['assigned', 'in_progress'])
       .not('worker_id', 'is', null)
       .lt('scheduled_for', midnight(adminToday()));
+
+  Future<List<AdminRow>> workOrderLocations(String id) async => adminRows(
+    await client.rpc(
+      'admin_work_order_location_checks',
+      params: {'target_order': id},
+    ),
+  );
+
+  Future<List<AdminRow>> workOrderQrChecks(String id) async => adminRows(
+    await client.rpc('work_order_qr_checks', params: {'target_order': id}),
+  );
+
+  Future<String?> facilityWorkQr(String id) => client.rpc<String?>(
+    'admin_facility_work_qr',
+    params: {'target_facility': id},
+  );
 
   Future<int> overdueCount() => withCatalogWorkOrders(
     (query) async => (await _overdue(query).limit(1).count()).count,

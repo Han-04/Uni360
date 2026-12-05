@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../data/assigned_work_repository.dart';
+import '../presentation/widgets/assigned_work_status_badge.dart';
 import 'admin_data.dart';
 import 'admin_widgets.dart';
 
@@ -49,7 +51,9 @@ class _AdminOverdueTasksState extends State<AdminOverdueTasks> {
                     adminCell(workerLabel(workers[row['worker_id']])),
                     adminCell(orderLocation(row)),
                     adminCell(malaysiaStamp(row['scheduled_for'])),
-                    adminCell('Overdue'),
+                    const AssignedWorkStatusBadge(
+                      status: AssignedWorkStatus.overdue,
+                    ),
                   ],
               ],
               empty: 'No overdue tasks.',

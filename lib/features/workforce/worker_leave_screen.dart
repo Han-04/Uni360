@@ -22,13 +22,18 @@ class WorkerLeaveEntry extends StatelessWidget {
     super.key,
     required this.workerId,
     required this.repository,
+    this.attendance,
     this.darkAppearance,
   });
   final String workerId;
-  final WorkerLeaveRepository repository;
+  final WorkerLeaveRepository? repository;
+  final Widget? attendance;
   final ValueNotifier<bool>? darkAppearance;
 
-  Future<void> _apply(BuildContext context) async {
+  Future<void> _apply(
+    BuildContext context,
+    WorkerLeaveRepository repository,
+  ) async {
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) =>
@@ -52,26 +57,29 @@ class WorkerLeaveEntry extends StatelessWidget {
         padding: const EdgeInsets.all(6),
         child: Column(
           children: [
-            ListTile(
-              leading: Icon(Icons.event_busy_outlined, color: palette.link),
-              title: const Text('Apply for leave'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => _apply(context),
-            ),
-            ListTile(
-              leading: Icon(Icons.history, color: palette.link),
-              title: const Text('Leave history'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.of(context).push<void>(
-                MaterialPageRoute(
-                  builder: (_) => _LeaveHistory(
-                    workerId: workerId,
-                    repository: repository,
-                    darkAppearance: darkAppearance,
+            ?attendance,
+            if (repository case final leave?) ...[
+              ListTile(
+                leading: Icon(Icons.event_busy_outlined, color: palette.link),
+                title: const Text('Apply for leave'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _apply(context, leave),
+              ),
+              ListTile(
+                leading: Icon(Icons.history, color: palette.link),
+                title: const Text('Leave history'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => _LeaveHistory(
+                      workerId: workerId,
+                      repository: leave,
+                      darkAppearance: darkAppearance,
+                    ),
                   ),
                 ),
               ),
-            ),
+            ],
           ],
         ),
       ),
@@ -278,7 +286,11 @@ class _LeaveFormState extends State<_LeaveForm> {
     super.dispose();
   }
 
-  Future<void> _pick(BuildContext context, bool start) async {
+  Future<void> _pick(
+    BuildContext context,
+    NeomorphicPalette palette, {
+    required bool start,
+  }) async {
     final now = malaysiaToday();
     final minimum = start ? now : _first ?? now;
     final maximum = start
@@ -295,6 +307,7 @@ class _LeaveFormState extends State<_LeaveForm> {
             : current,
         firstDate: minimum,
         lastDate: maximum,
+        palette: palette,
       ),
     );
     if (date == null || !mounted) return;
@@ -437,7 +450,9 @@ class _LeaveFormState extends State<_LeaveForm> {
                   ),
                   const SizedBox(height: 12),
                   OutlinedButton.icon(
-                    onPressed: _saving ? null : () => _pick(context, true),
+                    onPressed: _saving
+                        ? null
+                        : () => _pick(context, palette, start: true),
                     icon: const Icon(Icons.event_outlined),
                     label: Text(
                       _first == null
@@ -449,7 +464,7 @@ class _LeaveFormState extends State<_LeaveForm> {
                   OutlinedButton.icon(
                     onPressed: _saving || _first == null
                         ? null
-                        : () => _pick(context, false),
+                        : () => _pick(context, palette, start: false),
                     icon: const Icon(Icons.event_outlined),
                     label: Text(
                       _last == null

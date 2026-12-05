@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'admin_data.dart';
 import 'admin_day_timetable.dart';
 import 'admin_widgets.dart';
+import 'admin_worker_attendance.dart';
 
 class AdminAvailability extends StatefulWidget {
   const AdminAvailability({
@@ -25,9 +26,17 @@ class _AdminAvailabilityState extends State<AdminAvailability> {
   AdminData get data => widget.data;
   String get workerId => widget.workerId;
   late DateTime month = DateTime.utc(adminToday().year, adminToday().month);
+  late DateTime performanceMonth = DateTime.utc(
+    adminToday().year,
+    adminToday().month,
+  );
   DateTime? day;
   late var listing = load();
   late var performance = loadPerformance();
+  late var monthlyScore = data.workerMonthlyPerformance(
+    workerId,
+    performanceMonth,
+  );
   Future<List<AdminRow>>? tasks;
 
   Future<List<AdminRow>> load() => data
@@ -56,10 +65,12 @@ class _AdminAvailabilityState extends State<AdminAvailability> {
         .table('preventive_work_completion')
         .select('work_order_id,completed_at,actual_minutes')
         .eq('worker_id', workerId)
-        .gte('completed_at', midnight(month))
+        .gte('completed_at', midnight(performanceMonth))
         .lt(
           'completed_at',
-          midnight(DateTime.utc(month.year, month.month + 1)),
+          midnight(
+            DateTime.utc(performanceMonth.year, performanceMonth.month + 1),
+          ),
         ),
     'completed_at',
     'work_order_id',
@@ -75,7 +86,6 @@ class _AdminAvailabilityState extends State<AdminAvailability> {
     day = null;
     tasks = null;
     listing = load();
-    performance = loadPerformance();
   });
 
   List<AdminRow> dayRows(DateTime date, List<AdminRow> records) {
@@ -358,14 +368,70 @@ class _AdminAvailabilityState extends State<AdminAvailability> {
       ),
     );
     if (saved && mounted) {
-      reloadPerformance();
+      movePerformance(0);
       if (day != null) showDay(day!);
     }
   }
 
-  void reloadPerformance() => setState(() {
+  void movePerformance(int offset) => setState(() {
+    performanceMonth = DateTime.utc(
+      performanceMonth.year,
+      performanceMonth.month + offset,
+    );
     performance = loadPerformance();
+    monthlyScore = data.workerMonthlyPerformance(workerId, performanceMonth);
   });
+
+  Widget scoreSummary(AdminRow row) {
+    final score = row['score'] as int;
+    final theme = Theme.of(context);
+    final penalties = adminRows(row['penalties']);
+    return Padding(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('$score / 100', style: theme.textTheme.headlineMedium),
+          const SizedBox(height: 8),
+          LinearProgressIndicator(
+            value: score / 100,
+            minHeight: 10,
+            borderRadius: BorderRadius.circular(6),
+            semanticsLabel: 'Monthly performance score',
+          ),
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 24,
+            runSpacing: 8,
+            children: [
+              Text("Overdue tasks · ${row['late']} × −5"),
+              Text("Absences · ${row['absences']} × −5"),
+              Text(
+                "Late clock-ins up to 1 hour · ${row['late_clock_ins']} × −2",
+              ),
+              Text("Attitude penalties · ${row['attitude_penalties']} × −2"),
+            ],
+          ),
+          if (penalties.isNotEmpty) ...[
+            const Divider(height: 24),
+            Text(
+              'Recorded attitude penalties',
+              style: theme.textTheme.titleSmall,
+            ),
+            for (final penalty in penalties)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(penalty['reason'] as String),
+                subtitle: Text(
+                  "${penalty['task']} · ${malaysiaStamp(penalty['recorded_at'])}",
+                ),
+                trailing: const Text('−2'),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
 
   Widget performanceSummary(List<AdminRow> completed) {
     final recorded = completed
@@ -484,13 +550,46 @@ class _AdminAvailabilityState extends State<AdminAvailability> {
         ),
       ),
       const SizedBox(height: 16),
+      AdminWorkerAttendance(
+        key: ValueKey(workerId),
+        data: data,
+        workerId: workerId,
+      ),
+      const SizedBox(height: 16),
       AdminSectionCard(
         'Worker performance',
-        subtitle: MaterialLocalizations.of(context).formatMonthYear(month),
-        child: AdminLoad(
-          performance,
-          performanceSummary,
-          retry: reloadPerformance,
+        subtitle: MaterialLocalizations.of(context)
+            .formatMonthYear(performanceMonth),
+        actions: [
+          IconButton(
+            tooltip: 'Previous performance month',
+            onPressed: () => movePerformance(-1),
+            icon: const Icon(Icons.chevron_left),
+          ),
+          IconButton(
+            tooltip: 'Next performance month',
+            onPressed:
+                performanceMonth.year == adminToday().year &&
+                    performanceMonth.month == adminToday().month
+                ? null
+                : () => movePerformance(1),
+            icon: const Icon(Icons.chevron_right),
+          ),
+        ],
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AdminLoad(
+              monthlyScore,
+              scoreSummary,
+              retry: () => movePerformance(0),
+            ),
+            AdminLoad(
+              performance,
+              performanceSummary,
+              retry: () => movePerformance(0),
+            ),
+          ],
         ),
       ),
     ],
