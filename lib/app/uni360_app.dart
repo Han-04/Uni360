@@ -275,6 +275,11 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
         workerId: account.id,
         load: widget.loadAssignedWork,
         actions: widget.workActions,
+        loadPatrolRoster: switch (widget.workActions) {
+          final AssignedWorkRepository repository =>
+            repository.loadPatrolRoster,
+          _ => null,
+        },
         corrective: widget.corrective,
         alerts: widget.alerts,
         workforceDetails: workforceDetails,

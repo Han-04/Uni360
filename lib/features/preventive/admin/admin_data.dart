@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kDebugMode, kIsWeb;
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -291,6 +294,89 @@ class AdminData {
   Future<int> saveDailyCleaningSchedules(AdminRow request) =>
       client.rpc<int>('save_daily_cleaning_schedules', params: request);
 
+  Future<AdminRow> createSavedCleaningSchedule(AdminRow request) =>
+      client.rpc<AdminRow>('create_saved_cleaning_schedule', params: request);
+
+  Future<AdminRow> fixedCampusCleaningSchedule() =>
+      client.rpc<AdminRow>('fixed_campus_cleaning_schedule');
+
+  Future<int> fixedPatrolGapCount() =>
+      client.rpc<int>('fixed_patrol_gap_count');
+
+  Future<AdminRow> fixedPatrolSummary(String? week) => client.rpc<AdminRow>(
+    'fixed_patrol_admin_summary',
+    params: {'target_week': week},
+  );
+
+  Future<AdminRow> fixedCleaningPublishedWeek() =>
+      client.rpc<AdminRow>('fixed_cleaning_published_week');
+
+  Future<List<AdminRow>> fixedCleaningTemplates(String search) async =>
+      adminRows(
+        await client.rpc(
+          'fixed_cleaning_templates',
+          params: {'search_query': search},
+        ),
+      );
+
+  Future<List<AdminRow>> fixedCleaningTemplateRules(
+    String templateId,
+    String search,
+    int page,
+  ) async => adminRows(
+    await client.rpc(
+      'fixed_cleaning_template_rules',
+      params: {
+        'target_template': templateId,
+        'search_query': search,
+        'page_number': page,
+      },
+    ),
+  );
+
+  Future<AdminRow> createEventCleaningSchedule(AdminRow request) =>
+      client.rpc<AdminRow>('create_event_cleaning_schedule', params: request);
+
+  Future<List<AdminRow>> savedCleaningSchedules(int page) async => adminRows(
+    await client.rpc('saved_cleaning_schedules', params: {'page_number': page}),
+  );
+
+  Future<List<AdminRow>> savedCleaningRules(
+    String scheduleId,
+    int page,
+  ) async => adminRows(
+    await client.rpc(
+      'saved_cleaning_schedule_rules',
+      params: {'target_schedule': scheduleId, 'page_number': page},
+    ),
+  );
+
+  Future<AdminRow?> savedCleaningDraft(String scheduleId, DateTime date) =>
+      client.rpc<AdminRow?>(
+        'saved_cleaning_draft',
+        params: {'target_schedule': scheduleId, 'work_date': isoDate(date)},
+      );
+
+  Future<List<AdminRow>> savedCleaningDraftRows(
+    String draftId,
+    String? workerId,
+    int page,
+  ) async => adminRows(
+    await client.rpc(
+      'saved_cleaning_draft_rows',
+      params: {
+        'target_draft': draftId,
+        'target_worker': workerId,
+        'page_number': page,
+      },
+    ),
+  );
+
+  Future<int> publishSavedCleaningDraft(String draftId) => client.rpc<int>(
+    'publish_saved_cleaning_draft',
+    params: {'target_draft': draftId},
+  );
+
   Future<List<AdminRow>> cleaningBuildings() => all(
     table('preventive_facility')
         .select('id,name')
@@ -303,12 +389,34 @@ class AdminData {
 
   Future<AdminRow> generateCleaningDraft(AdminRow scope) async {
     const endpoint = String.fromEnvironment('UNI360_CLEANING_OPTIMIZER_URL');
-    final url = Uri.tryParse(endpoint);
+    const localHosts = ['localhost', '127.0.0.1'];
+    final localWeb =
+        kIsWeb &&
+        (Uri.base.scheme == 'http' || Uri.base.scheme == 'https') &&
+        localHosts.contains(Uri.base.host);
+    final localDesktop =
+        !kIsWeb &&
+        kDebugMode &&
+        const [
+          TargetPlatform.windows,
+          TargetPlatform.linux,
+          TargetPlatform.macOS,
+        ].contains(defaultTargetPlatform);
+    final url = endpoint.isNotEmpty
+        ? Uri.tryParse(endpoint)
+        : localWeb || localDesktop
+        ? Uri(
+            scheme: 'http',
+            host: localWeb ? Uri.base.host : '127.0.0.1',
+            port: 8765,
+            path: '/draft',
+          )
+        : null;
     if (url == null ||
         !url.hasAuthority ||
+        url.userInfo.isNotEmpty ||
         (url.scheme != 'https' &&
-            !(url.scheme == 'http' &&
-                ['localhost', '127.0.0.1'].contains(url.host)))) {
+            !(url.scheme == 'http' && localHosts.contains(url.host)))) {
       throw const FormatException(
         'Configure the cleaning optimizer service before generating a draft.',
       );
@@ -319,17 +427,40 @@ class AdminData {
         'Sign in again to generate the cleaning draft.',
       );
     }
-    final response = await http
-        .post(
-          url,
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer $token',
-          },
-          body: jsonEncode(scope),
-        )
-        .timeout(const Duration(seconds: 45));
-    final result = jsonDecode(response.body) as AdminRow;
+    final http.Response response;
+    try {
+      response = await http
+          .post(
+            url,
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+            body: jsonEncode(scope),
+          )
+          .timeout(const Duration(seconds: 45));
+    } on http.ClientException {
+      throw const FormatException(
+        'Could not reach the cleaning optimizer service. Check that it is running and try again.',
+      );
+    } on TimeoutException {
+      throw const FormatException(
+        'The cleaning optimizer timed out. Try generating the draft again.',
+      );
+    }
+    final Object? result;
+    try {
+      result = jsonDecode(response.body);
+    } on FormatException {
+      throw const FormatException(
+        'The cleaning optimizer returned an unexpected response. Check the service URL.',
+      );
+    }
+    if (result is! AdminRow) {
+      throw const FormatException(
+        'The cleaning optimizer returned an unexpected response.',
+      );
+    }
     if (response.statusCode != 200) {
       throw FormatException(
         result['message']?.toString() ??

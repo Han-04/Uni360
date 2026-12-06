@@ -7,7 +7,7 @@ import 'package:flutter/services.dart'
     show CachingAssetBundle, MethodChannel, rootBundle;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:supabase_flutter/supabase_flutter.dart'
-    show PostgrestException, SupabaseClient;
+    show AuthClientOptions, PostgrestException, SupabaseClient;
 import 'package:uni360/app/uni360_app.dart';
 import 'package:uni360/core/theme/app_theme.dart';
 import 'package:uni360/core/theme/neomorphic_theme.dart';
@@ -41,6 +41,35 @@ Future<void> reveal(WidgetTester tester, Finder target) async {
 }
 
 Future<List<AssignedWork>> noWork(String worker, DateTime? date) async => [];
+
+class _TestPatrolRosterRepository extends AssignedWorkRepository {
+  _TestPatrolRosterRepository()
+    : super(
+        SupabaseClient(
+          'http://127.0.0.1:54321',
+          'test-key',
+          authOptions: const AuthClientOptions(autoRefreshToken: false),
+        ),
+      );
+
+  @override
+  Future<List<PatrolRosterDay>> loadPatrolRoster() async => [
+    (
+      date: DateTime(2026, 12, 7),
+      starts: DateTime.utc(2026, 12, 7, 0),
+      ends: DateTime.utc(2026, 12, 7, 8),
+      breakStarts: DateTime.utc(2026, 12, 7, 4),
+      status: 'On duty',
+    ),
+    (
+      date: DateTime(2026, 12, 8),
+      starts: null,
+      ends: null,
+      breakStarts: null,
+      status: 'Day off',
+    ),
+  ];
+}
 
 Finder captureButton(String tooltip) => find.byWidgetPredicate(
   (widget) => widget is IconButton && widget.tooltip == tooltip,
@@ -312,7 +341,81 @@ class _PreviewPlayer extends VideoPlayerPlatform {
   Future<void> dispose(int playerId) async {}
 }
 
+class _TestPatrolMapActions extends TestWorkActions
+    implements WorkOrderPatrolMapAccess {
+  bool hasMap = true;
+
+  @override
+  Future<bool> hasCampusPatrolMap(String orderId) async => hasMap;
+}
+
 void main() {
+  testWidgets('Fixed patrol work order opens its numbered campus map', (
+    tester,
+  ) async {
+    final actions = _TestPatrolMapActions();
+    final start = malaysiaToday().add(const Duration(hours: 8));
+    final order = AssignedWork(
+      id: 'patrol-round',
+      title: 'Security Patrol',
+      instructions: 'Patrol the campus.',
+      starts: start,
+      ends: start.add(const Duration(hours: 1)),
+      locations: const ['TARUMT Arena', 'VTAR Institute'],
+      checklist: const [],
+      requiresPatrolRoute: true,
+    );
+    Future<void> openOrder() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AssignedWorkDetails(
+            key: UniqueKey(),
+            initial: order,
+            workerId: 'assigned-worker',
+            actions: actions,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await openOrder();
+    final mapButton = find.text('Open full map');
+    await tester.ensureVisible(mapButton);
+    await tester.tap(mapButton);
+    await tester.pumpAndSettle();
+    expect(find.byType(InteractiveViewer), findsOneWidget);
+    expect(
+      find.bySemanticsLabel('Numbered TAR UMT patrol map with 14 checkpoints'),
+      findsOneWidget,
+    );
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    actions.hasMap = false;
+    await openOrder();
+    expect(mapButton, findsNothing);
+    expect(find.text('TARUMT Arena'), findsOneWidget);
+  });
+  testWidgets('My tasks shows a security shift even without a patrol round', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      Uni360App(
+        accounts: TestAccounts(),
+        loadAssignedWork: noWork,
+        workActions: _TestPatrolRosterRepository(),
+      ),
+    );
+    await signIn(tester);
+    expect(find.text('Weekly security roster'), findsNothing);
+    await tester.tap(find.text('My tasks'));
+    await tester.pumpAndSettle();
+    expect(find.text('Weekly security roster'), findsOneWidget);
+    expect(find.text('8:00 AM – 4:00 PM'), findsOneWidget);
+    expect(find.text('Break 12:00 PM – 1:00 PM'), findsOneWidget);
+    expect(find.text('Day off'), findsOneWidget);
+  });
   testWidgets('Assigned work remains editable until it is submitted', (
     tester,
   ) async {

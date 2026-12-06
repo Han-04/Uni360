@@ -27,6 +27,7 @@ class AssignedWorkShell extends StatefulWidget {
     required this.workerId,
     required this.load,
     this.actions,
+    this.loadPatrolRoster,
     this.corrective,
     this.alerts,
     this.workforceDetails,
@@ -39,6 +40,7 @@ class AssignedWorkShell extends StatefulWidget {
   final String workerId;
   final AssignedWorkLoader load;
   final AssignedWorkActions? actions;
+  final PatrolRosterLoader? loadPatrolRoster;
   final CorrectiveRepository? corrective;
   final PreventiveAlertRepository? alerts;
   final Widget? workforceDetails, workerStatus;
@@ -54,6 +56,7 @@ class _AssignedWorkShellState extends State<AssignedWorkShell>
   int _beforeNotifications = 0;
   DateTime? _selected;
   late Future<List<AssignedWork>> _orders;
+  Future<List<PatrolRosterDay>>? _patrolRoster;
   List<PreventiveAlert> _alerts = [];
   bool _alertsLoading = false, _alertsError = false;
   int _alertRequest = 0;
@@ -107,12 +110,81 @@ class _AssignedWorkShellState extends State<AssignedWorkShell>
     final request = widget.load(widget.workerId, _date);
     setState(() {
       _orders = request;
+      if (_tab == 1) _patrolRoster = widget.loadPatrolRoster?.call();
     });
     try {
       await request;
     } catch (_) {
       // The task list renders the error and offers a retry.
     }
+  }
+
+  Widget _weeklyPatrolRoster(NeomorphicPalette palette) {
+    if (_patrolRoster == null) return const SizedBox.shrink();
+    return FutureBuilder<List<PatrolRosterDay>>(
+      future: _patrolRoster,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return const Padding(
+            padding: EdgeInsets.only(bottom: 12),
+            child: Text(
+              'Could not load the security roster. Pull down to retry.',
+            ),
+          );
+        }
+        final days = snapshot.data;
+        if (days == null || days.isEmpty) return const SizedBox.shrink();
+        final localizations = MaterialLocalizations.of(context);
+        String clock(DateTime point) => localizations.formatTimeOfDay(
+          TimeOfDay.fromDateTime(malaysiaTime(point)),
+        );
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 14),
+          child: NeomorphicPanel(
+            palette: palette,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SectionHeading('Weekly security roster'),
+                Text('Malaysia time', style: TextStyle(color: palette.muted)),
+                for (final day in days)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Text(localizations.formatMediumDate(day.date)),
+                        ),
+                        Expanded(
+                          child:
+                              day.status == 'On duty' &&
+                                  day.starts != null &&
+                                  day.ends != null
+                              ? Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${clock(day.starts!)} – ${clock(day.ends!)}',
+                                    ),
+                                    if (day.breakStarts case final start?)
+                                      Text(
+                                        'Break ${clock(start)} – ${clock(start.add(const Duration(hours: 1)))}',
+                                        style: TextStyle(color: palette.muted),
+                                      ),
+                                  ],
+                                )
+                              : Text(day.status),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   void _selectTab(int index) {
@@ -937,6 +1009,7 @@ class _AssignedWorkShellState extends State<AssignedWorkShell>
                     ),
                   ),
                 ] else ...[
+                  _weeklyPatrolRoster(palette),
                   _scheduleControls(context, palette),
                   SectionHeading(
                     _selected == null ? 'Schedule' : dateLabel(_selected!),

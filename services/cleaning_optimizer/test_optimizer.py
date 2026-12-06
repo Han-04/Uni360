@@ -79,6 +79,38 @@ class CleaningRoutes(unittest.TestCase):
         result = optimize(snapshot)
         self.assertEqual(1, len(result["assignments"]))
 
+    def test_large_draft_spans_shifts_and_keeps_sweep_before_mop(self):
+        workers = [f"cleaner-{index:03d}" for index in range(150)]
+        tasks = []
+        for index in range(24):
+            shift_start = 480 if index < 12 else 840
+            for offset, title in enumerate(("Mop floor", "Sweep floor")):
+                tasks.append({
+                    **job(index * 2 + offset, duration=10, earliest=shift_start,
+                          cutoff=shift_start + 60, building=f"Block {index // 6}"),
+                    "title": title, "facility_id": f"space-{index}", "eligible": workers,
+                })
+        snapshot = fixture(tasks)
+        snapshot["workers"] = [
+            dict(id=worker, name=worker, capacity=420, busy=[],
+                 availability=[[480, 720], [780, 960]] if index < 75 else [[840, 1080], [1140, 1320]])
+            for index, worker in enumerate(workers)
+        ]
+
+        result = optimize(snapshot)
+
+        self.assertEqual("fixture", result["revision"])
+        self.assertEqual([], result["unassigned"])
+        assignments = {row["task_id"]: row for row in result["assignments"]}
+        self.assertEqual(len(tasks), len(assignments))
+        for index in range(24):
+            mop, sweep = (assignments[str(index * 2 + offset)] for offset in (0, 1))
+            self.assertLessEqual(sweep["ends"], mop["starts"])
+            if index < 12:
+                self.assertLessEqual(mop["ends"], 540)
+            else:
+                self.assertGreaterEqual(sweep["starts"], 840)
+
 
 if __name__ == "__main__":
     unittest.main()

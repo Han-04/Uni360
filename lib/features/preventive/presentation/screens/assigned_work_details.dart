@@ -24,6 +24,8 @@ import 'work_evidence_video_review.dart';
 import 'work_order_result.dart';
 import 'work_order_facility_checks.dart';
 
+const _campusPatrolMapAsset = 'assets/tasks/tar-umt-fixed-patrol-map.png';
+
 String assignedWorkTime(AssignedWork order) {
   final end = sameDay(order.starts, order.ends)
       ? timeLabel(order.ends)
@@ -72,9 +74,18 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
   Timer? _dayRefresh;
   PatrolRecorder? _patrol;
   late Future<List<FacilityCheck>>? _facilityChecks = _loadFacilityChecks();
+  late Future<bool>? _campusPatrolMap = _loadCampusPatrolMap();
 
   Future<List<FacilityCheck>>? _loadFacilityChecks() =>
       widget.actions?.facilityChecks(_order.id);
+
+  Future<bool>? _loadCampusPatrolMap() {
+    if (!_order.requiresPatrolRoute) return null;
+    if (widget.actions case final WorkOrderPatrolMapAccess access) {
+      return access.hasCampusPatrolMap(_order.id);
+    }
+    return null;
+  }
 
   void _refreshFacilityChecks() => setState(() {
     _facilityChecks = _loadFacilityChecks();
@@ -495,13 +506,24 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
                 ? null
                 : () {
                     _refreshFacilityChecks();
+                    setState(() {
+                      _campusPatrolMap = _loadCampusPatrolMap();
+                    });
                     _change((_) async {});
                   },
           ),
       ],
       builder: (context, palette) => FutureBuilder<List<FacilityCheck>>(
         future: _facilityChecks,
-        builder: (context, checks) => _details(context, palette, checks),
+        builder: (context, checks) => FutureBuilder<bool>(
+          future: _campusPatrolMap,
+          builder: (context, map) => _details(
+            context,
+            palette,
+            checks,
+            showCampusMap: map.data == true,
+          ),
+        ),
       ),
     );
     final patrol = _patrol;
@@ -512,8 +534,9 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
   Widget _details(
     BuildContext context,
     NeomorphicPalette palette,
-    AsyncSnapshot<List<FacilityCheck>> checks,
-  ) {
+    AsyncSnapshot<List<FacilityCheck>> checks, {
+    required bool showCampusMap,
+  }) {
     final inProgress = _order.displayStatus == AssignedWorkStatus.inProgress;
     final assigned = _order.displayStatus == AssignedWorkStatus.assigned;
     final phoneApp = supportsCampusCapture;
@@ -532,7 +555,55 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        _WorkOrderSummary(order: _order, palette: palette),
+        _WorkOrderSummary(
+          order: _order,
+          palette: palette,
+          showLocations: !showCampusMap,
+        ),
+        if (showCampusMap) ...[
+          const SectionHeading('Patrol checkpoint map'),
+          NeomorphicPanel(
+            palette: palette,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Image.asset(
+                    _campusPatrolMapAsset,
+                    semanticLabel:
+                        'Numbered TAR UMT patrol map with 14 checkpoints',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  'Follow checkpoints 1–14 in order, then return to TARUMT Arena.',
+                ),
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.zoom_in),
+                  label: const Text('Open full map'),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => NeomorphicPage(
+                        title: 'Patrol checkpoint map',
+                        darkAppearance: widget.darkAppearance,
+                        builder: (_, _) => InteractiveViewer(
+                          maxScale: 5,
+                          child: Center(
+                            child: Image.asset(
+                              _campusPatrolMapAsset,
+                              semanticLabel: 'Numbered TAR UMT patrol map with 14 checkpoints',
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         if (_order.displayStatus == AssignedWorkStatus.overdue)
           Padding(
             padding: const EdgeInsets.only(top: 12),
@@ -769,10 +840,15 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
 }
 
 class _WorkOrderSummary extends StatelessWidget {
-  const _WorkOrderSummary({required this.order, required this.palette});
+  const _WorkOrderSummary({
+    required this.order,
+    required this.palette,
+    required this.showLocations,
+  });
 
   final AssignedWork order;
   final NeomorphicPalette palette;
+  final bool showLocations;
 
   @override
   Widget build(BuildContext context) {
@@ -808,10 +884,11 @@ class _WorkOrderSummary extends StatelessWidget {
             Icons.calendar_today_outlined,
             '${dateLabel(order.starts)} · ${assignedWorkTime(order)}',
           ),
-          for (final location in order.locations) ...[
-            const SizedBox(height: 7),
-            _metadata(Icons.place_outlined, location),
-          ],
+          if (showLocations)
+            for (final location in order.locations) ...[
+              const SizedBox(height: 7),
+              _metadata(Icons.place_outlined, location),
+            ],
           if (order.instructions.trim().isNotEmpty) ...[
             Divider(height: 24, color: palette.muted.withValues(alpha: .25)),
             Text(

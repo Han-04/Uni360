@@ -10,13 +10,17 @@ declare
   floor_id uuid := gen_random_uuid();
   toilet uuid := gen_random_uuid();
   stairs uuid := gen_random_uuid();
+  other_stairs uuid := gen_random_uuid();
   day date := (now() at time zone 'Asia/Kuala_Lumpur')::date+1;
-  opens timestamptz := (day+time '08:00') at time zone 'Asia/Kuala_Lumpur';
   sweep uuid;
   mop uuid;
   clean uuid;
   input jsonb;
+  compact_input jsonb;
   draft jsonb;
+  alternate_day jsonb;
+  floor_settings jsonb;
+  daily_settings jsonb;
   solved_starts jsonb := coalesce(nullif(current_setting('uni360.test_cleaning_draft',true),'')::jsonb,
     '{"Toilet Cleaning@540":540,"Toilet Cleaning@840":840,"Sweep floor@480":480,"Mop floor@495":495}'::jsonb);
 begin
@@ -25,14 +29,14 @@ begin
   insert into public.account(user_id,employee_id,full_name,role) values
     (manager,upper(manager::text),'Optimizer test admin','administrator'),
     (cleaner,upper(cleaner::text),'Optimizer test cleaner','worker');
-  update public.worker_profile set job_role='Cleaner',employment_status='active' where worker_id=cleaner;
+  update public.worker_profile set job_role='Cleaner',employment_status='active',fixed_shift='morning'
+    where worker_id=cleaner;
   insert into public.preventive_facility(id,name,facility_type) values (building,building::text,'building');
   insert into public.preventive_facility(id,parent_id,name,facility_type,metadata) values
     (floor_id,building,'Level 1','floor','{}'),
     (toilet,floor_id,'Toilet 1','room','{"room_type":"toilet"}'),
-    (stairs,floor_id,'Stairs 1','room','{"facility_type_label":"Stairs"}');
-  insert into maintenance_api.worker_availability(worker_id,availability,shift_start,shift_end,availability_status,leave_status)
-  values (cleaner,'Scheduled',opens,opens+interval '9 hours','Available','None');
+    (stairs,floor_id,'Stairs 1','room','{"facility_type_label":"Stairs"}'),
+    (other_stairs,floor_id,'Stairs 2','room','{"facility_type_label":"Stairs"}');
   perform set_config('role','authenticated',true);
   perform set_config('request.jwt.claim.sub',manager::text,true);
   select id into strict sweep from maintenance_api.preventive_task_definition where title='Sweep floor' and is_active;
@@ -59,6 +63,11 @@ begin
     jsonb_build_object('template_id',sweep,'facility_ids',array[stairs],'start_times',array['08:00']),
     jsonb_build_object('template_id',clean,'facility_ids',array[toilet],'start_times',array['09:00','14:00'])))=4;
   input := public.cleaning_optimizer_input(day,array[building]);
+  compact_input := public.cleaning_optimizer_input(day,array[building],true);
+  assert input->>'revision'=compact_input->>'revision';
+  assert compact_input->'template_eligibility'->(sweep::text) ? cleaner::text;
+  assert compact_input->'workers' @> jsonb_build_array(
+    jsonb_build_object('id',cleaner,'availability','[[480,720],[780,960]]'::jsonb));
   assert jsonb_array_length(input->'tasks')=4;
   assert input->'tasks' @> jsonb_build_array(
     jsonb_build_object('template_id',mop,'duration',10,'earliest',495),
@@ -84,6 +93,37 @@ begin
     select 1 from public.preventive_work_order o
     where o.worker_id=cleaner and cardinality(o.checklist)=0
   );
+  floor_settings := jsonb_build_object('facility_ids',array[other_stairs,stairs],
+    'sweep_template',sweep,'mop_template',mop,'earliest_start','08:00');
+  daily_settings := jsonb_build_array(jsonb_build_object(
+    'template_id',clean,'facility_ids',array[toilet],'start_times',array['09:00','14:00']));
+  begin
+    perform public.save_daily_cleaning_schedules(day+1,
+      jsonb_build_array(jsonb_build_object(
+        'template_id',clean,'facility_ids',array[stairs],'start_times',array['09:00'])),
+      floor_settings);
+    raise exception 'Saved a mixed schedule with an invalid daily location.';
+  exception when check_violation then
+    assert not exists (
+      select 1 from public.preventive_schedule s join public.preventive_task_plan p on p.id=s.plan_id
+      where p.facility_id in (stairs,other_stairs) and s.frequency='every_two_days'
+    );
+  end;
+  assert public.save_daily_cleaning_schedules(day+1,daily_settings,floor_settings)=6;
+  assert (select count(*) from public.preventive_schedule s
+    join public.preventive_task_plan p on p.id=s.plan_id
+    where p.facility_id=toilet and p.task_definition_id=clean
+      and s.frequency='daily' and s.starts_on=day+1 and s.local_time in (time '09:00',time '14:00'))=2;
+  input := public.cleaning_optimizer_input(day+1,array[building],true);
+  alternate_day := public.cleaning_optimizer_input(day+2,array[building],true);
+  assert jsonb_array_length(input->'tasks')=4 and jsonb_array_length(alternate_day->'tasks')=4;
+  assert (select count(*) from jsonb_array_elements(input->'tasks') t where t->>'facility_id'=stairs::text)=2;
+  assert (select count(*) from jsonb_array_elements(alternate_day->'tasks') t where t->>'facility_id'=other_stairs::text)=2;
+  assert (select count(*) from jsonb_array_elements(alternate_day->'tasks') t where t->>'facility_id'=toilet::text)=2;
+  assert public.save_alternating_floor_cleaning(
+    day+1,array[stairs,other_stairs],sweep,mop,time '08:00')=4;
+  assert public.cleaning_optimizer_input(day+1,array[building],true)->>'revision'=input->>'revision';
+
   perform set_config('request.jwt.claim.sub',cleaner::text,true);
   begin
     perform public.cleaning_optimizer_input(day,array[building]);

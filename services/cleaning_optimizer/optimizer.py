@@ -4,40 +4,8 @@ from collections import defaultdict
 from ortools.sat.python import cp_model
 
 
-def travel(left, right):
-    if left["facility_id"] == right["facility_id"]:
-        return 0
-    if left["building_id"] != right["building_id"]:
-        return 15
-    return 5 if left["level_id"] == right["level_id"] else 10
-
-
-def merge(spans):
-    result = []
-    for start, end in sorted(spans):
-        if result and start <= result[-1][1]:
-            result[-1][1] = max(end, result[-1][1])
-        else:
-            result.append([start, end])
-    return result
-
-
-def available(windows, blocked, duration, earliest=0, deadline=1440):
-    """Return inclusive start ranges for a contiguous interval."""
-    starts = []
-    for opens, closes in windows:
-        cursor, stop = max(opens, earliest), min(closes, deadline)
-        for start, end in blocked:
-            if end <= cursor:
-                continue
-            if start >= stop:
-                break
-            if start - cursor >= duration:
-                starts.append((cursor, start - duration))
-            cursor = max(cursor, end)
-        if stop - cursor >= duration:
-            starts.append((cursor, stop - duration))
-    return starts
+from building_routes import optimize_building_routes
+from route_timing import available, merge, sweep_predecessors, travel
 
 
 def optimize(snapshot, time_limit=18):
@@ -47,7 +15,7 @@ def optimize(snapshot, time_limit=18):
         for worker_id in job["eligible"]:
             job_counts[worker_id] += 1
     if sum(count * count for count in job_counts.values()) > 200_000:
-        raise ValueError("This draft is too large. Select fewer buildings and generate separate drafts.")
+        return optimize_building_routes(snapshot, time_limit)
     model = cp_model.CpModel()
     chosen = defaultdict(list)
     space_intervals = defaultdict(list)
@@ -142,16 +110,7 @@ def optimize(snapshot, time_limit=18):
         model.add_at_most_one(present for _, present, _ in alternatives)
     # When both standard checklists are due for the same space and occurrence,
     # avoid mopping before the planned sweep.
-    sweeps = {
-        (job["facility_id"], job.get("occurrence", job["earliest"])): index
-        for index, job in enumerate(jobs) if job["title"].strip().lower() == "sweep floor"
-    }
-    for index, job in enumerate(jobs):
-        if job["title"].strip().lower() != "mop floor":
-            continue
-        sweep = sweeps.get((job["facility_id"], job.get("occurrence", job["earliest"])))
-        if sweep is None:
-            continue
+    for index, sweep in sweep_predecessors(jobs).items():
         model.add(sum(present for _, present, _ in chosen[index])
                   <= sum(present for _, present, _ in chosen[sweep]))
         for _, mop_present, mop_starts in chosen[index]:

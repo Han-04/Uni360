@@ -12,6 +12,15 @@ typedef AssignedWorkLoader = Future<List<AssignedWork>> Function(
   DateTime? date,
 );
 
+typedef PatrolRosterLoader = Future<List<PatrolRosterDay>> Function();
+typedef PatrolRosterDay = ({
+  DateTime date,
+  DateTime? starts,
+  DateTime? ends,
+  DateTime? breakStarts,
+  String status,
+});
+
 DateTime malaysiaTime(DateTime time) =>
     time.toUtc().add(const Duration(hours: 8));
 
@@ -126,9 +135,31 @@ abstract interface class AssignedWorkActions {
   Future<String> evidenceUrl(String path);
 }
 
-class AssignedWorkRepository implements AssignedWorkActions {
+abstract interface class WorkOrderPatrolMapAccess {
+  Future<bool> hasCampusPatrolMap(String orderId);
+}
+
+class AssignedWorkRepository
+    implements AssignedWorkActions, WorkOrderPatrolMapAccess {
   const AssignedWorkRepository(this._client);
   final SupabaseClient _client;
+
+  Future<List<PatrolRosterDay>> loadPatrolRoster() async {
+    final week = await _client.rpc<Map<String, dynamic>?>(
+      'my_fixed_patrol_week',
+    );
+    return [
+      for (final row in (week?['days'] as List? ?? const []))
+        (
+          date: DateTime.parse(row['date'] as String),
+          starts: DateTime.tryParse(row['starts']?.toString() ?? ''),
+          ends: DateTime.tryParse(row['ends']?.toString() ?? ''),
+          breakStarts: DateTime.tryParse(row['break_starts']?.toString() ?? ''),
+          status: row['status'] as String,
+        ),
+    ];
+  }
+
   PatrolRouteRepository get patrolRoutes => PatrolRouteRepository(_client);
   static const _fields = '''
     id,title,instructions,checklist,scheduled_for,due_at,status,checked_items,worker_notes,review_note,started_at,submitted_at,requires_patrol_route,
@@ -249,6 +280,12 @@ class AssignedWorkRepository implements AssignedWorkActions {
           params: {'target_order': orderId},
         ),
       );
+
+  @override
+  Future<bool> hasCampusPatrolMap(String orderId) => _client.rpc<bool>(
+    'work_order_has_campus_patrol_map',
+    params: {'target_order': orderId},
+  );
 
   @override
   Future<List<FacilityCheck>> scanFacility(String orderId, String code) async =>

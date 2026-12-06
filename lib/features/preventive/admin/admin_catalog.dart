@@ -260,7 +260,7 @@ class _FacilityPageState extends State<_FacilityPage> {
     final saved = await adminDeactivate(
       context,
       'Deactivate facility?',
-      'New work orders will be blocked for ${row['name']} and its sub-locations. Existing work orders will be kept.',
+      'Assigned and in-progress work orders for ${row['name']} and its sub-locations will be cancelled. Submitted and completed work orders will be kept.',
       () => data.write(
         data
             .table('preventive_facility')

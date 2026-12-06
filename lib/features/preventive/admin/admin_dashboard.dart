@@ -15,6 +15,7 @@ import 'admin_approvals.dart';
 import 'admin_catalog.dart';
 import 'admin_cleaning_optimizer.dart';
 import 'admin_data.dart';
+import 'admin_fixed_patrol.dart';
 import 'admin_leave_requests.dart';
 import 'admin_overview.dart';
 import 'admin_overdue_tasks.dart';
@@ -341,16 +342,19 @@ class _WorkspaceState extends State<_Workspace> {
   CorrectiveAdminPage? correctivePage;
   int _correctiveSelection = 0;
   int overdueCount = 0;
+  int patrolGapCount = 0;
+  bool patrolFromAlert = false;
   Timer? overdueTimer;
 
   @override
   void initState() {
     super.initState();
     unawaited(refreshOverdueCount());
-    overdueTimer = Timer.periodic(
-      const Duration(minutes: 1),
-      (_) => refreshOverdueCount(),
-    );
+    unawaited(refreshPatrolGapCount());
+    overdueTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      unawaited(refreshOverdueCount());
+      unawaited(refreshPatrolGapCount());
+    });
   }
 
   @override
@@ -370,10 +374,22 @@ class _WorkspaceState extends State<_Workspace> {
     }
   }
 
+  Future<void> refreshPatrolGapCount() async {
+    try {
+      final count = await widget.data.fixedPatrolGapCount();
+      if (mounted && patrolGapCount != count) {
+        setState(() => patrolGapCount = count);
+      }
+    } catch (_) {
+      // Keep the last count while the connection is unavailable.
+    }
+  }
+
   void select(_AdminSection section, {AdminOverviewDestination? schedule}) {
     setState(() {
       selected = section;
       overviewSchedule = schedule;
+      patrolFromAlert = false;
     });
     if (section == _AdminSection.overdue) unawaited(refreshOverdueCount());
   }
@@ -530,6 +546,10 @@ class _WorkspaceState extends State<_Workspace> {
             data: data,
             padding: padding,
           ),
+          _AdminSection.autoSchedule when patrolFromAlert => AdminFixedPatrol(
+            data: data,
+            back: () => select(_AdminSection.autoSchedule),
+          ),
           _AdminSection.autoSchedule when overviewSchedule != null => Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -562,6 +582,20 @@ class _WorkspaceState extends State<_Workspace> {
             leading: compact ? null : CurvedBackButton.forRoute(context),
             title: const Text('Uni360 Administration'),
             actions: [
+              if (patrolGapCount > 0)
+                IconButton(
+                  tooltip: 'Security patrol rounds needing coverage',
+                  icon: Badge.count(
+                    count: patrolGapCount,
+                    child: const Icon(Icons.notifications_outlined),
+                  ),
+                  onPressed: () => setState(() {
+                    selected = _AdminSection.autoSchedule;
+                    correctivePage = null;
+                    overviewSchedule = null;
+                    patrolFromAlert = true;
+                  }),
+                ),
               if (corrective != null)
                 IconButton(
                   tooltip: 'Staff attendance and performance',

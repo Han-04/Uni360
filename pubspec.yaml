@@ -41,6 +41,7 @@ flutter:
     - assets/tasks/empty-tasks.png
     - assets/tasks/deactivate.png
     - assets/tasks/tar-umt-campus.geojson
+    - assets/tasks/tar-umt-fixed-patrol-map.png
     - assets/facilities/empty-locations.png
     - assets/notifications/empty-mailbox.png
     - assets/fonts/selawik/LICENSE.txt

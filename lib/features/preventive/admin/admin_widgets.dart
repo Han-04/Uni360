@@ -700,6 +700,7 @@ Widget adminText(
   int lines = 1,
   int? minimumNumber,
   int? maximumNumber,
+  VoidCallback? refresh,
 }) => Padding(
   padding: const EdgeInsets.only(bottom: 12),
   child: TextFormField(
@@ -709,7 +710,10 @@ Widget adminText(
     maxLines: lines,
     obscureText: secret,
     keyboardType: minimumNumber != null ? TextInputType.number : null,
-    onChanged: (value) => values[key] = value,
+    onChanged: (value) {
+      values[key] = value;
+      refresh?.call();
+    },
     validator: (value) {
       final text = secret ? value ?? '' : (value ?? '').trim();
       if (!required && text.isEmpty) return null;

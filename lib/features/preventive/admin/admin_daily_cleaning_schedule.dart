@@ -9,6 +9,14 @@ typedef _DailyTemplate = ({
   List<TimeOfDay> times,
 });
 
+AdminRow? _templateByTitle(List<AdminRow> rows, String title) => rows
+    .where((row) => row['title'].toString().trim().toLowerCase() == title)
+    .firstOrNull;
+
+bool hasAlternatingFloorTemplates(List<AdminRow> rows) =>
+    _templateByTitle(rows, 'sweep floor') != null &&
+    _templateByTitle(rows, 'mop floor') != null;
+
 class AdminDailyCleaningSchedule extends StatefulWidget {
   const AdminDailyCleaningSchedule({
     super.key,
@@ -17,18 +25,17 @@ class AdminDailyCleaningSchedule extends StatefulWidget {
     required this.initialDate,
     required this.back,
     required this.onSaved,
+    this.alternatingFloors = false,
+    this.eventOnly = false,
   });
 
   final AdminData data;
   final List<AdminRow> templates;
+  final bool alternatingFloors;
+  final bool eventOnly;
   final DateTime initialDate;
   final VoidCallback back;
-  final void Function(
-    Set<String> templates,
-    Set<String> buildings,
-    DateTime starts,
-  )
-  onSaved;
+  final void Function(AdminRow saved, DateTime starts) onSaved;
 
   @override
   State<AdminDailyCleaningSchedule> createState() =>
@@ -37,8 +44,12 @@ class AdminDailyCleaningSchedule extends StatefulWidget {
 
 class _AdminDailyCleaningScheduleState
     extends State<AdminDailyCleaningSchedule> {
+  static const _sharedFloorId = 'alternating-floor-pair';
+
   late DateTime starts = widget.initialDate;
   final chosen = <String, _DailyTemplate>{};
+  AdminRow? floorEditor;
+  ({String sweep, String mop})? floorIds;
   AdminRow? editing;
   Future<ScheduleLocationPage>? locations;
   String search = '';
@@ -47,6 +58,89 @@ class _AdminDailyCleaningScheduleState
   bool saving = false;
   bool selectingAll = false;
   String? error;
+  String eventName = '';
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.alternatingFloors) {
+      final sweep = _templateByTitle(widget.templates, 'sweep floor')!;
+      final mop = _templateByTitle(widget.templates, 'mop floor')!;
+      chosen[sweep['id'] as String] = newDailyTemplate();
+      chosen[mop['id'] as String] = newDailyTemplate();
+      setAlternating(true);
+    }
+  }
+
+  _DailyTemplate newDailyTemplate() =>
+      (locations: {}, times: [const TimeOfDay(hour: 8, minute: 0)]);
+
+  List<AdminRow> get selectedTemplates => [
+    for (final row in widget.templates)
+      if (chosen.containsKey(row['id'])) row,
+  ];
+
+  List<AdminRow> get editors => [
+    for (final row in selectedTemplates)
+      if (row['id'] == floorIds?.sweep)
+        floorEditor!
+      else if (row['id'] != floorIds?.mop)
+        row,
+  ];
+
+  void setAlternating(bool enabled) {
+    if (!enabled) {
+      final previous = editing;
+      clearAlternating();
+      open(previous?['id'] == _sharedFloorId ? editors.firstOrNull : previous);
+      return;
+    }
+    final templates = selectedTemplates;
+    final sweep = _templateByTitle(templates, 'sweep floor')!;
+    final mop = _templateByTitle(templates, 'mop floor')!;
+    final sweepId = sweep['id'] as String;
+    final mopId = mop['id'] as String;
+    final sweepTypes = (sweep['cleaning_space_types'] as List).toSet();
+    final mopTypes = (mop['cleaning_space_types'] as List).toSet();
+    final sharedTypes = sweepTypes.intersection(mopTypes);
+    final sweepLocations = chosen[sweepId]!.locations;
+    final mopLocations = chosen[mopId]!.locations;
+    floorIds = (sweep: sweepId, mop: mopId);
+    floorEditor = {
+      'id': _sharedFloorId,
+      'title': 'Sweep and mop',
+      'cleaning_space_types': sharedTypes.toList(),
+    };
+    chosen[_sharedFloorId] = (
+      locations: {
+        for (final entry in sweepLocations.entries)
+          if (sharedTypes.containsAll(sweepTypes) ||
+              mopLocations.containsKey(entry.key))
+            entry.key: entry.value,
+        for (final entry in mopLocations.entries)
+          if (sharedTypes.containsAll(mopTypes)) entry.key: entry.value,
+      },
+      times: [chosen[sweepId]!.times.first],
+    );
+    open(floorEditor);
+  }
+
+  void clearAlternating() {
+    final ids = floorIds;
+    final shared = chosen.remove(_sharedFloorId);
+    if (ids != null && shared != null) {
+      for (final id in [ids.sweep, ids.mop]) {
+        if (chosen[id]?.locations.isEmpty == true) {
+          chosen[id] = (
+            locations: {...shared.locations},
+            times: [...shared.times],
+          );
+        }
+      }
+    }
+    floorEditor = null;
+    floorIds = null;
+  }
 
   _SelectedLocation locationDetails(AdminRow row) =>
       (path: row['path'] as String, building: row['building'] as String);
@@ -76,19 +170,14 @@ class _AdminDailyCleaningScheduleState
   }
 
   void selectTemplate(AdminRow template, bool selected) {
+    final id = template['id'] as String;
     if (selected) {
-      chosen[template['id'] as String] = (
-        locations: {},
-        times: [const TimeOfDay(hour: 8, minute: 0)],
-      );
+      chosen[id] = newDailyTemplate();
       open(template);
     } else {
-      chosen.remove(template['id']);
-      open(
-        widget.templates
-            .where((row) => chosen.containsKey(row['id']))
-            .firstOrNull,
-      );
+      if (id == floorIds?.sweep || id == floorIds?.mop) clearAlternating();
+      chosen.remove(id);
+      open(editors.firstOrNull);
     }
   }
 
@@ -176,41 +265,63 @@ class _AdminDailyCleaningScheduleState
     }
   }
 
+  bool get canSave =>
+      !saving &&
+      !selectingAll &&
+      (!widget.eventOnly || eventName.trim().isNotEmpty) &&
+      editors.isNotEmpty &&
+      editors.every((row) => chosen[row['id']]!.locations.isNotEmpty);
+
   Future<void> save() async {
-    if (saving ||
-        selectingAll ||
-        chosen.isEmpty ||
-        chosen.values.any((template) => template.locations.isEmpty)) {
-      return;
-    }
+    if (!canSave) return;
     setState(() {
       saving = true;
       error = null;
     });
     try {
-      final count = await widget.data.saveDailyCleaningSchedules({
-        'starts_on': isoDate(starts),
-        'schedule_templates': [
-          for (final entry in chosen.entries)
-            {
-              'template_id': entry.key,
-              'facility_ids': entry.value.locations.keys.toList(),
-              'start_times': entry.value.times.map(clockValue).toList(),
-            },
-        ],
-      });
-      if (!mounted) return;
-      adminMessage(context, '$count daily template-location schedules saved.');
-      widget.onSaved(
-        chosen.keys.toSet(),
-        chosen.values
-            .expand(
-              (template) =>
-                  template.locations.values.map((space) => space.building),
-            )
-            .toSet(),
-        starts,
+      final settings = {
+        for (final editor in editors)
+          editor['id'] as String: chosen[editor['id']]!,
+      };
+      final daily = settings.entries.where(
+        (entry) => entry.key != _sharedFloorId,
       );
+      final shared = settings[_sharedFloorId];
+      final ids = floorIds;
+      final schedules = [
+        for (final entry in daily)
+          {
+            'template_id': entry.key,
+            'facility_ids': entry.value.locations.keys.toList(),
+            'start_times': entry.value.times.map(clockValue).toList(),
+          },
+      ];
+      final saved = widget.eventOnly
+          ? await widget.data.createEventCleaningSchedule({
+              'event_name': eventName.trim(),
+              'event_date': isoDate(starts),
+              'schedule_templates': schedules,
+            })
+          : await widget.data.createSavedCleaningSchedule({
+              'starts_on': isoDate(starts),
+              'schedule_templates': schedules,
+              if (shared != null && ids != null)
+                'alternating_floor_schedule': {
+                  'facility_ids': shared.locations.keys.toList(),
+                  'sweep_template': ids.sweep,
+                  'mop_template': ids.mop,
+                  'earliest_start': clockValue(shared.times.single),
+                },
+            });
+      if (!mounted) return;
+      final count = saved['count'];
+      adminMessage(
+        context,
+        shared != null
+            ? 'Saved $count schedules, including alternating sweep and mop for ${shared.locations.length} locations.'
+            : '$count daily template-location schedules saved.',
+      );
+      widget.onSaved(saved, starts);
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -223,10 +334,15 @@ class _AdminDailyCleaningScheduleState
 
   Widget startTimes(AdminRow template) {
     final id = template['id'] as String;
+    final paired = id == _sharedFloorId;
     final times = chosen[id]!.times;
     return AdminSectionCard(
-      'Earliest start times for ${template['title']}',
-      subtitle: 'Malaysia time. Each time creates a separate daily occurrence.',
+      paired
+          ? 'Earliest start time for sweep and mop'
+          : 'Earliest start times for ${template['title']}',
+      subtitle: paired
+          ? 'Malaysia time'
+          : 'Malaysia time. Each time creates a separate daily occurrence.',
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Wrap(
@@ -255,11 +371,12 @@ class _AdminDailyCleaningScheduleState
                     ),
                 ],
               ),
-            AdminCommandButton(
-              label: 'Add time',
-              icon: Icons.add,
-              onPressed: saving ? null : () => chooseTime(id),
-            ),
+            if (!paired)
+              AdminCommandButton(
+                label: 'Add time',
+                icon: Icons.add,
+                onPressed: saving ? null : () => chooseTime(id),
+              ),
           ],
         ),
       ),
@@ -380,15 +497,33 @@ class _AdminDailyCleaningScheduleState
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       adminBackAction('Auto Schedule Task', widget.back),
-      const AdminHeading(
-        'Create daily schedule',
-        subtitle: 'Choose templates and set their fixed locations and earliest start times.',
+      AdminHeading(
+        widget.eventOnly
+            ? 'Add event cleaning schedule'
+            : 'Create daily schedule',
+        subtitle: widget.eventOnly
+            ? 'Choose the event date, tasks, locations, and extra start times.'
+            : 'Choose templates and set their fixed locations and earliest start times.',
       ),
       const SizedBox(height: 16),
+      if (widget.eventOnly) ...[
+        SizedBox(
+          width: 360,
+          child: TextField(
+            enabled: !saving,
+            maxLength: 120,
+            decoration: const InputDecoration(labelText: 'Event name'),
+            onChanged: (name) => setState(() => eventName = name),
+          ),
+        ),
+        const SizedBox(height: 8),
+      ],
       OutlinedButton.icon(
         onPressed: saving ? null : chooseDate,
         icon: const Icon(Icons.calendar_today_outlined),
-        label: Text('Starts ${isoDate(starts)}'),
+        label: Text(
+          '${widget.eventOnly ? 'Event date' : 'Starts'} ${isoDate(starts)}',
+        ),
       ),
       const SizedBox(height: 16),
       Wrap(
@@ -399,17 +534,33 @@ class _AdminDailyCleaningScheduleState
             FilterChip(
               label: Text(row['title'] as String),
               selected: chosen.containsKey(row['id']),
-              onSelected: saving ? null : (value) => selectTemplate(row, value),
+              onSelected: saving || selectingAll
+                  ? null
+                  : (value) => selectTemplate(row, value),
             ),
         ],
       ),
-      if (chosen.isNotEmpty) ...[
+      if (!widget.eventOnly && hasAlternatingFloorTemplates(selectedTemplates))
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          controlAffinity: ListTileControlAffinity.leading,
+          title: const Text('Alternate sweep and mop every two days'),
+          subtitle: const Text(
+            'Sweep and mop use one set of locations split into two groups. '
+            'Other selected templates keep their daily times.',
+          ),
+          value: floorIds != null,
+          onChanged: saving || selectingAll
+              ? null
+              : (value) => setAlternating(value == true),
+        ),
+      if (editors.isNotEmpty) ...[
         const SizedBox(height: 16),
         Wrap(
           spacing: 8,
           runSpacing: 6,
           children: [
-            for (final row in widget.templates)
+            for (final row in editors)
               if (chosen[row['id']] case final spaces?)
                 ChoiceChip(
                   label: Text(
@@ -432,21 +583,28 @@ class _AdminDailyCleaningScheduleState
           message,
           style: TextStyle(color: Theme.of(context).colorScheme.error),
         ),
-      if (chosen.values.any((template) => template.locations.isEmpty))
+      if (editors.any((row) => chosen[row['id']]!.locations.isEmpty))
         const Padding(
           padding: EdgeInsets.only(top: 12),
           child: Text('Select at least one location for each template.'),
         ),
+      if (floorIds != null)
+        const Padding(
+          padding: EdgeInsets.only(top: 12),
+          child: Text(
+            'Saving replaces upcoming sweep and mop schedules at the shared locations.',
+          ),
+        ),
       const SizedBox(height: 16),
       AdminCommandButton(
-        label: saving ? 'Saving…' : 'Save daily schedule',
-        onPressed:
-            saving ||
-                selectingAll ||
-                chosen.isEmpty ||
-                chosen.values.any((template) => template.locations.isEmpty)
-            ? null
-            : save,
+        label: saving
+            ? 'Saving…'
+            : widget.eventOnly
+            ? 'Save event schedule'
+            : floorIds != null
+            ? 'Save schedule'
+            : 'Save daily schedule',
+        onPressed: canSave ? save : null,
       ),
     ],
   );

@@ -9,6 +9,11 @@ import 'admin_availability.dart';
 import 'admin_data.dart';
 import 'admin_widgets.dart';
 
+const _fixedShiftLabels = {
+  'morning': 'Morning · 8:00 AM–4:00 PM',
+  'afternoon': 'Afternoon · 2:00 PM–10:00 PM',
+};
+
 class AdminWorkforce extends StatefulWidget {
   const AdminWorkforce({super.key, required this.data});
   final AdminData data;
@@ -35,8 +40,24 @@ class _AdminWorkforceState extends State<AdminWorkforce> {
       jobRole: jobRole,
       pageSize: _pageSize,
     );
+    final pageRows = rows.take(_pageSize).toList();
+    if (pageRows.isEmpty) return (rows: pageRows, hasNext: false);
+    final (withPhotos, profiles) = await (
+      data.withWorkerPhotoUrls(pageRows),
+      data.table('worker_profile').select('worker_id,fixed_shift').inFilter(
+        'worker_id',
+        [for (final row in pageRows) row['worker_id']],
+      ),
+    ).wait;
+    final shiftByWorker = {
+      for (final profile in profiles)
+        profile['worker_id']: profile['fixed_shift'],
+    };
     return (
-      rows: await data.withWorkerPhotoUrls(rows.take(_pageSize).toList()),
+      rows: [
+        for (final row in withPhotos)
+          {...row, 'fixed_shift': shiftByWorker[row['worker_id']]},
+      ],
       hasNext: rows.length > _pageSize,
     );
   }
@@ -106,13 +127,14 @@ class _AdminWorkforceState extends State<AdminWorkforce> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               AdminTable(
-                ['Worker', 'Employee ID', 'Job role', 'Actions'],
+                ['Worker', 'Employee ID', 'Job role', 'Fixed shift', 'Actions'],
                 [
                   for (final row in result.rows)
                     [
                       adminWorkerNameCell(row),
                       adminCell(row['employee_id']),
                       adminCell(row['job_role']),
+                      adminCell(_fixedShiftLabels[row['fixed_shift']]),
                       AdminCommandButton(
                         label: 'Open profile',
                         icon: Icons.account_circle_outlined,
@@ -167,7 +189,7 @@ class _WorkerProfileState extends State<_WorkerProfile> {
       data
           .table('worker_profile')
           .select(
-            'worker_id,job_role,employment_status,current_workload,daily_work_limit_minutes',
+            'worker_id,job_role,fixed_shift,employment_status,current_workload,daily_work_limit_minutes',
           )
           .eq('worker_id', workerId)
           .single(),
@@ -203,9 +225,14 @@ class _WorkerProfileState extends State<_WorkerProfile> {
     final saved = await adminForm(
       context,
       'Edit worker profile',
-      profile,
-      (values, _) => [
-        adminText(values, 'job_role', 'Job role', max: 120),
+      {...profile, 'fixed_shift': profile['fixed_shift'] ?? ''},
+      (values, refresh) => [
+        adminText(values, 'job_role', 'Job role', max: 120, refresh: refresh),
+        if (optionalField(values, 'job_role')?.toLowerCase() == 'cleaner')
+          adminSelect(values, 'fixed_shift', 'Fixed shift', {
+            '': 'No fixed shift',
+            ..._fixedShiftLabels,
+          }, refresh),
         adminText(
           values,
           'employment_status',
@@ -236,6 +263,11 @@ class _WorkerProfileState extends State<_WorkerProfile> {
               .table('worker_profile')
               .update({
                 'job_role': optionalField(values, 'job_role'),
+                'fixed_shift':
+                    optionalField(values, 'job_role')?.toLowerCase() ==
+                        'cleaner'
+                    ? optionalField(values, 'fixed_shift')
+                    : null,
                 'employment_status': fieldText(values, 'employment_status'),
                 'current_workload': int.parse(
                   fieldText(values, 'current_workload'),
@@ -511,10 +543,11 @@ class _WorkerProfileState extends State<_WorkerProfile> {
                 ),
               ],
               child: AdminTable(
-                ['Job role', 'Workload', 'Daily work limit'],
+                ['Job role', 'Fixed shift', 'Workload', 'Daily work limit'],
                 [
                   [
                     adminCell(profile['job_role']),
+                    adminCell(_fixedShiftLabels[profile['fixed_shift']]),
                     adminCell(profile['current_workload']),
                     adminCell('${profile['daily_work_limit_minutes']} min'),
                   ],

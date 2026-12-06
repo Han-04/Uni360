@@ -431,12 +431,18 @@ class _AdminFacilitySchedulesState extends State<AdminFacilitySchedules> {
                     adminCell(
                       '${slot['template']['title']}${slot['plan_active'] != true || slot['template']['is_active'] != true ? " · Inactive assignment" : ""}',
                     ),
-                    adminCell(_frequency[slot['frequency']]),
+                    adminCell(
+                      slot['frequency'] == 'every_two_days'
+                          ? 'Every two days'
+                          : _frequency[slot['frequency']],
+                    ),
                     adminCell(_localTime(slot['local_time'])),
                     adminCell(slot['starts_on']),
                     adminCell(slot['ends_on']),
                     adminCommandRow([
-                      if (active && slot['template']['is_active'] == true)
+                      if (slot['frequency'] == 'every_two_days')
+                        const Text('Manage in Auto Schedule Task')
+                      else if (active && slot['template']['is_active'] == true)
                         AdminCommandButton.edit(onPressed: () => edit(slot)),
                       AdminCommandButton.deactivate(
                         onPressed: () => _deactivateRecord(slot),
