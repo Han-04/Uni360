@@ -5,9 +5,10 @@ import 'package:flutter/services.dart';
 
 import '../../../core/utils/formatters.dart';
 import 'admin_data.dart';
+import 'admin_location_picker.dart' show ModernAdminPalette;
 
-const _scheduledColor = Color(0xFFF48738);
-const _completedColor = Color(0xFF2863C4);
+const _scheduledColor = Color(0xFFF59E0B);
+const _completedColor = Color(0xFF4F46E5);
 
 class AdminOverviewChart extends StatefulWidget {
   const AdminOverviewChart({super.key, required this.days});
@@ -39,14 +40,40 @@ class _AdminOverviewChartState extends State<AdminOverviewChart> {
     String describeDay(AdminOverviewDay day) =>
         '${dateLabel(day.day)} · ${day.scheduled} scheduled · ${day.completed} completed';
     final summary = '$completed of $scheduled completed';
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final pct = scheduled == 0 ? 0 : ((completed / scheduled) * 100).round();
     final dateFormat = MaterialLocalizations.of(context).formatShortMonthDay;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(summary, style: theme.textTheme.titleSmall),
-        const SizedBox(height: 12),
+        Row(
+          children: [
+            Text(
+              summary,
+              style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: ModernAdminPalette.ink,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+              decoration: BoxDecoration(
+                color: ModernAdminPalette.indigoSoft,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Text(
+                '$pct% rate',
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: ModernAdminPalette.indigoDark,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
         LayoutBuilder(
           builder: (context, constraints) {
             final size = Size(constraints.maxWidth, 220);
@@ -105,12 +132,10 @@ class _AdminOverviewChartState extends State<AdminOverviewChart> {
                               plot: plot,
                               selected: selected,
                               dateFormat: dateFormat,
-                              gridColor: colors.outlineVariant.withValues(
-                                alpha: .55,
-                              ),
-                              guideColor: colors.outlineVariant,
-                              labelColor: colors.onSurfaceVariant,
-                              surface: colors.surface,
+                              gridColor: ModernAdminPalette.border,
+                              guideColor: ModernAdminPalette.indigoBorder,
+                              labelColor: ModernAdminPalette.inkMuted,
+                              surface: ModernAdminPalette.surface,
                             ),
                           ),
                           if (selected != null && checked != null)
@@ -149,13 +174,32 @@ class _AdminOverviewChartState extends State<AdminOverviewChart> {
     );
   }
 
-  Widget _legend(Color color, String name) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Container(width: 13, height: 3, color: color),
-      const SizedBox(width: 6),
-      Text(name),
-    ],
+  Widget _legend(Color color, String name) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+    decoration: BoxDecoration(
+      color: ModernAdminPalette.canvas,
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(color: ModernAdminPalette.border),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 9,
+          height: 9,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          name,
+          style: const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: ModernAdminPalette.inkSecondary,
+          ),
+        ),
+      ],
+    ),
   );
 }
 
@@ -166,26 +210,25 @@ class _ChartTooltip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
     return Material(
-      color: colors.surface,
-      elevation: 5,
-      shadowColor: Colors.black26,
+      color: ModernAdminPalette.ink,
+      elevation: 8,
+      shadowColor: const Color(0x330F172A),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: colors.outlineVariant),
       ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               dateLabel(day.day),
-              style: theme.textTheme.labelLarge?.copyWith(
+              style: const TextStyle(
+                fontSize: 12.5,
                 fontWeight: FontWeight.w700,
+                color: Colors.white,
               ),
             ),
             const SizedBox(height: 6),
@@ -197,21 +240,30 @@ class _ChartTooltip extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(vertical: 2),
                 child: Row(
                   children: [
-                    DecoratedBox(
+                    Container(
+                      width: 8,
+                      height: 8,
                       decoration: BoxDecoration(
                         color: color,
-                        borderRadius: BorderRadius.circular(2),
+                        shape: BoxShape.circle,
                       ),
-                      child: const SizedBox.square(dimension: 8),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: Text(name, style: theme.textTheme.bodySmall),
+                      child: Text(
+                        name,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFFCBD5E1),
+                        ),
+                      ),
                     ),
                     Text(
                       '$count',
-                      style: theme.textTheme.labelMedium?.copyWith(
+                      style: const TextStyle(
+                        fontSize: 12.5,
                         fontWeight: FontWeight.w700,
+                        color: Colors.white,
                       ),
                     ),
                   ],
@@ -342,7 +394,15 @@ class _CompletionPainter extends CustomPainter {
         ..close();
       canvas.drawPath(
         area,
-        Paint()..color = _completedColor.withValues(alpha: .035),
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              _completedColor.withValues(alpha: 0.16),
+              _completedColor.withValues(alpha: 0.0),
+            ],
+          ).createShader(bounds),
       );
     }
     if (selected case final index?) {
@@ -398,7 +458,7 @@ class _CompletionPainter extends CustomPainter {
     path,
     Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2
+      ..strokeWidth = 2.5
       ..strokeJoin = StrokeJoin.round
       ..strokeCap = StrokeCap.round
       ..color = color,

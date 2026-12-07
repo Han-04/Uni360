@@ -196,13 +196,12 @@ class _AdminDailyCleaningScheduleState
     final initial = index == null
         ? times.last.replacing(hour: (times.last.hour + 1) % 24)
         : times[index];
+    final field = widget.eventOnly ? 'start time' : 'earliest start time';
     final value = await showTimePicker(
       context: context,
       initialTime: initial,
       initialEntryMode: TimePickerEntryMode.input,
-      helpText: index == null
-          ? 'Add earliest start time'
-          : 'Edit earliest start time',
+      helpText: index == null ? 'Add $field' : 'Edit $field',
     );
     if (value == null || !mounted) return;
     if (index != null && times[index] == value) return;
@@ -272,6 +271,60 @@ class _AdminDailyCleaningScheduleState
       editors.isNotEmpty &&
       editors.every((row) => chosen[row['id']]!.locations.isNotEmpty);
 
+  Future<bool> confirmEventOverlap(
+    String date,
+    List<AdminRow> conflicts,
+  ) async {
+    String formatClock(Object? value) {
+      final parts = (value as String).split(':');
+      return TimeOfDay(
+        hour: int.parse(parts[0]),
+        minute: int.parse(parts[1]),
+      ).format(context);
+    }
+
+    return await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Cleaning time conflict'),
+            scrollable: true,
+            content: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'These times overlap fixed cleaning on $date (Malaysia time).',
+                ),
+                const SizedBox(height: 12),
+                for (final conflict in conflicts)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      '${conflict['event_task']} · ${formatClock(conflict['event_start'])}–${formatClock(conflict['event_end'])}\n'
+                      'Fixed ${conflict['fixed_task']} · ${formatClock(conflict['fixed_start'])}–${formatClock(conflict['fixed_end'])} · '
+                      '${conflict['location_count']} selected location(s)',
+                    ),
+                  ),
+                const Text(
+                  'You can change the times or allow different cleaners to work at the same location at the same time.',
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('Edit times'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('Schedule Anyway'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
   Future<void> save() async {
     if (!canSave) return;
     setState(() {
@@ -296,12 +349,14 @@ class _AdminDailyCleaningScheduleState
             'start_times': entry.value.times.map(clockValue).toList(),
           },
       ];
-      final saved = widget.eventOnly
-          ? await widget.data.createEventCleaningSchedule({
-              'event_name': eventName.trim(),
-              'event_date': isoDate(starts),
-              'schedule_templates': schedules,
-            })
+      final eventRequest = {
+        'event_name': eventName.trim(),
+        'event_date': isoDate(starts),
+        'schedule_templates': schedules,
+        'allow_overlap': false,
+      };
+      var saved = widget.eventOnly
+          ? await widget.data.createEventCleaningSchedule(eventRequest)
           : await widget.data.createSavedCleaningSchedule({
               'starts_on': isoDate(starts),
               'schedule_templates': schedules,
@@ -314,6 +369,20 @@ class _AdminDailyCleaningScheduleState
                 },
             });
       if (!mounted) return;
+      final conflicts = adminRows(saved['conflicts']);
+      if (widget.eventOnly && conflicts.isNotEmpty) {
+        final confirmed = await confirmEventOverlap(isoDate(starts), conflicts);
+        if (!mounted) return;
+        if (!confirmed) {
+          setState(() => saving = false);
+          return;
+        }
+        saved = await widget.data.createEventCleaningSchedule({
+          ...eventRequest,
+          'allow_overlap': true,
+        });
+        if (!mounted) return;
+      }
       final count = saved['count'];
       adminMessage(
         context,
@@ -336,11 +405,16 @@ class _AdminDailyCleaningScheduleState
     final id = template['id'] as String;
     final paired = id == _sharedFloorId;
     final times = chosen[id]!.times;
+    final heading = widget.eventOnly
+        ? 'Exact start times'
+        : 'Earliest start times';
     return AdminSectionCard(
       paired
           ? 'Earliest start time for sweep and mop'
-          : 'Earliest start times for ${template['title']}',
-      subtitle: paired
+          : '$heading for ${template['title']}',
+      subtitle: widget.eventOnly
+          ? 'Malaysia time. The draft leaves a round unassigned if no cleaner is available at its selected time.'
+          : paired
           ? 'Malaysia time'
           : 'Malaysia time. Each time creates a separate daily occurrence.',
       child: Padding(
@@ -502,7 +576,7 @@ class _AdminDailyCleaningScheduleState
             ? 'Add event cleaning schedule'
             : 'Create daily schedule',
         subtitle: widget.eventOnly
-            ? 'Choose the event date, tasks, locations, and extra start times.'
+            ? 'Choose the event date, tasks, locations, and exact start times.'
             : 'Choose templates and set their fixed locations and earliest start times.',
       ),
       const SizedBox(height: 16),

@@ -87,6 +87,19 @@ Deno.serve(async (request) => {
       return fail('Check the full name, employee ID and phone number.', 400);
     }
     const contact = { full_name, employee_id, phone };
+    const roster = input.guardRoster;
+    if (roster !== undefined) {
+      if (input.action !== 'create' || targetRole !== 'worker') {
+        return fail('A guard roster can only be set when creating a worker.', 400);
+      }
+      if (!roster || ![0, 8, 16].includes(roster.startHour) ||
+          !Number.isInteger(roster.workdays) || roster.workdays < 1 || roster.workdays > 127) {
+        return fail('Choose a valid shift and one to five repeating workdays.', 400);
+      }
+      if (roster.workdays.toString(2).replaceAll('0', '').length > 5) {
+        return fail('A guard can work at most 35 hours per week.', 400);
+      }
+    }
     if (input.action === 'edit') {
       const avatar = multipart ? input.avatar as File : null;
       const changeAvatar = avatar !== null || input.removeAvatar === true;
@@ -161,7 +174,17 @@ Deno.serve(async (request) => {
       return fail('Could not create the sign-in. Check the email and password requirements.', 400);
     }
     const userId = created.user.id;
-    const { error: insertError } = await client.from('account').insert({ ...contact, user_id: userId, role: targetRole });
+    const { error: insertError } = roster
+      ? await client.rpc('create_guard_account_with_roster', {
+        administrator_id: identity.user.id,
+        guard_id: userId,
+        employee_number: employee_id,
+        guard_name: full_name,
+        guard_phone: phone,
+        start_hour: roster.startHour,
+        workdays: roster.workdays,
+      })
+      : await client.from('account').insert({ ...contact, user_id: userId, role: targetRole });
     if (insertError) {
       const { error: cleanupError } = await client.auth.admin.deleteUser(userId);
       if (cleanupError) {
@@ -169,6 +192,7 @@ Deno.serve(async (request) => {
         return fail('Creation could not be confirmed. Contact the project owner before retrying.', 500);
       }
       if (insertError.code === '23505') return fail('That employee ID is already in use.', 409);
+      if (roster && insertError.code === '23514') return fail(insertError.message, 400);
       throw insertError;
     }
     return json({ ok: true }, 201);

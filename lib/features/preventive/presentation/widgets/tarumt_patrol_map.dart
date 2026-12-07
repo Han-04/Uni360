@@ -1,0 +1,1762 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import '../../../../core/utils/formatters.dart';
+import '../../../../core/widgets/facility_qr_painter.dart';
+import '../../data/assigned_work_repository.dart' show malaysiaTime;
+
+const tarumtCampusMapAsset = 'assets/tasks/tar-umt-campus-location-map.png';
+const tarumtCampusMapAspectRatio = 2992 / 1926;
+
+class PatrolCheckpoint {
+  const PatrolCheckpoint({
+    required this.id,
+    required this.order,
+    required this.label,
+    required this.x,
+    required this.y,
+    this.facilityId,
+    required this.qrCode,
+    this.scannedAt,
+    this.scanOrder,
+    this.outOfOrder = false,
+  });
+
+  final String id;
+  final int order;
+  final String label;
+  final double x;
+  final double y;
+  final String? facilityId;
+  final String qrCode;
+  final DateTime? scannedAt;
+  final int? scanOrder;
+  final bool outOfOrder;
+
+  bool get isScanned => scannedAt != null;
+
+  PatrolCheckpoint copyWith({
+    int? order,
+    String? label,
+    double? x,
+    double? y,
+    String? facilityId,
+    String? qrCode,
+  }) => PatrolCheckpoint(
+    id: id,
+    order: order ?? this.order,
+    label: label ?? this.label,
+    x: x ?? this.x,
+    y: y ?? this.y,
+    facilityId: facilityId ?? this.facilityId,
+    qrCode: qrCode ?? this.qrCode,
+    scannedAt: scannedAt,
+    scanOrder: scanOrder,
+    outOfOrder: outOfOrder,
+  );
+
+  Map<String, dynamic> toTemplateJson() => {
+    'id': id,
+    'order': order,
+    'label': label,
+    'x': double.parse(x.toStringAsFixed(4)),
+    'y': double.parse(y.toStringAsFixed(4)),
+    'facility_id': facilityId,
+    'qr_code': qrCode,
+  };
+
+  factory PatrolCheckpoint.fromTemplateJson(
+    Map<String, dynamic> row, [
+    int fallbackOrder = 1,
+  ]) {
+    final id = (row['id'] ?? row['checkpoint_key'] ?? 'cp-$fallbackOrder')
+        .toString();
+    return PatrolCheckpoint(
+      id: id,
+      order: (row['order'] ?? row['sort_order'] ?? fallbackOrder) as int,
+      label: (row['label'] ?? 'Checkpoint $fallbackOrder').toString(),
+      x: ((row['x'] ?? row['map_x'] ?? 0.5) as num).toDouble().clamp(0.0, 1.0),
+      y: ((row['y'] ?? row['map_y'] ?? 0.5) as num).toDouble().clamp(0.0, 1.0),
+      facilityId: row['facility_id']?.toString(),
+      qrCode:
+          (row['qr_code'] ?? 'uni360:patrol-checkpoint:$id').toString(),
+      scannedAt: row['scanned_at'] == null
+          ? null
+          : DateTime.tryParse(row['scanned_at'].toString()),
+      scanOrder: row['scan_order'] as int?,
+      outOfOrder: row['out_of_order'] == true,
+    );
+  }
+}
+
+List<PatrolCheckpoint> parsePatrolCheckpoints(Object? raw) {
+  if (raw is! List) return const [];
+  final list = <PatrolCheckpoint>[];
+  for (var i = 0; i < raw.length; i++) {
+    final item = raw[i];
+    if (item is Map) {
+      list.add(
+        PatrolCheckpoint.fromTemplateJson(
+          item.cast<String, dynamic>(),
+          i + 1,
+        ),
+      );
+    }
+  }
+  list.sort((a, b) => a.order.compareTo(b.order));
+  return list;
+}
+
+List<PatrolCheckpoint> defaultTarumtPatrolCheckpoints() => const [
+  PatrolCheckpoint(
+    id: 'cp-gate-1',
+    order: 1,
+    label: 'Main Entrance (Gate 1)',
+    x: 0.365,
+    y: 0.640,
+    qrCode: 'uni360:patrol-checkpoint:cp-gate-1',
+  ),
+  PatrolCheckpoint(
+    id: 'cp-block-a-b',
+    order: 2,
+    label: 'Block A & Block B (Khaw Kai Boh)',
+    x: 0.205,
+    y: 0.595,
+    qrCode: 'uni360:patrol-checkpoint:cp-block-a-b',
+  ),
+  PatrolCheckpoint(
+    id: 'cp-citc-gate-2',
+    order: 3,
+    label: 'CITC & Gate 2',
+    x: 0.185,
+    y: 0.805,
+    qrCode: 'uni360:patrol-checkpoint:cp-citc-gate-2',
+  ),
+  PatrolCheckpoint(
+    id: 'cp-red-bricks-gate-3',
+    order: 4,
+    label: 'Red Bricks Cafeteria & Gate 3',
+    x: 0.095,
+    y: 0.515,
+    qrCode: 'uni360:patrol-checkpoint:cp-red-bricks-gate-3',
+  ),
+  PatrolCheckpoint(
+    id: 'cp-block-d-p',
+    order: 5,
+    label: 'Block D & Block P',
+    x: 0.195,
+    y: 0.335,
+    qrCode: 'uni360:patrol-checkpoint:cp-block-d-p',
+  ),
+  PatrolCheckpoint(
+    id: 'cp-block-q-r',
+    order: 6,
+    label: 'Block Q & Block R (FSSH & FCCI)',
+    x: 0.265,
+    y: 0.220,
+    qrCode: 'uni360:patrol-checkpoint:cp-block-q-r',
+  ),
+  PatrolCheckpoint(
+    id: 'cp-library',
+    order: 7,
+    label: 'Library & Block M / N',
+    x: 0.295,
+    y: 0.340,
+    qrCode: 'uni360:patrol-checkpoint:cp-library',
+  ),
+  PatrolCheckpoint(
+    id: 'cp-sports-complex',
+    order: 8,
+    label: 'Sports Complex & Club House',
+    x: 0.495,
+    y: 0.285,
+    qrCode: 'uni360:patrol-checkpoint:cp-sports-complex',
+  ),
+  PatrolCheckpoint(
+    id: 'cp-hostel-gate-5',
+    order: 9,
+    label: 'TAR UMT Hostel (Gate 5)',
+    x: 0.745,
+    y: 0.195,
+    qrCode: 'uni360:patrol-checkpoint:cp-hostel-gate-5',
+  ),
+  PatrolCheckpoint(
+    id: 'cp-east-campus',
+    order: 10,
+    label: 'East Campus (Block SA-SE & Gate 7)',
+    x: 0.840,
+    y: 0.460,
+    qrCode: 'uni360:patrol-checkpoint:cp-east-campus',
+  ),
+  PatrolCheckpoint(
+    id: 'cp-dtar',
+    order: 11,
+    label: 'Dewan Tunku Abdul Rahman (DTAR)',
+    x: 0.465,
+    y: 0.440,
+    qrCode: 'uni360:patrol-checkpoint:cp-dtar',
+  ),
+  PatrolCheckpoint(
+    id: 'cp-arena',
+    order: 12,
+    label: 'TAR UMT Arena',
+    x: 0.375,
+    y: 0.520,
+    qrCode: 'uni360:patrol-checkpoint:cp-arena',
+  ),
+];
+
+/// Interactive TAR UMT campus map displaying patrol checkpoints, route lines,
+/// optional tap-to-place pins, and optional animated replay progress.
+class TarumtPatrolMapCanvas extends StatelessWidget {
+  const TarumtPatrolMapCanvas({
+    super.key,
+    required this.checkpoints,
+    this.onTapMap,
+    this.nextExpectedOrder,
+    this.replayProgress,
+    this.replayOrderedScanned,
+  });
+
+  final List<PatrolCheckpoint> checkpoints;
+  final void Function(double x, double y)? onTapMap;
+  final int? nextExpectedOrder;
+
+  /// When non-null (0.0 .. 1.0), renders the animated guard replay along
+  /// [replayOrderedScanned] (sorted chronologically by scan time).
+  final double? replayProgress;
+  final List<PatrolCheckpoint>? replayOrderedScanned;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        decoration: BoxDecoration(
+          border: Border.all(color: const Color(0xFFD5DCE4)),
+          borderRadius: BorderRadius.circular(12),
+          color: Colors.white,
+        ),
+        child: AspectRatio(
+          aspectRatio: tarumtCampusMapAspectRatio,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final width = constraints.maxWidth;
+              final height = constraints.maxHeight;
+              return GestureDetector(
+                onTapUp: onTapMap == null
+                    ? null
+                    : (details) {
+                        final x = (details.localPosition.dx / width).clamp(
+                          0.02,
+                          0.98,
+                        );
+                        final y = (details.localPosition.dy / height).clamp(
+                          0.02,
+                          0.98,
+                        );
+                        onTapMap!(x, y);
+                      },
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Image.asset(
+                      tarumtCampusMapAsset,
+                      fit: BoxFit.fill,
+                      filterQuality: FilterQuality.medium,
+                    ),
+                    CustomPaint(
+                      painter: _PatrolOverlayPainter(
+                        checkpoints: checkpoints,
+                        nextExpectedOrder: nextExpectedOrder,
+                        replayProgress: replayProgress,
+                        replayOrderedScanned: replayOrderedScanned,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PatrolOverlayPainter extends CustomPainter {
+  const _PatrolOverlayPainter({
+    required this.checkpoints,
+    this.nextExpectedOrder,
+    this.replayProgress,
+    this.replayOrderedScanned,
+  });
+
+  final List<PatrolCheckpoint> checkpoints;
+  final int? nextExpectedOrder;
+  final double? replayProgress;
+  final List<PatrolCheckpoint>? replayOrderedScanned;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (checkpoints.isEmpty) return;
+
+    Offset pointOf(PatrolCheckpoint cp) =>
+        Offset(cp.x * size.width, cp.y * size.height);
+
+    // 1. Planned route line connecting checkpoints in defined order.
+    final plannedPaint = Paint()
+      ..color = replayProgress == null
+          ? const Color(0xFF1D4ED8).withValues(alpha: 0.85)
+          : const Color(0xFF64748B).withValues(alpha: 0.45)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = math.max(2.2, size.width * 0.0032)
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    if (checkpoints.length > 1) {
+      final path = Path()..moveTo(pointOf(checkpoints.first).dx, pointOf(checkpoints.first).dy);
+      for (var i = 1; i < checkpoints.length; i++) {
+        final p = pointOf(checkpoints[i]);
+        path.lineTo(p.dx, p.dy);
+      }
+      canvas.drawPath(path, plannedPaint);
+
+      // Subtle dashed return segment back to checkpoint 1.
+      final lastPt = pointOf(checkpoints.last);
+      final firstPt = pointOf(checkpoints.first);
+      _drawDashedLine(
+        canvas,
+        lastPt,
+        firstPt,
+        plannedPaint..color = plannedPaint.color.withValues(alpha: 0.45),
+      );
+    }
+
+    // 2. Animated replay trail & moving guard indicator.
+    Offset? guardPosition;
+    final reachedIds = <String>{};
+    if (replayProgress != null &&
+        replayOrderedScanned != null &&
+        replayOrderedScanned!.isNotEmpty) {
+      final scanned = replayOrderedScanned!;
+      final progress = replayProgress!.clamp(0.0, 1.0);
+      if (scanned.length == 1) {
+        guardPosition = pointOf(scanned.first);
+        reachedIds.add(scanned.first.id);
+      } else {
+        final segLengths = <double>[];
+        var totalLen = 0.0;
+        for (var i = 0; i < scanned.length - 1; i++) {
+          final len = (pointOf(scanned[i + 1]) - pointOf(scanned[i])).distance;
+          segLengths.add(len);
+          totalLen += len;
+        }
+        final targetDist = totalLen * progress;
+        var walked = 0.0;
+        final trailPath = Path()
+          ..moveTo(pointOf(scanned.first).dx, pointOf(scanned.first).dy);
+        reachedIds.add(scanned.first.id);
+
+        for (var i = 0; i < segLengths.length; i++) {
+          final segLen = segLengths[i];
+          final a = pointOf(scanned[i]);
+          final b = pointOf(scanned[i + 1]);
+          if (walked + segLen <= targetDist || i == segLengths.length - 1 && progress >= 0.999) {
+            trailPath.lineTo(b.dx, b.dy);
+            reachedIds.add(scanned[i + 1].id);
+            guardPosition = b;
+            walked += segLen;
+          } else {
+            final t = segLen == 0 ? 0.0 : (targetDist - walked) / segLen;
+            final current = Offset.lerp(a, b, t.clamp(0.0, 1.0))!;
+            trailPath.lineTo(current.dx, current.dy);
+            guardPosition = current;
+            break;
+          }
+        }
+
+        final glowPaint = Paint()
+          ..color = const Color(0xFF16A34A).withValues(alpha: 0.30)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(7.0, size.width * 0.011)
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round;
+        final trailPaint = Paint()
+          ..color = const Color(0xFF16A34A)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(3.4, size.width * 0.0048)
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round;
+        canvas.drawPath(trailPath, glowPaint);
+        canvas.drawPath(trailPath, trailPaint);
+      }
+    }
+
+    // 3. Draw numbered checkpoint pins.
+    final radius = (size.width * 0.015).clamp(10.0, 16.0);
+    for (final cp in checkpoints) {
+      final center = pointOf(cp);
+      final isNext = nextExpectedOrder != null && cp.order == nextExpectedOrder;
+      final isReplayReached = replayProgress != null && reachedIds.contains(cp.id);
+
+      Color fill;
+      if (replayProgress != null) {
+        if (!cp.isScanned) {
+          fill = const Color(0xFFDC2626); // Missed checkpoint
+        } else if (isReplayReached) {
+          fill = cp.outOfOrder
+              ? const Color(0xFFD97706)
+              : const Color(0xFF16A34A);
+        } else {
+          fill = const Color(0xFF64748B);
+        }
+      } else if (cp.isScanned) {
+        fill = cp.outOfOrder
+            ? const Color(0xFFD97706)
+            : const Color(0xFF16A34A);
+      } else if (isNext) {
+        fill = const Color(0xFF2563EB);
+      } else {
+        fill = const Color(0xFF1E293B);
+      }
+
+      if (isNext) {
+        canvas.drawCircle(
+          center,
+          radius + 5,
+          Paint()..color = const Color(0xFF2563EB).withValues(alpha: 0.28),
+        );
+      }
+      canvas.drawCircle(center, radius + 2, Paint()..color = Colors.white);
+      canvas.drawCircle(center, radius, Paint()..color = fill);
+
+      final textPainter = TextPainter(
+        text: TextSpan(
+          text: '${cp.order}',
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: radius * 0.95,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      textPainter.paint(
+        canvas,
+        center - Offset(textPainter.width / 2, textPainter.height / 2),
+      );
+
+      // Show scan timestamp pill when reached during replay.
+      if (isReplayReached && cp.scannedAt != null) {
+        final stamp = timeLabel(malaysiaTime(cp.scannedAt!));
+        _drawBadge(
+          canvas,
+          center + Offset(0, -radius - 13),
+          stamp,
+          cp.outOfOrder ? const Color(0xFFD97706) : const Color(0xFF0F172A),
+        );
+      }
+    }
+
+    // 4. Draw animated guard marker on top.
+    if (guardPosition != null) {
+      final guardRadius = (size.width * 0.012).clamp(8.0, 12.0);
+      canvas.drawCircle(
+        guardPosition,
+        guardRadius + 6,
+        Paint()..color = const Color(0xFF16A34A).withValues(alpha: 0.28),
+      );
+      canvas.drawCircle(
+        guardPosition,
+        guardRadius + 2.5,
+        Paint()..color = Colors.white,
+      );
+      canvas.drawCircle(
+        guardPosition,
+        guardRadius,
+        Paint()..color = const Color(0xFF15803D),
+      );
+    }
+  }
+
+  void _drawBadge(Canvas canvas, Offset center, String text, Color bg) {
+    final tp = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 10,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final rect = RRect.fromRectAndRadius(
+      Rect.fromCenter(
+        center: center,
+        width: tp.width + 10,
+        height: tp.height + 4,
+      ),
+      const Radius.circular(6),
+    );
+    canvas.drawRRect(rect, Paint()..color = bg.withValues(alpha: 0.92));
+    tp.paint(canvas, center - Offset(tp.width / 2, tp.height / 2));
+  }
+
+  void _drawDashedLine(Canvas canvas, Offset start, Offset end, Paint paint) {
+    final total = (end - start).distance;
+    const dash = 8.0;
+    const gap = 6.0;
+    var dist = 0.0;
+    while (dist < total) {
+      final from = Offset.lerp(start, end, dist / total)!;
+      final to = Offset.lerp(start, end, math.min(1.0, (dist + dash) / total))!;
+      canvas.drawLine(from, to, paint);
+      dist += dash + gap;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _PatrolOverlayPainter oldDelegate) =>
+      oldDelegate.checkpoints != checkpoints ||
+      oldDelegate.nextExpectedOrder != nextExpectedOrder ||
+      oldDelegate.replayProgress != replayProgress ||
+      oldDelegate.replayOrderedScanned != replayOrderedScanned;
+}
+
+/// Dialog displaying printable / scannable QR codes for every patrol checkpoint.
+Future<void> showPatrolQrCodesDialog(
+  BuildContext context,
+  List<PatrolCheckpoint> checkpoints, {
+  String title = 'Patrol Checkpoint QR Codes',
+}) => showDialog<void>(
+  context: context,
+  builder: (dialogContext) => Dialog(
+    backgroundColor: Colors.white,
+    surfaceTintColor: Colors.transparent,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+    insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 740, maxHeight: 680),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 20, 16, 16),
+            child: Row(
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEEF2FF),
+                    borderRadius: BorderRadius.circular(13),
+                    border: Border.all(color: const Color(0xFFC7D2FE)),
+                  ),
+                  child: const Icon(
+                    Icons.qr_code_2_rounded,
+                    color: Color(0xFF4F46E5),
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          fontSize: 19,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.3,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${checkpoints.length} patrol checkpoint${checkpoints.length == 1 ? '' : 's'} ready to print and place on site.',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: Color(0xFF64748B),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Close',
+                  onPressed: () => Navigator.pop(dialogContext),
+                  icon: const Icon(
+                    Icons.close_rounded,
+                    size: 20,
+                    color: Color(0xFF64748B),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1, color: Color(0xFFE2E8F0)),
+          Flexible(
+            child: ColoredBox(
+              color: const Color(0xFFF8FAFC),
+              child: checkpoints.isEmpty
+                  ? const Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(32),
+                        child: Text(
+                          'No checkpoints configured yet.',
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: Color(0xFF64748B),
+                          ),
+                        ),
+                      ),
+                    )
+                  : GridView.builder(
+                      padding: const EdgeInsets.all(20),
+                      gridDelegate:
+                          const SliverGridDelegateWithMaxCrossAxisExtent(
+                            maxCrossAxisExtent: 230,
+                            mainAxisSpacing: 14,
+                            crossAxisSpacing: 14,
+                            childAspectRatio: 0.76,
+                          ),
+                      itemCount: checkpoints.length,
+                      itemBuilder: (context, index) {
+                        final cp = checkpoints[index];
+                        return Container(
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(15),
+                            border: Border.all(
+                              color: const Color(0xFFE2E8F0),
+                            ),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x0A0F172A),
+                                blurRadius: 8,
+                                offset: Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFEEF2FF),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      '#${cp.order}',
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: Color(0xFF4338CA),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      cp.label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF0F172A),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: const Color(0xFFE2E8F0),
+                                  ),
+                                ),
+                                child: SizedBox(
+                                  width: 124,
+                                  height: 124,
+                                  child: CustomPaint(
+                                    painter: FacilityQrPainter(cp.qrCode),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF1F5F9),
+                                  borderRadius: BorderRadius.circular(7),
+                                ),
+                                child: SelectableText(
+                                  cp.qrCode,
+                                  style: const TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w500,
+                                    color: Color(0xFF475569),
+                                  ),
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ),
+          const Divider(height: 1, color: Color(0xFFE2E8F0)),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF4F46E5),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 22,
+                      vertical: 13,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text(
+                    'Close',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  ),
+);
+
+/// Interactive patrol route & checkpoint editor embedded in Task Template form.
+class PatrolCheckpointEditor extends StatelessWidget {
+  const PatrolCheckpointEditor({
+    super.key,
+    required this.checkpoints,
+    required this.onChanged,
+  });
+
+  final List<PatrolCheckpoint> checkpoints;
+  final ValueChanged<List<PatrolCheckpoint>> onChanged;
+
+  List<PatrolCheckpoint> _renumber(List<PatrolCheckpoint> list) => [
+    for (var i = 0; i < list.length; i++) list[i].copyWith(order: i + 1),
+  ];
+
+  InputDecoration _pinFieldDecoration(String label, {String? hint}) =>
+      InputDecoration(
+        labelText: label,
+        hintText: hint,
+        labelStyle: const TextStyle(
+          fontSize: 13.5,
+          fontWeight: FontWeight.w600,
+          color: Color(0xFF64748B),
+        ),
+        hintStyle: const TextStyle(
+          fontSize: 13.5,
+          color: Color(0xFF94A3B8),
+        ),
+        prefixIcon: const Icon(
+          Icons.push_pin_outlined,
+          size: 19,
+          color: Color(0xFF64748B),
+        ),
+        filled: true,
+        fillColor: const Color(0xFFF1F5F9),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 14,
+          vertical: 14,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Color(0xFF4F46E5), width: 1.5),
+        ),
+      );
+
+  Future<String?> _showPinNameDialog(
+    BuildContext context, {
+    required String title,
+    required String subtitle,
+    required String actionLabel,
+    String initialValue = '',
+    String? hint,
+  }) {
+    final controller = TextEditingController(text: initialValue);
+    return showDialog<String>(
+      context: context,
+      builder: (dialogContext) => Dialog(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Padding(
+            padding: const EdgeInsets.all(22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEEF2FF),
+                        borderRadius: BorderRadius.circular(11),
+                        border: Border.all(color: const Color(0xFFC7D2FE)),
+                      ),
+                      child: const Icon(
+                        Icons.add_location_alt_outlined,
+                        color: Color(0xFF4F46E5),
+                        size: 20,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            style: const TextStyle(
+                              fontSize: 17.5,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            subtitle,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: Color(0xFF64748B),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: controller,
+                  autofocus: true,
+                  maxLength: 80,
+                  decoration: _pinFieldDecoration(
+                    'Checkpoint name',
+                    hint: hint,
+                  ).copyWith(counterText: ''),
+                  onSubmitted: (_) {
+                    final text = controller.text.trim();
+                    if (text.isNotEmpty) Navigator.pop(dialogContext, text);
+                  },
+                ),
+                const SizedBox(height: 20),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        foregroundColor: const Color(0xFF64748B),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                      ),
+                      onPressed: () => Navigator.pop(dialogContext),
+                      child: const Text(
+                        'Cancel',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF4F46E5),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 12,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      onPressed: () {
+                        final text = controller.text.trim();
+                        if (text.isNotEmpty) Navigator.pop(dialogContext, text);
+                      },
+                      child: Text(
+                        actionLabel,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _addAt(BuildContext context, double x, double y) async {
+    final label = await _showPinNameDialog(
+      context,
+      title: 'Add checkpoint #${checkpoints.length + 1}',
+      subtitle: 'Name this patrol stop on the TAR UMT campus map.',
+      actionLabel: 'Add pin',
+      hint: 'e.g. Main Entrance Gate 1',
+    );
+    if (label == null || label.isEmpty) return;
+    final slug = label
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+        .replaceAll(RegExp(r'^-|-$'), '');
+    final id =
+        'cp-${slug.isEmpty ? 'stop' : slug}-${DateTime.now().millisecondsSinceEpoch % 10000}';
+    onChanged(
+      _renumber([
+        ...checkpoints,
+        PatrolCheckpoint(
+          id: id,
+          order: checkpoints.length + 1,
+          label: label,
+          x: x,
+          y: y,
+          qrCode: 'uni360:patrol-checkpoint:$id',
+        ),
+      ]),
+    );
+  }
+
+  Future<void> _rename(BuildContext context, int index) async {
+    final cp = checkpoints[index];
+    final label = await _showPinNameDialog(
+      context,
+      title: 'Rename checkpoint #${cp.order}',
+      subtitle: 'Update the display label for this checkpoint pin.',
+      actionLabel: 'Save name',
+      initialValue: cp.label,
+    );
+    if (label == null || label.isEmpty) return;
+    final next = [...checkpoints];
+    next[index] = cp.copyWith(label: label);
+    onChanged(next);
+  }
+
+  void _move(int index, int delta) {
+    final target = index + delta;
+    if (target < 0 || target >= checkpoints.length) return;
+    final next = [...checkpoints];
+    final item = next.removeAt(index);
+    next.insert(target, item);
+    onChanged(_renumber(next));
+  }
+
+  void _remove(int index) {
+    final next = [...checkpoints]..removeAt(index);
+    onChanged(_renumber(next));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Soft Slate Header
+          Container(
+            color: const Color(0xFFF8FAFC),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.route_rounded,
+                  size: 17,
+                  color: Color(0xFF4F46E5),
+                ),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'PATROL ROUTE & CHECKPOINTS',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.7,
+                      color: Color(0xFF64748B),
+                    ),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEEF2FF),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: const Color(0xFFC7D2FE)),
+                  ),
+                  child: Text(
+                    '${checkpoints.length} ${checkpoints.length == 1 ? 'stop' : 'stops'}',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF4338CA),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1, color: Color(0xFFE2E8F0)),
+          Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFFEEF2FF),
+                        foregroundColor: const Color(0xFF4338CA),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 13,
+                          vertical: 10,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      onPressed: () =>
+                          onChanged(defaultTarumtPatrolCheckpoints()),
+                      icon: const Icon(Icons.auto_awesome_rounded, size: 17),
+                      label: const Text(
+                        'Load recommended TAR UMT route',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    if (checkpoints.isNotEmpty)
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF334155),
+                          backgroundColor: Colors.white,
+                          side: const BorderSide(color: Color(0xFFE2E8F0)),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 13,
+                            vertical: 10,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        onPressed: () =>
+                            showPatrolQrCodesDialog(context, checkpoints),
+                        icon: const Icon(
+                          Icons.qr_code_2_rounded,
+                          size: 17,
+                          color: Color(0xFF4F46E5),
+                        ),
+                        label: const Text(
+                          'View QR codes',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    if (checkpoints.isNotEmpty)
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFFB91C1C),
+                          backgroundColor: const Color(0xFFFEF2F2),
+                          side: const BorderSide(color: Color(0xFFFECACA)),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        onPressed: () => onChanged(const []),
+                        icon: const Icon(
+                          Icons.delete_sweep_outlined,
+                          size: 17,
+                        ),
+                        label: const Text(
+                          'Clear route',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 9,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(
+                        Icons.touch_app_outlined,
+                        size: 16,
+                        color: Color(0xFF4F46E5),
+                      ),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Tap anywhere on the TAR UMT map to place a numbered checkpoint pin.',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                            color: Color(0xFF475569),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: TarumtPatrolMapCanvas(
+                    checkpoints: checkpoints,
+                    onTapMap: (x, y) => _addAt(context, x, y),
+                  ),
+                ),
+                if (checkpoints.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      children: [
+                        for (var i = 0; i < checkpoints.length; i++) ...[
+                          if (i > 0)
+                            const Divider(height: 1, color: Color(0xFFE2E8F0)),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 9,
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 28,
+                                  height: 28,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFEEF2FF),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: const Color(0xFFC7D2FE),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    '${checkpoints[i].order}',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF4338CA),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 11),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        checkpoints[i].label,
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFF0F172A),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        checkpoints[i].qrCode,
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          color: Color(0xFF64748B),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Move up',
+                                  visualDensity: VisualDensity.compact,
+                                  icon: Icon(
+                                    Icons.arrow_upward_rounded,
+                                    size: 17,
+                                    color: i == 0
+                                        ? const Color(0xFFCBD5E1)
+                                        : const Color(0xFF475569),
+                                  ),
+                                  onPressed: i == 0 ? null : () => _move(i, -1),
+                                ),
+                                IconButton(
+                                  tooltip: 'Move down',
+                                  visualDensity: VisualDensity.compact,
+                                  icon: Icon(
+                                    Icons.arrow_downward_rounded,
+                                    size: 17,
+                                    color: i == checkpoints.length - 1
+                                        ? const Color(0xFFCBD5E1)
+                                        : const Color(0xFF475569),
+                                  ),
+                                  onPressed: i == checkpoints.length - 1
+                                      ? null
+                                      : () => _move(i, 1),
+                                ),
+                                IconButton(
+                                  tooltip: 'Rename',
+                                  visualDensity: VisualDensity.compact,
+                                  icon: const Icon(
+                                    Icons.edit_outlined,
+                                    size: 17,
+                                    color: Color(0xFF4F46E5),
+                                  ),
+                                  onPressed: () => _rename(context, i),
+                                ),
+                                IconButton(
+                                  tooltip: 'Remove',
+                                  visualDensity: VisualDensity.compact,
+                                  icon: const Icon(
+                                    Icons.delete_outline_rounded,
+                                    size: 17,
+                                    color: Color(0xFFEF4444),
+                                  ),
+                                  onPressed: () => _remove(i),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Animated video-style route playback player for Admin Task Approval.
+class PatrolRouteReplayPlayer extends StatefulWidget {
+  const PatrolRouteReplayPlayer({
+    super.key,
+    required this.checkpoints,
+  });
+
+  final List<PatrolCheckpoint> checkpoints;
+
+  @override
+  State<PatrolRouteReplayPlayer> createState() =>
+      _PatrolRouteReplayPlayerState();
+}
+
+class _PatrolRouteReplayPlayerState extends State<PatrolRouteReplayPlayer>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 10),
+  )..addListener(() => setState(() {}));
+
+  double _speed = 1.0;
+
+  List<PatrolCheckpoint> get _scannedChronological {
+    final scanned = widget.checkpoints.where((c) => c.isScanned).toList()
+      ..sort((a, b) => a.scannedAt!.compareTo(b.scannedAt!));
+    return scanned;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.value = 1.0;
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _togglePlay() {
+    if (_controller.isAnimating) {
+      _controller.stop();
+      setState(() {});
+      return;
+    }
+    if (_controller.value >= 0.999) {
+      _controller.value = 0.0;
+    }
+    _controller.duration = Duration(
+      milliseconds: (10000 / _speed).round(),
+    );
+    _controller.forward();
+    setState(() {});
+  }
+
+  void _setSpeed(double speed) {
+    final wasPlaying = _controller.isAnimating;
+    _speed = speed;
+    _controller.duration = Duration(
+      milliseconds: (10000 / _speed).round(),
+    );
+    if (wasPlaying) _controller.forward();
+    setState(() {});
+  }
+
+  String _currentTimestampLabel(List<PatrolCheckpoint> scanned) {
+    if (scanned.isEmpty) return 'No checkpoints scanned';
+    if (scanned.length == 1) {
+      return _stamp(scanned.first.scannedAt!);
+    }
+    final start = scanned.first.scannedAt!;
+    final end = scanned.last.scannedAt!;
+    final totalSecs = math.max(1, end.difference(start).inSeconds);
+    final current = start.add(
+      Duration(seconds: (totalSecs * _controller.value).round()),
+    );
+    return _stamp(current);
+  }
+
+  String _stamp(DateTime value) {
+    final t = malaysiaTime(value);
+    return '${timeLabel(t)}:${t.second.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scanned = _scannedChronological;
+    final total = widget.checkpoints.length;
+    final outOfOrderCount = scanned.where((c) => c.outOfOrder).length;
+    final missedCount = total - scanned.length;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0D0F172A),
+            blurRadius: 16,
+            offset: Offset(0, 4),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            color: const Color(0xFFF8FAFC),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEEF2FF),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFC7D2FE)),
+                      ),
+                      child: const Icon(
+                        Icons.play_circle_outline_rounded,
+                        color: Color(0xFF4F46E5),
+                        size: 20,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Patrol route video replay',
+                          style: TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF0F172A),
+                          ),
+                        ),
+                        Text(
+                          '${scanned.length} of $total checkpoints scanned',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: Color(0xFF64748B),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFECFDF5),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: const Color(0xFFA7F3D0)),
+                      ),
+                      child: Text(
+                        '${scanned.length}/$total scanned',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF047857),
+                        ),
+                      ),
+                    ),
+                    if (outOfOrderCount > 0)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFFBEB),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: const Color(0xFFFDE68A)),
+                        ),
+                        child: Text(
+                          '$outOfOrderCount out of order',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFFB45309),
+                          ),
+                        ),
+                      ),
+                    if (missedCount > 0)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF2F2),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: const Color(0xFFFECACA)),
+                        ),
+                        child: Text(
+                          '$missedCount missed',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFFB91C1C),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1, color: Color(0xFFE2E8F0)),
+          Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: TarumtPatrolMapCanvas(
+                    checkpoints: widget.checkpoints,
+                    replayProgress: _controller.value,
+                    replayOrderedScanned: scanned,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 9,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0F172A),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        tooltip: _controller.isAnimating
+                            ? 'Pause'
+                            : 'Play replay',
+                        onPressed: scanned.isEmpty ? null : _togglePlay,
+                        icon: Icon(
+                          _controller.isAnimating
+                              ? Icons.pause_circle_filled_rounded
+                              : Icons.play_circle_filled_rounded,
+                          color: Colors.white,
+                          size: 32,
+                        ),
+                      ),
+                      Expanded(
+                        child: SliderTheme(
+                          data: SliderTheme.of(context).copyWith(
+                            activeTrackColor: const Color(0xFF10B981),
+                            inactiveTrackColor: Colors.white24,
+                            thumbColor: Colors.white,
+                          ),
+                          child: Slider(
+                            value: _controller.value,
+                            onChanged: scanned.isEmpty
+                                ? null
+                                : (value) {
+                                    _controller.stop();
+                                    _controller.value = value;
+                                    setState(() {});
+                                  },
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white10,
+                          borderRadius: BorderRadius.circular(7),
+                        ),
+                        child: Text(
+                          _currentTimestampLabel(scanned),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      for (final speed in const [1.0, 2.0, 4.0])
+                        TextButton(
+                          style: TextButton.styleFrom(
+                            minimumSize: const Size(38, 30),
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            foregroundColor: _speed == speed
+                                ? const Color(0xFF34D399)
+                                : Colors.white70,
+                          ),
+                          onPressed: () => _setSpeed(speed),
+                          child: Text(
+                            '${speed.toInt()}x',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 18),
+                const Text(
+                  'CHECKPOINT SCAN LOG · MALAYSIA TIME',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.7,
+                    color: Color(0xFF64748B),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(
+                    children: [
+                      for (var i = 0; i < widget.checkpoints.length; i++) ...[
+                        if (i > 0)
+                          const Divider(height: 1, color: Color(0xFFE2E8F0)),
+                        Builder(
+                          builder: (_) {
+                            final cp = widget.checkpoints[i];
+                            final statusColor = !cp.isScanned
+                                ? const Color(0xFFEF4444)
+                                : cp.outOfOrder
+                                ? const Color(0xFFF59E0B)
+                                : const Color(0xFF10B981);
+                            final statusSoft = !cp.isScanned
+                                ? const Color(0xFFFEF2F2)
+                                : cp.outOfOrder
+                                ? const Color(0xFFFFFBEB)
+                                : const Color(0xFFECFDF5);
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 10,
+                              ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 28,
+                                    height: 28,
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: statusSoft,
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                        color: statusColor.withValues(
+                                          alpha: 0.35,
+                                        ),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      '${cp.order}',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w800,
+                                        color: statusColor,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          cp.label,
+                                          style: const TextStyle(
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: Color(0xFF0F172A),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          !cp.isScanned
+                                              ? 'Not scanned'
+                                              : 'Scanned at ${_stamp(cp.scannedAt!)} (Scan #${cp.scanOrder}${cp.outOfOrder ? ' · Out of order' : ''})',
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            color: Color(0xFF64748B),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  Icon(
+                                    !cp.isScanned
+                                        ? Icons.cancel_outlined
+                                        : cp.outOfOrder
+                                        ? Icons.warning_amber_rounded
+                                        : Icons.check_circle_rounded,
+                                    color: statusColor,
+                                    size: 20,
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

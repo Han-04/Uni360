@@ -333,6 +333,62 @@ class AdminStatusBadge extends StatelessWidget {
   );
 }
 
+class AdminScheduleTemplateSelector extends StatelessWidget {
+  const AdminScheduleTemplateSelector({
+    super.key,
+    required this.templates,
+    required this.selected,
+    required this.busy,
+    required this.reload,
+    required this.onChanged,
+  });
+
+  final Future<List<AdminRow>> templates;
+  final Set<String> selected;
+  final bool busy;
+  final VoidCallback reload;
+  final ValueChanged<Set<String>> onChanged;
+
+  @override
+  Widget build(BuildContext context) => AdminLoad(templates, (rows) {
+    if (rows.isEmpty) {
+      return const Text(
+        'No active templates are configured for this schedule.',
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Task templates', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final row in rows)
+              FilterChip(
+                label: Text(row['title'] as String),
+                selected: selected.contains(row['id']),
+                onSelected: busy
+                    ? null
+                    : (checked) {
+                        final id = row['id'] as String;
+                        final next = {...selected};
+                        if (checked) {
+                          next.add(id);
+                        } else {
+                          next.remove(id);
+                        }
+                        onChanged(next);
+                      },
+              ),
+          ],
+        ),
+      ],
+    );
+  }, retry: reload);
+}
+
 class AdminCommandButton extends StatelessWidget {
   const AdminCommandButton({
     super.key,

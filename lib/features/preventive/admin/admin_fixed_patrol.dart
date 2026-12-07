@@ -1,14 +1,8 @@
 import 'package:flutter/material.dart';
 
 import 'admin_data.dart';
+import 'admin_patrol_roster_fields.dart';
 import 'admin_widgets.dart';
-
-const _shiftLabels = {
-  '0': 'Overnight · 12:00 AM–8:00 AM',
-  '8': 'Day · 8:00 AM–4:00 PM',
-  '16': 'Evening · 4:00 PM–12:00 AM',
-};
-const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 class AdminFixedPatrol extends StatefulWidget {
   const AdminFixedPatrol({super.key, required this.data, required this.back});
@@ -23,7 +17,6 @@ class AdminFixedPatrol extends StatefulWidget {
 class _AdminFixedPatrolState extends State<AdminFixedPatrol> {
   late var summary = load();
   List<AdminRow>? editedRoute;
-  bool? editedEnabled;
   bool busy = false;
   String? error;
   String search = '';
@@ -54,7 +47,7 @@ class _AdminFixedPatrolState extends State<AdminFixedPatrol> {
     });
   }
 
-  Future<void> save(List<AdminRow> route, bool enabled) async {
+  Future<void> save(List<AdminRow> route) async {
     setState(() {
       busy = true;
       error = null;
@@ -64,13 +57,12 @@ class _AdminFixedPatrolState extends State<AdminFixedPatrol> {
         'save_fixed_patrol_route',
         params: {
           'checkpoint_ids': route.map((row) => row['id']).toList(),
-          'publish_enabled': enabled,
+          'publish_enabled': false,
         },
       );
       if (!mounted) return;
       setState(() {
         editedRoute = null;
-        editedEnabled = null;
         summary = load();
       });
       adminMessage(context, 'Fixed patrol route saved.');
@@ -89,33 +81,7 @@ class _AdminFixedPatrolState extends State<AdminFixedPatrol> {
         'shift': guard['shift_hour']?.toString() ?? '0',
         'days': guard['weekdays'],
       },
-      (values, refresh) {
-        final days = values['days'] as int;
-        final count = [
-          for (var i = 0; i < 7; i++)
-            if ((days & (1 << i)) != 0) i,
-        ].length;
-        return [
-          adminSelect(values, 'shift', 'Shift', _shiftLabels, refresh),
-          Wrap(
-            spacing: 6,
-            children: [
-              for (var i = 0; i < 7; i++)
-                FilterChip(
-                  label: Text(_weekdays[i]),
-                  selected: (days & (1 << i)) != 0,
-                  onSelected: (days & (1 << i)) != 0 || count < 5
-                      ? (_) {
-                          values['days'] = days ^ (1 << i);
-                          refresh();
-                        }
-                      : null,
-                ),
-            ],
-          ),
-          Text('${count * 7} of 35 working hours per week'),
-        ];
-      },
+      adminPatrolRosterFields,
       (values) => widget.data.client.rpc<void>(
         'save_fixed_patrol_roster',
         params: {
@@ -133,10 +99,10 @@ class _AdminFixedPatrolState extends State<AdminFixedPatrol> {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      adminBackAction('Auto Schedule Task', widget.back),
+      adminBackAction('Routine settings', widget.back),
       AdminHeading(
         'Fixed Security Patrol',
-        subtitle: 'Hourly patrols. Publishes Sunday at 8:00 AM Malaysia time.',
+        subtitle: 'Hourly patrols. Generate and publish the weekly roster in Auto Schedule Task.',
         actions: [
           AdminCommandButton(
             label: 'Refresh',
@@ -152,7 +118,6 @@ class _AdminFixedPatrolState extends State<AdminFixedPatrol> {
 
   Widget details(AdminRow data) {
     final route = editedRoute ?? adminRows(data['checkpoints']);
-    final enabled = editedEnabled ?? data['enabled'] == true;
     final guards = adminRows(data['guards']);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -173,19 +138,9 @@ class _AdminFixedPatrolState extends State<AdminFixedPatrol> {
             ),
             AdminCommandButton(
               label: 'Save route',
-              onPressed: route.isEmpty || busy
-                  ? null
-                  : () => save(route, enabled),
+              onPressed: route.isEmpty || busy ? null : () => save(route),
             ),
           ],
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Enable automatic publishing'),
-          value: enabled,
-          onChanged: busy
-              ? null
-              : (value) => setState(() => editedEnabled = value),
         ),
         if (busy) const LinearProgressIndicator(),
         if (error case final message?)
@@ -281,7 +236,7 @@ class _AdminFixedPatrolState extends State<AdminFixedPatrol> {
             for (final row in guards)
               [
                 adminCell(row['name']),
-                adminCell(_shiftLabels[row['shift_hour']?.toString()]),
+                adminCell(patrolShiftLabels[row['shift_hour']?.toString()]),
                 adminCell(workdays(row).join(', ')),
                 Text('${workdays(row).length * 7}'),
                 AdminCommandButton.edit(onPressed: () => editGuard(row)),
@@ -303,7 +258,7 @@ class _AdminFixedPatrolState extends State<AdminFixedPatrol> {
 
   List<String> workdays(AdminRow guard) => [
     for (var i = 0; i < 7; i++)
-      if (((guard['weekdays'] as int) & (1 << i)) != 0) _weekdays[i],
+      if (((guard['weekdays'] as int) & (1 << i)) != 0) patrolWeekdays[i],
   ];
 
   Widget publishedRounds(AdminRow data) {

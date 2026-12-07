@@ -18,6 +18,12 @@ typedef ScheduleLocationPage = ({
   List<String> buildings,
   int total,
 });
+typedef PickerLocationPage = ({
+  List<AdminRow> rows,
+  List<String> buildings,
+  List<String> categories,
+  int total,
+});
 
 typedef AdminOverviewDay = ({DateTime day, int scheduled, int completed});
 
@@ -60,7 +66,7 @@ List<AdminRow> adminRows(Object? value) =>
 
 const taskFields =
     'id,title,category,instructions,required_job_role,checklist,is_active,duration_minutes,'
-    'cleaning_space_types,cleaning_certification,cleaning_equipment';
+    'cleaning_space_types,cleaning_certification,cleaning_equipment,schedule_frequency,patrol_checkpoints';
 const orderFields =
     'id,title,worker_id,scheduled_for,due_at,status,preventive_work_order_target(facility_path)';
 const _workerDirectoryPageSize = 25;
@@ -282,6 +288,41 @@ class AdminData {
     );
   }
 
+  Future<PickerLocationPage> preventivePickerLocations({
+    required String search,
+    required String building,
+    required List<String> spaceCategories,
+    List<String> allowedSpaceTypes = const [],
+    List<String> allowedCategories = const [],
+    required int? page,
+  }) async {
+    final result = await client.rpc<AdminRow>(
+      'preventive_picker_locations',
+      params: {
+        'search_text': search,
+        'building_name': building,
+        'space_categories': spaceCategories,
+        'allowed_space_types': allowedSpaceTypes,
+        'allowed_categories': allowedCategories,
+        'page_number': page,
+      },
+    );
+    return (
+      rows: adminRows(result['rows']),
+      buildings: (result['buildings'] as List).cast<String>(),
+      categories: (result['categories'] as List).cast<String>(),
+      total: result['total'] as int,
+    );
+  }
+
+  Future<List<AdminRow>> templatesByFrequency(String frequency) async =>
+      adminRows(
+        await client.rpc(
+          'templates_by_frequency',
+          params: {'target_frequency': frequency},
+        ),
+      );
+
   Future<List<AdminRow>> cleaningTemplates() => all(
     table('preventive_task_definition')
         .select(taskFields)
@@ -299,6 +340,32 @@ class AdminData {
 
   Future<AdminRow> fixedCampusCleaningSchedule() =>
       client.rpc<AdminRow>('fixed_campus_cleaning_schedule');
+
+  Future<List<AdminRow>> monthlyMaintenanceRoutines() async =>
+      adminRows(await client.rpc('monthly_maintenance_routines'));
+
+  Future<List<AdminRow>> scheduleTemplateOptions(
+    String kind, {
+    String? scheduleId,
+  }) async => adminRows(
+    await client.rpc(
+      'schedule_template_options',
+      params: {
+        'schedule_kind': kind,
+        if (scheduleId != null) 'target_schedule': scheduleId,
+      },
+    ),
+  );
+
+  Future<List<AdminRow>> monthlyMaintenanceRules(
+    String templateId,
+    int page,
+  ) async => adminRows(
+    await client.rpc(
+      'monthly_maintenance_rules',
+      params: {'target_template': templateId, 'page_number': page},
+    ),
+  );
 
   Future<int> fixedPatrolGapCount() =>
       client.rpc<int>('fixed_patrol_gap_count');
@@ -387,7 +454,106 @@ class AdminData {
     'id',
   );
 
-  Future<AdminRow> generateCleaningDraft(AdminRow scope) async {
+  Future<AdminRow> generateCleaningDraft(AdminRow scope) =>
+      _optimizerRequest(scope);
+
+  Future<AdminRow> generateRoutineDraft(AdminRow scope) =>
+      _optimizerRequest(scope, path: 'routine-draft');
+
+  Future<List<AdminRow>> checkRoutineScheduleDuplicates({
+    required String scheduleKind,
+    required List<String> templateIds,
+    required DateTime firstDate,
+    required DateTime lastDate,
+  }) async => adminRows(
+    await client.rpc(
+      'check_routine_schedule_duplicates',
+      params: {
+        'schedule_kind': scheduleKind,
+        'template_ids': templateIds,
+        'first_date': isoDate(firstDate),
+        'last_date': isoDate(lastDate),
+      },
+    ),
+  );
+
+  Future<AdminRow> generateEventDraft(AdminRow scope) =>
+      _optimizerRequest(scope, path: 'event-draft');
+
+  Future<AdminRow> publishAdhocRoutineSchedule({
+    required String scheduleKind,
+    required DateTime firstDate,
+    required DateTime lastDate,
+    required List<String> templateIds,
+    required AdminRow draft,
+  }) => client.rpc<AdminRow>(
+    'publish_adhoc_routine_schedule',
+    params: {
+      'schedule_kind': scheduleKind,
+      'first_date': isoDate(firstDate),
+      'last_date': isoDate(lastDate),
+      'template_ids': templateIds,
+      'draft': draft,
+    },
+  );
+
+  Future<AdminRow> publishEventScheduleDraft({
+    required String eventName,
+    required List<DateTime> eventDates,
+    required List<String> templateIds,
+    required bool allowOverlap,
+    required AdminRow draft,
+  }) => client.rpc<AdminRow>(
+    'publish_event_schedule_draft',
+    params: {
+      'event_name': eventName,
+      'event_dates': [for (final d in eventDates) isoDate(d)],
+      'template_ids': templateIds,
+      'allow_overlap': allowOverlap,
+      'draft': draft,
+    },
+  );
+
+  Future<List<AdminRow>> publishedEventSchedules(int page) async => adminRows(
+    await client.rpc(
+      'list_published_event_schedules',
+      params: {'page_number': page},
+    ),
+  );
+
+  Future<AdminRow?> publishedEventSchedule(String id) =>
+      client.rpc<AdminRow?>(
+        'get_published_event_schedule',
+        params: {'target_event': id},
+      );
+
+  Future<List<AdminRow>> routineDrafts(int page) async => adminRows(
+    await client.rpc('list_routine_drafts', params: {'page_number': page}),
+  );
+
+  Future<AdminRow?> routineDraft(String id) =>
+      client.rpc<AdminRow?>('get_routine_draft', params: {'target_draft': id});
+
+  Future<String> saveRoutineDraft(AdminRow scope, AdminRow draft) =>
+      client.rpc<String>(
+        'save_routine_draft',
+        params: {
+          'start_date': scope['first_date'],
+          'end_date': scope['last_date'],
+          'selected_templates': scope['template_ids'],
+          'draft': draft,
+        },
+      );
+
+  Future<int> publishSavedRoutineDraft(String id) => client.rpc<int>(
+    'publish_saved_routine_draft',
+    params: {'target_draft': id},
+  );
+
+  Future<AdminRow> _optimizerRequest(
+    AdminRow scope, {
+    String path = 'draft',
+  }) async {
     const endpoint = String.fromEnvironment('UNI360_CLEANING_OPTIMIZER_URL');
     const localHosts = ['localhost', '127.0.0.1'];
     final localWeb =
@@ -431,14 +597,18 @@ class AdminData {
     try {
       response = await http
           .post(
-            url,
+            path == 'draft' ? url : url.resolve(path),
             headers: {
               'Content-Type': 'application/json',
               'Authorization': 'Bearer $token',
             },
             body: jsonEncode(scope),
           )
-          .timeout(const Duration(seconds: 45));
+          .timeout(
+            path == 'draft'
+                ? const Duration(seconds: 45)
+                : const Duration(minutes: 5),
+          );
     } on http.ClientException {
       throw const FormatException(
         'Could not reach the cleaning optimizer service. Check that it is running and try again.',
@@ -583,6 +753,32 @@ class AdminData {
       .not('worker_id', 'is', null)
       .lt('scheduled_for', midnight(adminToday()));
 
+  Future<void> notifyOverdueWorker(
+    String orderId, {
+    required String title,
+    required String message,
+  }) => client.rpc(
+    'notify_overdue_worker',
+    params: {
+      'target_order': orderId,
+      'notification_title': title,
+      'notification_message': message,
+    },
+  );
+
+  Future<void> updateWorkOrderStatus(
+    String orderId, {
+    required String status,
+    required String remark,
+  }) => client.rpc(
+    'admin_update_work_order_status',
+    params: {
+      'target_order': orderId,
+      'next_status': status,
+      'status_remark': remark,
+    },
+  );
+
   Future<List<AdminRow>> workOrderLocations(String id) async => adminRows(
     await client.rpc(
       'admin_work_order_location_checks',
@@ -593,6 +789,14 @@ class AdminData {
   Future<List<AdminRow>> workOrderQrChecks(String id) async => adminRows(
     await client.rpc('work_order_qr_checks', params: {'target_order': id}),
   );
+
+  Future<List<AdminRow>> workOrderPatrolCheckpoints(String id) async =>
+      adminRows(
+        await client.rpc(
+          'work_order_patrol_checkpoints',
+          params: {'target_order': id},
+        ),
+      );
 
   Future<String?> facilityWorkQr(String id) => client.rpc<String?>(
     'admin_facility_work_qr',
@@ -612,14 +816,24 @@ class AdminData {
             .range(page * 25, (page + 1) * 25),
   );
 
-  Future<List<String>> scheduledTaskNames() async {
-    final orders = await withCatalogWorkOrders(
-      (query) => all(query, 'title', 'id'),
-      fields: 'id,title,preventive_work_order_target()',
-    );
-    return orders.map((order) => order['title'] as String).toSet().toList()
-      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
-  }
+  Future<List<String>> scheduledTaskNames() async =>
+      (await client.rpc<List<dynamic>>('admin_scheduled_task_names'))
+          .cast<String>();
+
+  Future<List<AdminRow>> overviewScheduledTasksPage(
+    DateTime date,
+    String search,
+    int page,
+  ) async => adminRows(
+    await client.rpc(
+      'admin_overview_scheduled_tasks_page',
+      params: {
+        'work_date': isoDate(date),
+        'search_text': search,
+        'page_number': page,
+      },
+    ),
+  );
 
   Future<List<AdminRow>> scheduledTasksOn(String title, DateTime date) =>
       withCatalogWorkOrders(

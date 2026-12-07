@@ -25,7 +25,9 @@ class _AdminScheduleReviewState extends State<AdminScheduleReview> {
 
   void reload() {
     final next = widget.data.scheduledTaskNames();
-    setState(() => tasks = next);
+    setState(() {
+      tasks = next;
+    });
   }
 
   void openTask(String? name) {

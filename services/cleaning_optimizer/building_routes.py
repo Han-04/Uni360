@@ -64,7 +64,8 @@ def build_routes(snapshot, predecessors, *, reverse_buildings=False, checklist_p
     buildings = defaultdict(lambda: defaultdict(list))
     for index, job in enumerate(jobs):
         deadline = job["cutoff"] if earliest_deadlines_first else None
-        buildings[job["building_id"]][(job["facility_id"], deadline)].append(index)
+        space = job["id"] if job.get("allow_space_overlap") else job["facility_id"]
+        buildings[job["building_id"]][(space, deadline)].append(index)
     ordered_buildings = sorted(buildings.values(), key=lambda spaces: min(
         jobs[space[0]]["path"] for space in spaces.values()), reverse=reverse_buildings)
     pending = []
@@ -118,7 +119,8 @@ def build_routes(snapshot, predecessors, *, reverse_buildings=False, checklist_p
                         after_sweep = freed.get(sweep, planned_ends.get(sweep, now))
                         if sweep is not None and sweep not in freed and sweep not in planned_ends:
                             continue
-                        busy = merge(blocked + occupied[job["facility_id"]] + equipment_busy.get(name, []))
+                        space_busy = [] if job.get("allow_space_overlap") else occupied[job["facility_id"]]
+                        busy = merge(blocked + space_busy + equipment_busy.get(name, []))
                         slots = available([window], busy, duration,
                                           max(now, cursor, job["earliest"], after_sweep), job["cutoff"])
                         if not slots:
@@ -159,7 +161,8 @@ def build_routes(snapshot, predecessors, *, reverse_buildings=False, checklist_p
                 for stop in tentative:
                     job = jobs[stop.task]
                     space, name = job["facility_id"], job["equipment"]
-                    occupied[space] = merge([*occupied[space], (stop.start, stop.end)])
+                    if not job.get("allow_space_overlap"):
+                        occupied[space] = merge([*occupied[space], (stop.start, stop.end)])
                     if name:
                         for minute in range(stop.start, stop.end):
                             usage[name][minute] += 1
@@ -205,7 +208,8 @@ def select_routes(snapshot, predecessors, candidates, time_limit):
             tasks[stop.task].append((chosen, stop))
             interval = model.new_optional_fixed_size_interval_var(
                 stop.start, stop.end - stop.start, chosen, "")
-            spaces[job["facility_id"]].append(interval)
+            if not job.get("allow_space_overlap"):
+                spaces[job["facility_id"]].append(interval)
             if job["equipment"]:
                 equipment[job["equipment"]].append(interval)
     for choices in workers.values():

@@ -7,6 +7,8 @@ import '../../../core/utils/photo_upload.dart';
 import '../../../shared/account/presentation/profile_avatar.dart';
 import '../../../shared/account/supabase_account_repository.dart';
 import 'admin_data.dart';
+import 'admin_location_picker.dart' show ModernAdminPalette;
+import 'admin_patrol_roster_fields.dart';
 import 'admin_widgets.dart';
 
 class AdminAccounts extends StatefulWidget {
@@ -23,12 +25,19 @@ class AdminAccounts extends StatefulWidget {
 }
 
 class _AdminAccountsState extends State<AdminAccounts> {
+  final _searchController = TextEditingController();
   int page = 0;
   String search = '';
   String status = 'all';
   late Future<AdminRow> listing = load();
   String get role => widget.superAdmin ? 'Administrator' : 'Worker';
   AdminData get data => widget.data;
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
 
   Future<AdminRow> load() =>
       data.accounts('list', {'search': search, 'page': page, 'status': status});
@@ -40,62 +49,29 @@ class _AdminAccountsState extends State<AdminAccounts> {
     });
   }
 
+  void _applySearch(String value) {
+    search = value.trim();
+    page = 0;
+    reload();
+  }
+
   Future<void> edit([AdminRow? row]) async {
     final create = row == null;
-    final editAvatar = row != null && !widget.superAdmin;
-    final saved = await adminForm(
-      context,
-      '${create ? "Create" : "Edit"} ${role.toLowerCase()}',
-      {
-        'name': row?['full_name'],
-        'employeeId': row?['employee_id'],
-        'phone': row?['phone'],
-      },
-      (values, refresh) => [
-        if (editAvatar) _avatarFields(row, values, refresh),
-        adminText(
-          values,
-          'name',
-          'Full name',
-          required: true,
-          min: 2,
-          max: 120,
-        ),
-        adminText(values, 'employeeId', 'Employee ID', required: true, max: 40),
-        adminText(values, 'phone', 'Phone (optional)', max: 21),
-        if (create) ...[
-          adminText(values, 'email', 'Email', required: true, max: 254),
-          adminText(
-            values,
-            'password',
-            'Temporary password',
-            required: true,
-            min: 12,
-            max: 72,
-            secret: true,
-          ),
-        ],
-      ],
-      (values) async {
-        await data.accounts(create ? 'create' : 'edit', {
-          'name': fieldText(values, 'name'),
-          'employeeId': fieldText(values, 'employeeId'),
-          'phone': fieldText(values, 'phone'),
-          if (create) 'email': fieldText(values, 'email'),
-          if (create) 'password': values['password'],
-          if (!create) 'id': row['user_id'],
-          if (values['avatar'] case final Uint8List photo) 'avatar': photo,
-          if (values['removeAvatar'] == true) 'removeAvatar': true,
-        });
-      },
-      action: create ? 'Create account' : 'Save changes',
-      dialogTheme: create ? null : adminCatalogDialogTheme(context),
-      useCommandButton: !create,
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _AccountEditorDialog(
+        data: data,
+        role: role,
+        superAdmin: widget.superAdmin,
+        existing: row,
+      ),
     );
-    if (saved && mounted) {
+    if (saved == true && mounted) {
       if (create) {
         page = 0;
         search = '';
+        _searchController.clear();
         status = 'all';
       }
       reload();
@@ -103,72 +79,685 @@ class _AdminAccountsState extends State<AdminAccounts> {
     }
   }
 
-  Widget _avatarFields(AdminRow row, AdminRow values, VoidCallback refresh) {
-    final preview = values['avatar'] as Uint8List?;
-    final removed = values['removeAvatar'] == true;
-    final hasPhoto = row['profile_photo_path'] != null;
-    final choosing = values['choosingAvatar'] == true;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('Profile avatar', style: Theme.of(context).textTheme.titleSmall),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 14,
-            runSpacing: 10,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              ProfileAvatar(
-                name: fieldText(values, 'name'),
-                dimension: 64,
-                photoUrl: removed ? null : row['profile_photo_url'] as String?,
-                preview: preview,
-              ),
-              AdminCommandButton(
-                label: preview != null || (hasPhoto && !removed)
-                    ? 'Change avatar'
-                    : 'Choose avatar',
-                icon: Icons.add_a_photo_outlined,
-                onPressed: choosing
-                    ? null
-                    : () => _chooseAvatar(values, refresh),
-              ),
-              if (preview != null || (hasPhoto && !removed))
-                AdminCommandButton(
-                  label: 'Remove avatar',
-                  icon: Icons.delete_outline,
-                  onPressed: choosing
-                      ? null
-                      : () {
-                          values.remove('avatar');
-                          values['removeAvatar'] = hasPhoto;
-                          values.remove('avatarError');
-                          refresh();
-                        },
+  Future<void> _deactivateRecord(AdminRow row) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _DeactivateAccountDialog(
+        row: row,
+        superAdmin: widget.superAdmin,
+        onConfirm: () => data.accounts('deactivate', {'id': row['user_id']}),
+      ),
+    );
+    if (saved == true && mounted) {
+      page = 0;
+      reload();
+      adminMessage(context, 'Account deactivated.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 32),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Modern Hero Header
+        Wrap(
+          spacing: 16,
+          runSpacing: 12,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '$role Accounts',
+                  style: const TextStyle(
+                    fontSize: 26,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.6,
+                    color: ModernAdminPalette.ink,
+                  ),
                 ),
+                const SizedBox(height: 4),
+                Text(
+                  'Create, update, and manage ${role.toLowerCase()} access across Uni360.',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    color: ModernAdminPalette.inkMuted,
+                  ),
+                ),
+              ],
+            ),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: ModernAdminPalette.indigo,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 15,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              onPressed: edit,
+              icon: const Icon(Icons.person_add_alt_1_rounded, size: 19),
+              label: Text(
+                'Create ${role.toLowerCase()}',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 22),
+
+        // Main Elevated Directory Card
+        Container(
+          decoration: BoxDecoration(
+            color: ModernAdminPalette.surface,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: ModernAdminPalette.border),
+            boxShadow: ModernAdminPalette.cardShadow,
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Filter & Search Toolbar
+              Padding(
+                padding: const EdgeInsets.all(18),
+                child: Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minWidth: 260,
+                        maxWidth: 400,
+                      ),
+                      child: TextField(
+                        controller: _searchController,
+                        onSubmitted: _applySearch,
+                        decoration: InputDecoration(
+                          hintText: 'Search by name or employee ID…',
+                          hintStyle: const TextStyle(
+                            color: ModernAdminPalette.inkFaint,
+                            fontSize: 13.5,
+                          ),
+                          prefixIcon: const Icon(
+                            Icons.search_rounded,
+                            size: 20,
+                            color: ModernAdminPalette.inkMuted,
+                          ),
+                          suffixIcon:
+                              _searchController.text.isNotEmpty ||
+                                  search.isNotEmpty
+                              ? IconButton(
+                                  tooltip: 'Clear search',
+                                  icon: const Icon(
+                                    Icons.close_rounded,
+                                    size: 18,
+                                    color: ModernAdminPalette.inkMuted,
+                                  ),
+                                  onPressed: () {
+                                    _searchController.clear();
+                                    _applySearch('');
+                                  },
+                                )
+                              : null,
+                          filled: true,
+                          fillColor: ModernAdminPalette.subtle,
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(
+                              color: ModernAdminPalette.border,
+                            ),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(
+                              color: ModernAdminPalette.border,
+                            ),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(
+                              color: ModernAdminPalette.indigo,
+                              width: 1.5,
+                            ),
+                          ),
+                        ),
+                        onChanged: (_) => setState(() {}),
+                      ),
+                    ),
+                    FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: ModernAdminPalette.indigoSoft,
+                        foregroundColor: ModernAdminPalette.indigoDark,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 13,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                      ),
+                      onPressed: () => _applySearch(_searchController.text),
+                      icon: const Icon(Icons.search_rounded, size: 18),
+                      label: const Text(
+                        'Search',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    // Segmented Status Filter
+                    Container(
+                      padding: const EdgeInsets.all(3),
+                      decoration: BoxDecoration(
+                        color: ModernAdminPalette.subtle,
+                        borderRadius: BorderRadius.circular(11),
+                        border: Border.all(color: ModernAdminPalette.border),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final (value, label) in const [
+                            ('all', 'All'),
+                            ('active', 'Active'),
+                            ('inactive', 'Inactive'),
+                          ])
+                            InkWell(
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () {
+                                if (value == status) return;
+                                status = value;
+                                page = 0;
+                                reload();
+                              },
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 140),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 13,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: status == value
+                                      ? ModernAdminPalette.surface
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(8),
+                                  boxShadow: status == value
+                                      ? const [
+                                          BoxShadow(
+                                            color: Color(0x120F172A),
+                                            blurRadius: 4,
+                                            offset: Offset(0, 1),
+                                          ),
+                                        ]
+                                      : null,
+                                ),
+                                child: Text(
+                                  label,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: status == value
+                                        ? ModernAdminPalette.indigoDark
+                                        : ModernAdminPalette.inkMuted,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1, color: ModernAdminPalette.border),
+              AdminLoad(
+                listing,
+                (result) {
+                  final rows = adminRows(result['rows']);
+                  if (rows.isEmpty) {
+                    return const Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 24,
+                        vertical: 44,
+                      ),
+                      child: Center(
+                        child: Column(
+                          children: [
+                            Icon(
+                              Icons.people_outline_rounded,
+                              size: 34,
+                              color: ModernAdminPalette.inkFaint,
+                            ),
+                            SizedBox(height: 10),
+                            Text(
+                              'No matching accounts',
+                              style: TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w700,
+                                color: ModernAdminPalette.ink,
+                              ),
+                            ),
+                            SizedBox(height: 2),
+                            Text(
+                              'Try adjusting your search query or status filter.',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: ModernAdminPalette.inkMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Container(
+                        color: ModernAdminPalette.canvas,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 20,
+                          vertical: 11,
+                        ),
+                        child: const Row(
+                          children: [
+                            Expanded(flex: 3, child: _AcctHeader('NAME')),
+                            Expanded(
+                              flex: 2,
+                              child: _AcctHeader('EMPLOYEE ID'),
+                            ),
+                            Expanded(flex: 2, child: _AcctHeader('PHONE')),
+                            Expanded(flex: 2, child: _AcctHeader('STATUS')),
+                            SizedBox(
+                              width: 244,
+                              child: Align(
+                                alignment: Alignment.centerRight,
+                                child: _AcctHeader('ACTIONS'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Divider(
+                        height: 1,
+                        color: ModernAdminPalette.border,
+                      ),
+                      for (var i = 0; i < rows.length; i++) ...[
+                        _buildAccountRow(rows[i]),
+                        if (i < rows.length - 1)
+                          const Divider(
+                            height: 1,
+                            color: ModernAdminPalette.subtle,
+                          ),
+                      ],
+                      if (page > 0 || result['hasNext'] == true) ...[
+                        const Divider(
+                          height: 1,
+                          color: ModernAdminPalette.border,
+                        ),
+                        Container(
+                          color: ModernAdminPalette.canvas,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 18,
+                            vertical: 8,
+                          ),
+                          child: Row(
+                            children: [
+                              Text(
+                                'Page ${page + 1}',
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: ModernAdminPalette.inkMuted,
+                                ),
+                              ),
+                              const Spacer(),
+                              IconButton(
+                                tooltip: 'Previous page',
+                                onPressed: page > 0
+                                    ? () {
+                                        page -= 1;
+                                        reload();
+                                      }
+                                    : null,
+                                icon: const Icon(
+                                  Icons.chevron_left_rounded,
+                                  size: 20,
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Next page',
+                                onPressed: result['hasNext'] == true
+                                    ? () {
+                                        page += 1;
+                                        reload();
+                                      }
+                                    : null,
+                                icon: const Icon(
+                                  Icons.chevron_right_rounded,
+                                  size: 20,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  );
+                },
+                retry: reload,
+              ),
             ],
           ),
-          const SizedBox(height: 6),
-          Text(
-            'JPG, PNG or WebP, up to 5 MB.',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          if (values['avatarError'] case final String error)
-            Text(
-              error,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
+        ),
+      ],
+    ),
+  );
+
+  Widget _buildAccountRow(AdminRow row) {
+    final active = row['is_active'] == true;
+    final name = (row['full_name'] ?? '').toString();
+    final phone = (row['phone'] ?? '').toString().trim();
+    return InkWell(
+      onTap: () => edit(row),
+      hoverColor: ModernAdminPalette.canvas,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+        child: Row(
+          children: [
+            Expanded(
+              flex: 3,
+              child: Row(
+                children: [
+                  ProfileAvatar(
+                    name: name,
+                    dimension: 38,
+                    photoUrl: widget.superAdmin
+                        ? null
+                        : row['profile_photo_url'] as String?,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      name,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: ModernAdminPalette.ink,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-        ],
+            Expanded(
+              flex: 2,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: ModernAdminPalette.subtle,
+                    borderRadius: BorderRadius.circular(7),
+                  ),
+                  child: Text(
+                    (row['employee_id'] ?? '—').toString(),
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: ModernAdminPalette.inkSecondary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Expanded(
+              flex: 2,
+              child: Text(
+                phone.isEmpty ? '—' : phone,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: phone.isEmpty
+                      ? ModernAdminPalette.inkFaint
+                      : ModernAdminPalette.inkSecondary,
+                ),
+              ),
+            ),
+            Expanded(
+              flex: 2,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: active
+                        ? ModernAdminPalette.emeraldSoft
+                        : ModernAdminPalette.subtle,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: active
+                          ? ModernAdminPalette.emeraldBorder
+                          : ModernAdminPalette.border,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.circle,
+                        size: 7,
+                        color: active
+                            ? ModernAdminPalette.emerald
+                            : ModernAdminPalette.inkFaint,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        active ? 'Active' : 'Inactive',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: active
+                              ? ModernAdminPalette.emeraldDark
+                              : ModernAdminPalette.inkMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            SizedBox(
+              width: 244,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  FilledButton.tonalIcon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: ModernAdminPalette.indigoSoft,
+                      foregroundColor: ModernAdminPalette.indigoDark,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 15,
+                        vertical: 11,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    onPressed: () => edit(row),
+                    icon: const Icon(Icons.edit_outlined, size: 17),
+                    label: const Text(
+                      'Edit',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  if (active) ...[
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: ModernAdminPalette.roseDark,
+                        backgroundColor: ModernAdminPalette.roseSoft,
+                        side: const BorderSide(
+                          color: ModernAdminPalette.roseBorder,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 11,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      onPressed: () => _deactivateRecord(row),
+                      icon: const Icon(Icons.person_off_outlined, size: 17),
+                      label: const Text(
+                        'Deactivate',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
+}
 
-  Future<void> _chooseAvatar(AdminRow values, VoidCallback refresh) async {
-    values['choosingAvatar'] = true;
-    values.remove('avatarError');
-    refresh();
+class _AccountEditorDialog extends StatefulWidget {
+  const _AccountEditorDialog({
+    required this.data,
+    required this.role,
+    required this.superAdmin,
+    this.existing,
+  });
+
+  final AdminData data;
+  final String role;
+  final bool superAdmin;
+  final AdminRow? existing;
+
+  @override
+  State<_AccountEditorDialog> createState() => _AccountEditorDialogState();
+}
+
+class _AccountEditorDialogState extends State<_AccountEditorDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final _name = TextEditingController(
+    text: (widget.existing?['full_name'] ?? '').toString(),
+  );
+  late final _employeeId = TextEditingController(
+    text: (widget.existing?['employee_id'] ?? '').toString(),
+  );
+  late final _phone = TextEditingController(
+    text: (widget.existing?['phone'] ?? '').toString(),
+  );
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+
+  bool _obscurePassword = true;
+  String _workerType = 'general';
+  String _guardShift = '8';
+  int _guardDays = 0;
+
+  Uint8List? _avatarBytes;
+  bool _removeAvatar = false;
+  bool _choosingAvatar = false;
+  String? _avatarError;
+
+  bool _saving = false;
+  String? _error;
+
+  bool get _isCreate => widget.existing == null;
+  bool get _canEditAvatar => !_isCreate && !widget.superAdmin;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _employeeId.dispose();
+    _phone.dispose();
+    _email.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
+  InputDecoration _inputDecoration({
+    required String label,
+    required IconData icon,
+    String? hint,
+    Widget? suffixIcon,
+  }) => InputDecoration(
+    labelText: label,
+    hintText: hint,
+    labelStyle: const TextStyle(
+      fontSize: 13.5,
+      fontWeight: FontWeight.w600,
+      color: ModernAdminPalette.inkMuted,
+    ),
+    hintStyle: const TextStyle(
+      fontSize: 13,
+      color: ModernAdminPalette.inkFaint,
+    ),
+    prefixIcon: Icon(icon, size: 19, color: ModernAdminPalette.inkMuted),
+    suffixIcon: suffixIcon,
+    filled: true,
+    fillColor: ModernAdminPalette.subtle,
+    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+    border: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: const BorderSide(color: ModernAdminPalette.border),
+    ),
+    enabledBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: const BorderSide(color: ModernAdminPalette.border),
+    ),
+    focusedBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: const BorderSide(
+        color: ModernAdminPalette.indigo,
+        width: 1.6,
+      ),
+    ),
+    errorBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: const BorderSide(color: ModernAdminPalette.rose),
+    ),
+  );
+
+  Future<void> _chooseAvatar() async {
+    setState(() {
+      _choosingAvatar = true;
+      _avatarError = null;
+    });
     try {
       final file = await ImagePicker().pickImage(
         source: ImageSource.gallery,
@@ -183,127 +772,1004 @@ class _AdminAccountsState extends State<AdminAccounts> {
       }
       final bytes = await file.readAsBytes();
       photoUploadType(bytes);
-      values['avatar'] = bytes;
-      values.remove('removeAvatar');
-    } on FormatException catch (error) {
-      values['avatarError'] = error.message;
+      if (mounted) {
+        setState(() {
+          _avatarBytes = bytes;
+          _removeAvatar = false;
+        });
+      }
+    } on FormatException catch (e) {
+      if (mounted) setState(() => _avatarError = e.message);
     } on Exception {
-      values['avatarError'] = 'Could not open the photo. Try again.';
+      if (mounted) {
+        setState(() => _avatarError = 'Could not open the photo. Try again.');
+      }
     } finally {
-      values.remove('choosingAvatar');
-      refresh();
+      if (mounted) setState(() => _choosingAvatar = false);
     }
   }
 
-  Future<void> _deactivateRecord(AdminRow row) async {
-    final saved = await adminDeactivate(
-      context,
-      'Deactivate account?',
-      '${row['full_name']} will lose Uni360 access. Their account record will be kept.',
-      () async {
-        await data.accounts('deactivate', {'id': row['user_id']});
-      },
-      action: 'Deactivate account',
-    );
-    if (saved && mounted) {
-      page = 0;
-      reload();
-      adminMessage(context, 'Account deactivated.');
+  Future<void> _submit() async {
+    if (_saving) return;
+    if (!_formKey.currentState!.validate()) return;
+    final creatingGuard =
+        _isCreate && !widget.superAdmin && _workerType == 'guard';
+    if (creatingGuard && _guardDays == 0) {
+      setState(() => _error = 'Choose at least one repeating workday.');
+      return;
+    }
+
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.data.accounts(_isCreate ? 'create' : 'edit', {
+        'name': _name.text.trim(),
+        'employeeId': _employeeId.text.trim(),
+        'phone': _phone.text.trim(),
+        if (_isCreate) 'email': _email.text.trim(),
+        if (_isCreate) 'password': _password.text,
+        if (creatingGuard)
+          'guardRoster': {
+            'startHour': int.parse(_guardShift),
+            'workdays': _guardDays,
+          },
+        if (!_isCreate) 'id': widget.existing!['user_id'],
+        if (_avatarBytes case final Uint8List photo) 'avatar': photo,
+        if (_removeAvatar) 'removeAvatar': true,
+      });
+      if (mounted) Navigator.pop(context, true);
+    } catch (failure) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _error = adminError(failure);
+        });
+      }
     }
   }
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      AdminHeading(
-        '$role accounts',
-        subtitle: 'Create, update and deactivate ${role.toLowerCase()} access.',
-        actions: [
-          AdminCommandButton(
-            onPressed: edit,
-            icon: Icons.add,
-            label: 'Create ${role.toLowerCase()}',
-          ),
-        ],
-      ),
-      Wrap(
-        spacing: 12,
-        runSpacing: 8,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          AdminSearch(
-            'Search by name or employee ID',
-            (value) {
-              search = value;
-              page = 0;
-              reload();
-            },
-            key: ValueKey(search),
-            initial: search,
-          ),
-          SizedBox(
-            width: 180,
-            child: AdminFilterMenu(
-              label: 'Status',
-              value: status,
-              options: const {
-                'all': 'All statuses',
-                'active': 'Active',
-                'inactive': 'Inactive',
-              },
-              onChanged: (value) {
-                if (value == status) return;
-                status = value;
-                page = 0;
-                reload();
-              },
-            ),
-          ),
-        ],
-      ),
-      AdminLoad(
-        listing,
-        (result) => Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+  Widget build(BuildContext context) {
+    final hasExistingPhoto = widget.existing?['profile_photo_path'] != null;
+    final hasAnyPhoto =
+        _avatarBytes != null || (hasExistingPhoto && !_removeAvatar);
+    final selectedDayCount = [
+      for (var i = 0; i < patrolWeekdays.length; i++)
+        if ((_guardDays & (1 << i)) != 0) i,
+    ].length;
+
+    return Dialog(
+      backgroundColor: ModernAdminPalette.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 540, maxHeight: 760),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            AdminTable(
-              ['Name', 'Employee ID', 'Phone', 'Status', 'Actions'],
-              [
-                for (final row in adminRows(result['rows']))
-                  [
-                    if (widget.superAdmin)
-                      adminCell(row['full_name'])
-                    else
-                      adminWorkerNameCell(row),
-                    adminCell(row['employee_id']),
-                    adminCell(row['phone']),
-                    AdminStatusBadge(active: row['is_active'] == true),
-                    adminCommandRow([
-                      AdminCommandButton.edit(onPressed: () => edit(row)),
-                      if (row['is_active'] == true)
-                        AdminCommandButton.deactivate(
-                          icon: Icons.person_off_outlined,
-                          onPressed: () => _deactivateRecord(row),
+            // Header
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 22, 16, 16),
+              child: Row(
+                children: [
+                  Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      color: ModernAdminPalette.indigoSoft,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: ModernAdminPalette.indigoBorder,
+                      ),
+                    ),
+                    child: Icon(
+                      _isCreate
+                          ? Icons.person_add_alt_1_rounded
+                          : Icons.manage_accounts_rounded,
+                      color: ModernAdminPalette.indigo,
+                      size: 21,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${_isCreate ? 'Create' : 'Edit'} ${widget.role.toLowerCase()}',
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: ModernAdminPalette.ink,
+                          ),
                         ),
-                    ]),
-                  ],
-              ],
-              empty: 'No matching accounts.',
-              darkHeading: true,
+                        Text(
+                          _isCreate
+                              ? 'Provision a new ${widget.role.toLowerCase()} account in Uni360.'
+                              : 'Update account details and profile settings.',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: ModernAdminPalette.inkMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Close',
+                    onPressed: _saving
+                        ? null
+                        : () => Navigator.pop(context, false),
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      color: ModernAdminPalette.inkMuted,
+                    ),
+                  ),
+                ],
+              ),
             ),
-            AdminPager(
-              page: page,
-              next: result['hasNext'] == true,
-              change: (number) {
-                page = number;
-                reload();
-              },
+            const Divider(height: 1, color: ModernAdminPalette.border),
+            // Body
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: Form(
+                  key: _formKey,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (_canEditAvatar) ...[
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: ModernAdminPalette.canvas,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: ModernAdminPalette.border,
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'PROFILE AVATAR',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.7,
+                                  color: ModernAdminPalette.inkMuted,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              Wrap(
+                                spacing: 14,
+                                runSpacing: 10,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  ProfileAvatar(
+                                    name: _name.text.trim().isEmpty
+                                        ? (widget.existing?['full_name'] ?? 'W')
+                                              .toString()
+                                        : _name.text.trim(),
+                                    dimension: 60,
+                                    photoUrl: _removeAvatar
+                                        ? null
+                                        : widget.existing?['profile_photo_url']
+                                              as String?,
+                                    preview: _avatarBytes,
+                                  ),
+                                  FilledButton.tonalIcon(
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor:
+                                          ModernAdminPalette.indigoSoft,
+                                      foregroundColor:
+                                          ModernAdminPalette.indigoDark,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 11,
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                    ),
+                                    onPressed: _choosingAvatar || _saving
+                                        ? null
+                                        : _chooseAvatar,
+                                    icon: const Icon(
+                                      Icons.add_a_photo_outlined,
+                                      size: 17,
+                                    ),
+                                    label: Text(
+                                      hasAnyPhoto
+                                          ? 'Change avatar'
+                                          : 'Choose avatar',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                  if (hasAnyPhoto)
+                                    OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor:
+                                            ModernAdminPalette.roseDark,
+                                        side: const BorderSide(
+                                          color: ModernAdminPalette.roseBorder,
+                                        ),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                          vertical: 11,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            10,
+                                          ),
+                                        ),
+                                      ),
+                                      onPressed: _choosingAvatar || _saving
+                                          ? null
+                                          : () => setState(() {
+                                              _avatarBytes = null;
+                                              _removeAvatar = hasExistingPhoto;
+                                              _avatarError = null;
+                                            }),
+                                      icon: const Icon(
+                                        Icons.delete_outline,
+                                        size: 17,
+                                      ),
+                                      label: const Text(
+                                        'Remove',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              const Text(
+                                'JPG, PNG, or WebP, up to 5 MB.',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: ModernAdminPalette.inkMuted,
+                                ),
+                              ),
+                              if (_avatarError case final msg?) ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                  msg,
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    color: ModernAdminPalette.roseDark,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+                      ],
+                      TextFormField(
+                        controller: _name,
+                        enabled: !_saving,
+                        maxLength: 120,
+                        decoration: _inputDecoration(
+                          label: 'Full name',
+                          icon: Icons.person_outline_rounded,
+                        ),
+                        onChanged: (_) {
+                          if (_canEditAvatar) setState(() {});
+                        },
+                        validator: (value) {
+                          final v = (value ?? '').trim();
+                          if (v.length < 2) {
+                            return 'Enter at least 2 characters.';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: TextFormField(
+                              controller: _employeeId,
+                              enabled: !_saving,
+                              maxLength: 40,
+                              decoration: _inputDecoration(
+                                label: 'Employee ID',
+                                icon: Icons.badge_outlined,
+                              ),
+                              validator: (value) =>
+                                  (value ?? '').trim().isEmpty
+                                  ? 'Employee ID is required.'
+                                  : null,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: TextFormField(
+                              controller: _phone,
+                              enabled: !_saving,
+                              maxLength: 21,
+                              decoration: _inputDecoration(
+                                label: 'Phone (optional)',
+                                icon: Icons.phone_outlined,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (_isCreate) ...[
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: _email,
+                          enabled: !_saving,
+                          maxLength: 254,
+                          keyboardType: TextInputType.emailAddress,
+                          decoration: _inputDecoration(
+                            label: 'Email address',
+                            icon: Icons.mail_outline_rounded,
+                          ),
+                          validator: (value) {
+                            final v = (value ?? '').trim();
+                            if (v.isEmpty || !v.contains('@')) {
+                              return 'Enter a valid email address.';
+                            }
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: _password,
+                          enabled: !_saving,
+                          maxLength: 72,
+                          obscureText: _obscurePassword,
+                          decoration: _inputDecoration(
+                            label: 'Temporary password',
+                            hint: 'At least 12 characters',
+                            icon: Icons.lock_outline_rounded,
+                            suffixIcon: IconButton(
+                              tooltip: _obscurePassword
+                                  ? 'Show password'
+                                  : 'Hide password',
+                              icon: Icon(
+                                _obscurePassword
+                                    ? Icons.visibility_outlined
+                                    : Icons.visibility_off_outlined,
+                                size: 19,
+                                color: ModernAdminPalette.inkMuted,
+                              ),
+                              onPressed: () => setState(
+                                () => _obscurePassword = !_obscurePassword,
+                              ),
+                            ),
+                          ),
+                          validator: (value) {
+                            if ((value ?? '').length < 12) {
+                              return 'Use at least 12 characters.';
+                            }
+                            return null;
+                          },
+                        ),
+                      ],
+                      if (_isCreate && !widget.superAdmin) ...[
+                        const SizedBox(height: 14),
+                        const Text(
+                          'WORKER TYPE',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.7,
+                            color: ModernAdminPalette.inkMuted,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.all(4),
+                          decoration: BoxDecoration(
+                            color: ModernAdminPalette.subtle,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: ModernAdminPalette.border,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              for (final (key, label, icon) in const [
+                                (
+                                  'general',
+                                  'General worker',
+                                  Icons.engineering_outlined,
+                                ),
+                                (
+                                  'guard',
+                                  'Security Guard',
+                                  Icons.shield_outlined,
+                                ),
+                              ])
+                                Expanded(
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(9),
+                                    onTap: _saving
+                                        ? null
+                                        : () => setState(() {
+                                            _workerType = key;
+                                            _error = null;
+                                          }),
+                                    child: AnimatedContainer(
+                                      duration: const Duration(
+                                        milliseconds: 140,
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 10,
+                                        horizontal: 10,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: _workerType == key
+                                            ? ModernAdminPalette.surface
+                                            : Colors.transparent,
+                                        borderRadius: BorderRadius.circular(9),
+                                        border: Border.all(
+                                          color: _workerType == key
+                                              ? ModernAdminPalette.indigoBorder
+                                              : Colors.transparent,
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          Icon(
+                                            icon,
+                                            size: 17,
+                                            color: _workerType == key
+                                                ? ModernAdminPalette.indigo
+                                                : ModernAdminPalette.inkMuted,
+                                          ),
+                                          const SizedBox(width: 7),
+                                          Text(
+                                            label,
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w700,
+                                              color: _workerType == key
+                                                  ? ModernAdminPalette
+                                                        .indigoDark
+                                                  : ModernAdminPalette.inkMuted,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        if (_workerType == 'guard') ...[
+                          const SizedBox(height: 14),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: ModernAdminPalette.canvas,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: ModernAdminPalette.border,
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'SECURITY PATROL SHIFT',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.7,
+                                    color: ModernAdminPalette.inkMuted,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                DropdownButtonFormField<String>(
+                                  initialValue: _guardShift,
+                                  decoration: _inputDecoration(
+                                    label: 'Shift window',
+                                    icon: Icons.schedule_rounded,
+                                  ),
+                                  items: [
+                                    for (final entry
+                                        in patrolShiftLabels.entries)
+                                      DropdownMenuItem(
+                                        value: entry.key,
+                                        child: Text(entry.value),
+                                      ),
+                                  ],
+                                  onChanged: _saving
+                                      ? null
+                                      : (v) {
+                                          if (v != null) {
+                                            setState(() => _guardShift = v);
+                                          }
+                                        },
+                                ),
+                                const SizedBox(height: 14),
+                                Row(
+                                  children: [
+                                    const Text(
+                                      'REPEATING WORKDAYS',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: 0.7,
+                                        color: ModernAdminPalette.inkMuted,
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: ModernAdminPalette.indigoSoft,
+                                        borderRadius: BorderRadius.circular(20),
+                                      ),
+                                      child: Text(
+                                        '${selectedDayCount * 7} / 35 hrs',
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: ModernAdminPalette.indigoDark,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: [
+                                    for (
+                                      var i = 0;
+                                      i < patrolWeekdays.length;
+                                      i++
+                                    )
+                                      _DayTogglePill(
+                                        label: patrolWeekdays[i],
+                                        selected: (_guardDays & (1 << i)) != 0,
+                                        enabled:
+                                            !_saving &&
+                                            ((_guardDays & (1 << i)) != 0 ||
+                                                selectedDayCount < 5),
+                                        onTap: () => setState(() {
+                                          _guardDays ^= (1 << i);
+                                          _error = null;
+                                        }),
+                                      ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                      if (_error case final msg?) ...[
+                        const SizedBox(height: 14),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: ModernAdminPalette.roseSoft,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: ModernAdminPalette.roseBorder,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.error_outline_rounded,
+                                size: 18,
+                                color: ModernAdminPalette.rose,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  msg,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    color: ModernAdminPalette.roseDark,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const Divider(height: 1, color: ModernAdminPalette.border),
+            // Footer Actions
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      foregroundColor: ModernAdminPalette.inkMuted,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 13,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    onPressed: _saving
+                        ? null
+                        : () => Navigator.pop(context, false),
+                    child: const Text(
+                      'Cancel',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: ModernAdminPalette.indigo,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 22,
+                        vertical: 14,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                    ),
+                    onPressed: _saving ? null : _submit,
+                    icon: _saving
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : Icon(
+                            _isCreate
+                                ? Icons.person_add_alt_1_rounded
+                                : Icons.check_rounded,
+                            size: 18,
+                          ),
+                    label: Text(
+                      _saving
+                          ? 'Saving…'
+                          : _isCreate
+                          ? 'Create account'
+                          : 'Save changes',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
-        retry: reload,
       ),
-    ],
+    );
+  }
+}
+
+class _DeactivateAccountDialog extends StatefulWidget {
+  const _DeactivateAccountDialog({
+    required this.row,
+    required this.superAdmin,
+    required this.onConfirm,
+  });
+
+  final AdminRow row;
+  final bool superAdmin;
+  final Future<void> Function() onConfirm;
+
+  @override
+  State<_DeactivateAccountDialog> createState() =>
+      _DeactivateAccountDialogState();
+}
+
+class _DeactivateAccountDialogState extends State<_DeactivateAccountDialog> {
+  bool _busy = false;
+  String? _error;
+
+  Future<void> _confirm() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.onConfirm();
+      if (mounted) Navigator.pop(context, true);
+    } catch (failure) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = adminError(failure);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final name = (widget.row['full_name'] ?? '').toString();
+    final empId = (widget.row['employee_id'] ?? '').toString();
+    return Dialog(
+      backgroundColor: ModernAdminPalette.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 450),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: ModernAdminPalette.roseSoft,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: ModernAdminPalette.roseBorder),
+                    ),
+                    child: const Icon(
+                      Icons.person_off_rounded,
+                      color: ModernAdminPalette.rose,
+                      size: 22,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Deactivate account?',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: ModernAdminPalette.ink,
+                          ),
+                        ),
+                        Text(
+                          'This revokes Uni360 sign-in access immediately.',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: ModernAdminPalette.inkMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: ModernAdminPalette.canvas,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: ModernAdminPalette.border),
+                ),
+                child: Row(
+                  children: [
+                    ProfileAvatar(
+                      name: name,
+                      dimension: 40,
+                      photoUrl: widget.superAdmin
+                          ? null
+                          : widget.row['profile_photo_url'] as String?,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            name,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: ModernAdminPalette.ink,
+                            ),
+                          ),
+                          if (empId.isNotEmpty)
+                            Text(
+                              empId,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                color: ModernAdminPalette.inkMuted,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                '$name will lose Uni360 access. Their account record and historical work orders will be kept.',
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  color: ModernAdminPalette.inkSecondary,
+                  height: 1.45,
+                ),
+              ),
+              if (_error case final msg?) ...[
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: ModernAdminPalette.roseSoft,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: ModernAdminPalette.roseBorder),
+                  ),
+                  child: Text(
+                    msg,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: ModernAdminPalette.roseDark,
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 22),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      foregroundColor: ModernAdminPalette.inkMuted,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 13,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    onPressed: _busy
+                        ? null
+                        : () => Navigator.pop(context, false),
+                    child: const Text(
+                      'Cancel',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: ModernAdminPalette.rose,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 14,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                    ),
+                    onPressed: _busy ? null : _confirm,
+                    icon: _busy
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.person_off_outlined, size: 18),
+                    label: Text(
+                      _busy ? 'Deactivating…' : 'Deactivate account',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DayTogglePill extends StatelessWidget {
+  const _DayTogglePill({
+    required this.label,
+    required this.selected,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+    borderRadius: BorderRadius.circular(9),
+    onTap: enabled ? onTap : null,
+    child: AnimatedContainer(
+      duration: const Duration(milliseconds: 130),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      decoration: BoxDecoration(
+        color: selected
+            ? ModernAdminPalette.indigo
+            : enabled
+            ? ModernAdminPalette.surface
+            : ModernAdminPalette.subtle,
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(
+          color: selected
+              ? ModernAdminPalette.indigo
+              : ModernAdminPalette.border,
+        ),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w700,
+          color: selected
+              ? Colors.white
+              : enabled
+              ? ModernAdminPalette.inkSecondary
+              : ModernAdminPalette.inkFaint,
+        ),
+      ),
+    ),
+  );
+}
+
+class _AcctHeader extends StatelessWidget {
+  const _AcctHeader(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    text,
+    style: const TextStyle(
+      fontSize: 11,
+      fontWeight: FontWeight.w700,
+      letterSpacing: 0.7,
+      color: ModernAdminPalette.inkMuted,
+    ),
   );
 }

@@ -14,7 +14,7 @@ def optimize(snapshot, time_limit=18):
     for job in jobs:
         for worker_id in job["eligible"]:
             job_counts[worker_id] += 1
-    if sum(count * count for count in job_counts.values()) > 200_000:
+    if sum(count * count for count in job_counts.values()) > 4_000:
         return optimize_building_routes(snapshot, time_limit)
     model = cp_model.CpModel()
     chosen = defaultdict(list)
@@ -43,8 +43,10 @@ def optimize(snapshot, time_limit=18):
                 equipment and not snapshot["equipment"].get(equipment)
             ):
                 continue
+            space_is_shared = job.get("allow_space_overlap", False)
             windows = available(
                 worker["availability"],
+                blocked if space_is_shared else
                 merge(blocked + occupied_spaces.get(job["facility_id"], [])),
                 job["duration"],
                 max(now, job["earliest"]),
@@ -61,7 +63,8 @@ def optimize(snapshot, time_limit=18):
                 slot, job["duration"], present, f"work:{alias}"
             )
             chosen[index].append((worker, present, slot))
-            space_intervals[job["facility_id"]].append(interval)
+            if not space_is_shared:
+                space_intervals[job["facility_id"]].append(interval)
             if equipment:
                 equipment_intervals[equipment].append(interval)
             options.append((job, present, slot, min(a for a, _ in windows), max(b for _, b in windows)))
@@ -158,7 +161,7 @@ def optimize(snapshot, time_limit=18):
     solver.parameters.num_search_workers = 4
     status = solver.solve(model)
     if status not in (cp_model.FEASIBLE, cp_model.OPTIMAL):
-        raise ValueError("The solver did not find a draft. Try fewer buildings or review the shift windows.")
+        return optimize_building_routes(snapshot, time_limit)
 
     assignments, unassigned = [], []
     for index, job in enumerate(jobs):
@@ -166,7 +169,7 @@ def optimize(snapshot, time_limit=18):
                       if solver.boolean_value(present)), None)
         if match is None:
             if not job["eligible"]:
-                reason = "No eligible cleaner for this checklist"
+                reason = "No eligible worker available for this task"
             elif job["equipment"] and not snapshot["equipment"].get(job["equipment"]):
                 reason = "Equipment capacity has not been set"
             else:

@@ -252,6 +252,7 @@ class _TestAdministration extends AdminData {
         'full_name': values['name'],
         'employee_id': values['employeeId'],
         'is_active': true,
+        if (values['guardRoster'] != null) 'guardRoster': values['guardRoster'],
       });
       return {};
     }
@@ -693,6 +694,81 @@ Future<void> _enterAdmin(
 }
 
 class _BatchCleaningAdmin extends _TestAdministration {
+  AdminRow? routineDraftRequest;
+  AdminRow? publishedRoutine;
+  final savedRoutines = <String, AdminRow>{};
+
+  @override
+  Future<List<AdminRow>> scheduleTemplateOptions(
+    String kind, {
+    String? scheduleId,
+  }) async => switch (kind) {
+    'monthly' => [
+      {'id': 'ac', 'title': 'Air-conditioner Service'},
+      {'id': 'lift', 'title': 'Lift Service'},
+    ],
+    'event' || 'campus_cleaning' => [
+      for (final (id, title, _, _) in defaults) {'id': id, 'title': title},
+    ],
+    'patrol' => [
+      {'id': 'patrol', 'title': 'Security Patrol'},
+    ],
+    _ => [],
+  };
+
+  @override
+  Future<AdminRow> generateRoutineDraft(AdminRow scope) async {
+    routineDraftRequest = scope;
+    return {
+      'schedule_kind': scope['schedule_kind'],
+      'days': [
+        {
+          'date': scope['first_date'],
+          'revision': 'test-revision',
+          'assignments': [
+            {
+              'title': 'Air-conditioner Service',
+              'path': 'TARUMT Arena',
+              'worker_name': 'Test Technician',
+              'starts': 480,
+              'ends': 540,
+            },
+          ],
+          'unassigned': [],
+        },
+      ],
+    };
+  }
+
+  @override
+  Future<List<AdminRow>> routineDrafts(int page) async =>
+      savedRoutines.values.toList();
+
+  @override
+  Future<AdminRow?> routineDraft(String id) async => savedRoutines[id];
+
+  @override
+  Future<String> saveRoutineDraft(AdminRow scope, AdminRow draft) async {
+    const id = 'routine-draft';
+    savedRoutines[id] = {
+      'id': id,
+      ...scope,
+      'template_titles': ['Air-conditioner Service', 'Lift Service'],
+      'generated_at': '2026-12-07T08:00:00Z',
+      'payload': draft,
+    };
+    return id;
+  }
+
+  @override
+  Future<int> publishSavedRoutineDraft(String id) async {
+    final row = savedRoutines[id]!;
+    publishedRoutine = row['payload'] as AdminRow;
+    row['published_at'] = '2026-12-07T08:30:00Z';
+    return 1;
+  }
+
+  bool loseDraftResponse = false;
   static const defaults = [
     ('mop', 'Mop floor', 'stairs', 'Block D / Level 1 / Stairs 1'),
     ('sweep', 'Sweep floor', 'corridor', 'Block D / Level 1 / Corridor 1'),
@@ -788,10 +864,25 @@ class _BatchCleaningAdmin extends _TestAdministration {
 
   @override
   Future<AdminRow> createEventCleaningSchedule(AdminRow request) async => {
-    'id': 'saved',
-    'name': request['event_name'],
-    'count': await saveDailyCleaningSchedules(request),
-    'starts_on': request['event_date'],
+    if (request['event_name'] == 'Campus event' &&
+        request['allow_overlap'] != true)
+      'conflicts': [
+        {
+          'event_task': 'Toilet Cleaning',
+          'event_start': '14:00:00',
+          'event_end': '14:45:00',
+          'fixed_task': 'Toilet Cleaning',
+          'fixed_start': '14:00:00',
+          'fixed_end': '14:45:00',
+          'location_count': 1,
+        },
+      ]
+    else ...{
+      'id': 'saved',
+      'name': request['event_name'],
+      'count': await saveDailyCleaningSchedules(request),
+      'starts_on': request['event_date'],
+    },
   };
 
   @override
@@ -800,6 +891,33 @@ class _BatchCleaningAdmin extends _TestAdministration {
     'is_fixed': true,
     'name': 'Daily Campus Cleaning Task',
   };
+
+  @override
+  Future<List<AdminRow>> monthlyMaintenanceRoutines() async => [
+    {
+      'id': 'lift-service',
+      'name': 'Lift and Escalator Service',
+      'asset_count': 5,
+      'duration_minutes': 240,
+      'required_job_role': 'Facilities Maintenance Technician',
+    },
+  ];
+
+  @override
+  Future<List<AdminRow>> monthlyMaintenanceRules(
+    String templateId,
+    int page,
+  ) async {
+    expect((templateId, page), ('lift-service', 0));
+    return [
+      {
+        'path': 'TARUMT Arena / Ground Floor / TAL005 - Lift',
+        'starts_on': '2026-12-08',
+        'local_time': '08:00:00',
+        'duration_minutes': 240,
+      },
+    ];
+  }
 
   @override
   Future<List<AdminRow>> savedCleaningSchedules(int page) async => [
@@ -841,6 +959,7 @@ class _BatchCleaningAdmin extends _TestAdministration {
   @override
   Future<AdminRow> generateCleaningDraft(AdminRow scope) async {
     expect(scope['saved_schedule_id'], 'saved');
+    expect(scope['template_ids'], unorderedEquals(['mop', 'sweep', 'toilet']));
     final date = scope['work_date'] as String;
     final id = 'draft-$date';
     draftTasks[id] = [
@@ -866,7 +985,7 @@ class _BatchCleaningAdmin extends _TestAdministration {
         'travel': 0,
       },
     ];
-    return drafts[date] = {
+    final savedDraft = drafts[date] = {
       'id': id,
       'work_date': date,
       'generated_at': '2026-12-06T06:00:00Z',
@@ -882,6 +1001,10 @@ class _BatchCleaningAdmin extends _TestAdministration {
         },
       ],
     };
+    if (loseDraftResponse) {
+      throw const FormatException('Could not receive the draft response.');
+    }
+    return savedDraft;
   }
 
   @override
@@ -940,7 +1063,89 @@ class _PatrolCoverageAdmin extends _TestAdministration {
   };
 }
 
+class _RetryScheduleReviewAdmin extends _TestAdministration {
+  int requests = 0;
+
+  @override
+  Future<List<String>> scheduledTaskNames() async {
+    if (++requests == 1) throw StateError('Temporary request failure');
+    return super.scheduledTaskNames();
+  }
+}
+
+class _OverviewScheduledSearchAdmin extends _TestAdministration {
+  final requests = <(DateTime, String, int)>[];
+
+  @override
+  Future<List<AdminRow>> overviewScheduledTasksPage(
+    DateTime date,
+    String search,
+    int page,
+  ) async {
+    requests.add((date, search, page));
+    final matches = search == 'K204';
+    final row = <String, dynamic>{
+      'title': matches ? 'Sweep floor' : 'Toilet Cleaning',
+      'scheduled_for': midnight(date),
+      'due_at': midnight(date.add(const Duration(days: 1))),
+      'status': 'assigned',
+      'worker_id': 'test-worker',
+      'full_name': 'Test Worker',
+      'employee_id': 'EMP-1000',
+      'preventive_work_order_target': [
+        {'facility_path': matches ? 'Block K / Level 2 / K204' : 'Block D'},
+      ],
+    };
+    return List.filled(search.isEmpty && page == 0 ? 21 : 1, row);
+  }
+}
+
 void main() {
+  testWidgets('Overview scheduled tasks search resets the page', (
+    tester,
+  ) async {
+    final data = _OverviewScheduledSearchAdmin();
+    await _enterAdmin(tester, AccountRole.administrator, data: data);
+    await tester.tap(find.text('Scheduled today'));
+    await tester.pumpAndSettle();
+    expect(data.requests.last, (adminToday(), '', 0));
+    final next = find.text('Next');
+    await tester.ensureVisible(next);
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    expect(data.requests.last, (adminToday(), '', 1));
+
+    final field = find.widgetWithText(
+      TextField,
+      'Search by location, worker, or task',
+    );
+    await tester.ensureVisible(field);
+    await tester.enterText(field, 'K204');
+    await tester.tap(find.widgetWithText(AdminCommandButton, 'Search'));
+    await tester.pumpAndSettle();
+    expect(data.requests.last, (adminToday(), 'K204', 0));
+    expect(find.text('Block K / Level 2 / K204'), findsOneWidget);
+    expect(find.text('Test Worker · EMP-1000'), findsOneWidget);
+    expect(find.text('Toilet Cleaning'), findsNothing);
+  });
+  testWidgets('Schedule review retry loads names after a failed request', (
+    tester,
+  ) async {
+    final data = _RetryScheduleReviewAdmin();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AdminScheduleReview(data: data, back: () {}),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(data.requests, 2);
+    expect(find.text('Toilet Cleaning'), findsOneWidget);
+    expect(find.text('Retry'), findsNothing);
+  });
   testWidgets('Admin coverage alert opens the uncovered patrol round', (
     tester,
   ) async {
@@ -1046,8 +1251,21 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      expect(find.text('Fixed Daily Task'), findsOneWidget);
-      await tap(find.text('View fixed schedule'));
+      expect(find.text('Routine Task'), findsOneWidget);
+      expect(find.text('Saved Event Schedule'), findsOneWidget);
+      expect(find.text('Shared equipment'), findsNothing);
+      final fixedActions = find.widgetWithText(AdminCommandButton, 'View');
+      expect(fixedActions, findsNothing);
+      await tap(find.widgetWithText(AdminCommandButton, 'Routine settings'));
+      expect(fixedActions, findsNWidgets(3));
+      await tap(fixedActions.last);
+      expect(find.text('Lift and Escalator Service'), findsOneWidget);
+      expect(
+        find.text('TARUMT Arena / Ground Floor / TAL005 - Lift'),
+        findsOneWidget,
+      );
+      await tap(find.widgetWithText(TextButton, 'Routine settings'));
+      await tap(fixedActions.first);
       expect(find.text('Daily Campus Cleaning Task'), findsOneWidget);
       final fixedTable = find.ancestor(
         of: find.widgetWithText(TextButton, 'Mop floor'),
@@ -1075,6 +1293,7 @@ void main() {
       expect(find.text('Block D / Level 1 / Corridor 1'), findsOneWidget);
       expect(find.text('Generate draft'), findsNothing);
       expect(find.text('Publish assignments'), findsNothing);
+      await tap(find.widgetWithText(TextButton, 'Routine settings'));
       await tap(find.widgetWithText(TextButton, 'Auto Schedule Task'));
 
       final create = find.widgetWithText(
@@ -1097,6 +1316,10 @@ void main() {
         expect(tester.widget<AdminCommandButton>(save).onPressed, isNull);
         await tap(find.widgetWithText(CheckboxListTile, path));
       }
+      expect(
+        find.text('Exact start times for Toilet Cleaning'),
+        findsOneWidget,
+      );
       await tap(find.widgetWithText(OutlinedButton, '8:00 AM'));
       final picker = find.byType(TimePickerDialog);
       final timeFields = find.descendant(
@@ -1112,6 +1335,13 @@ void main() {
       expect(find.widgetWithText(OutlinedButton, '9:00 AM'), findsOneWidget);
       expect(find.widgetWithText(OutlinedButton, '2:00 PM'), findsOneWidget);
       await tap(save);
+      expect(find.text('Cleaning time conflict'), findsOneWidget);
+      expect(find.textContaining('2:00 PM–2:45 PM'), findsOneWidget);
+      await tap(find.text('Edit times'));
+      expect(data.savedSchedule, isNull);
+      await tap(save);
+      await tap(find.text('Schedule Anyway'));
+      expect(data.savedSchedule?['allow_overlap'], isTrue);
       expect(data.savedSchedule?['schedule_templates'], [
         for (final (id, _, _, _) in _BatchCleaningAdmin.defaults)
           {
@@ -1121,9 +1351,19 @@ void main() {
           },
       ]);
       expect(data.publishedDraft, isNull);
+      for (final (_, title, _, _) in _BatchCleaningAdmin.defaults) {
+        await tap(find.widgetWithText(FilterChip, title));
+      }
+      data.loseDraftResponse = true;
       await tap(find.widgetWithText(AdminCommandButton, 'Generate draft'));
       expect(find.textContaining('4 assignments · 1 worker'), findsOneWidget);
+      expect(find.text('Could not receive the draft response.'), findsNothing);
       expect(data.publishedDraft, isNull);
+      final lookupsAfterRecovery = data.draftLookups.length;
+      data.loseDraftResponse = false;
+      await tap(find.widgetWithText(AdminCommandButton, 'Generate draft'));
+      expect(find.textContaining('4 assignments · 1 worker'), findsOneWidget);
+      expect(data.draftLookups, hasLength(lookupsAfterRecovery));
       await tap(find.widgetWithText(AdminCommandButton, 'Publish assignments'));
       await tap(
         find.descendant(
@@ -1143,7 +1383,11 @@ void main() {
       await _enterAdmin(tester, AccountRole.administrator, data: data);
       await tester.tap(find.text('Auto Schedule Task'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('View fixed schedule'));
+      await tester.tap(
+        find.widgetWithText(AdminCommandButton, 'Routine settings'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(AdminCommandButton, 'View').first);
       await tester.pumpAndSettle();
 
       final calendar = find.byType(CalendarDatePicker);
@@ -1185,6 +1429,65 @@ void main() {
     },
   );
 
+  testWidgets('Admin reviews a routine draft before publishing it', (
+    tester,
+  ) async {
+    final data = _BatchCleaningAdmin();
+    await _enterAdmin(tester, AccountRole.administrator, data: data);
+    await tester.tap(find.text('Auto Schedule Task'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AdminCommandButton, 'View'), findsNothing);
+    await tester.tap(
+      find.widgetWithText(AdminCommandButton, 'Generate routine schedule'),
+    );
+    await tester.pumpAndSettle();
+    final generate = find.widgetWithText(AdminCommandButton, 'Generate draft');
+    expect(tester.widget<AdminCommandButton>(generate).onPressed, isNull);
+    await tester.tap(
+      find.widgetWithText(FilterChip, 'Air-conditioner Service'),
+    );
+    await tester.tap(find.widgetWithText(FilterChip, 'Lift Service'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(AdminCommandButton, 'Generate draft'));
+    await tester.pumpAndSettle();
+    expect(data.routineDraftRequest?['schedule_kind'], 'monthly');
+    expect(data.routineDraftRequest?['template_ids'], ['ac', 'lift']);
+    expect(find.text('1 assignments · 0 unassigned'), findsOneWidget);
+    expect(data.publishedRoutine, isNull);
+    expect(find.text('Draft saved under Routine Task.'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(TextButton, 'Auto Schedule Task'));
+    await tester.pumpAndSettle();
+    expect(find.text('Draft'), findsOneWidget);
+    await tester.tap(find.text('Overview').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Auto Schedule Task').first);
+    await tester.pumpAndSettle();
+    final viewDraft = find.widgetWithText(AdminCommandButton, 'View');
+    await tester.ensureVisible(viewDraft);
+    await tester.tap(viewDraft);
+    await tester.pumpAndSettle();
+    expect(find.text('1 assignments · 0 unassigned'), findsOneWidget);
+
+    await tester.tap(
+      find.widgetWithText(AdminCommandButton, 'Publish assignments'),
+    );
+    await tester.pumpAndSettle();
+    expect(data.publishedRoutine, isNull);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.widgetWithText(FilledButton, 'Publish assignments'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(data.publishedRoutine?['schedule_kind'], 'monthly');
+    expect(find.text('Published'), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, 'Auto Schedule Task'));
+    await tester.pumpAndSettle();
+    expect(find.text('Published'), findsOneWidget);
+  });
+
   testWidgets(
     'Reopening after refresh restores the draft and fetches only the expanded worker',
     (tester) async {
@@ -1212,6 +1515,10 @@ void main() {
       }
 
       await openSchedule();
+      for (final (_, title, _, _) in _BatchCleaningAdmin.defaults) {
+        await tester.tap(find.widgetWithText(FilterChip, title));
+        await tester.pumpAndSettle();
+      }
       await tester.tap(
         find.widgetWithText(AdminCommandButton, 'Generate draft'),
       );
@@ -1963,6 +2270,56 @@ void main() {
     expect(find.text('Cleaner'), findsWidgets);
   });
 
+  testWidgets('Admin creates a guard with an individual repeating roster', (
+    tester,
+  ) async {
+    final data = _TestAdministration();
+    await _enterAdmin(tester, AccountRole.administrator, data: data);
+    await tester.tap(find.text('Account management'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Create worker'));
+    await tester.pumpAndSettle();
+
+    Future<void> tap(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(0), 'Sample Guard');
+    await tester.enterText(fields.at(1), 'GUARD-TEST');
+    await tester.enterText(fields.at(3), 'guard-test@uni360.example');
+    await tester.enterText(fields.at(4), 'Example-Admin-Test');
+    expect(find.text('Repeating workdays'), findsNothing);
+    await tap(find.byKey(const ValueKey('workerType')));
+    await tap(find.text('Security Guard').last);
+    await tap(find.byKey(const ValueKey('shift')));
+    await tap(find.text('Day · 8:00 AM–4:00 PM').last);
+    await tap(find.text('Create account'));
+    expect(find.text('Choose at least one repeating workday.'), findsOneWidget);
+    expect(
+      data.saved.any((row) => row['employee_id'] == 'GUARD-TEST'),
+      isFalse,
+    );
+
+    for (final day in ['Mon', 'Tue', 'Thu', 'Sat', 'Sun']) {
+      await tap(find.widgetWithText(FilterChip, day));
+    }
+    expect(find.text('35 of 35 working hours per week'), findsOneWidget);
+    expect(
+      tester
+          .widget<FilterChip>(find.widgetWithText(FilterChip, 'Wed'))
+          .onSelected,
+      isNull,
+    );
+    await tap(find.text('Create account'));
+    final guard = data.saved.singleWhere(
+      (row) => row['employee_id'] == 'GUARD-TEST',
+    );
+    expect(guard['guardRoster'], {'startHour': 8, 'workdays': 107});
+  });
+
   testWidgets(
     'Flutter Web keeps admin sign-in, facility hierarchy and sign-out on the admin route',
     (tester) async {
@@ -2389,15 +2746,7 @@ void main() {
     );
     await tester.tap(find.widgetWithText(AdminCommandButton, 'Cancel'));
     await tester.pumpAndSettle();
-    final schedule = find.widgetWithText(AdminCommandButton, 'Schedule');
-    expect(
-      tester.widget<AdminCommandButton>(schedule).icon,
-      Icons.event_available_outlined,
-    );
-    await tester.ensureVisible(schedule);
-    await tester.tap(schedule);
-    await tester.pumpAndSettle();
-    expect(find.byType(AdminRangeSchedule), findsOneWidget);
+    expect(find.widgetWithText(AdminCommandButton, 'Schedule'), findsNothing);
     await tester.tap(find.text('Task approvals'));
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(find.byType(AdminApprovals)).dy, closeTo(top, 1));

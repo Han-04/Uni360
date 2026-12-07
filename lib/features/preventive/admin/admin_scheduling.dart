@@ -1166,6 +1166,7 @@ class AdminScheduledTasks extends StatefulWidget {
     this.facilities,
     this.patrolPlan,
     this.coverageOnly = false,
+    this.overviewSearch = false,
   });
   final AdminData data;
   final DateTime first;
@@ -1174,6 +1175,7 @@ class AdminScheduledTasks extends StatefulWidget {
   final List<String>? facilities;
   final String? patrolPlan;
   final bool coverageOnly;
+  final bool overviewSearch;
 
   @override
   State<AdminScheduledTasks> createState() => _ScheduledTasksState();
@@ -1181,10 +1183,14 @@ class AdminScheduledTasks extends StatefulWidget {
 
 class _ScheduledTasksState extends State<AdminScheduledTasks> {
   int page = 0;
+  String search = '';
   Map<String, AdminRow> workers = {};
   late var listing = load();
 
   Future<List<AdminRow>> load() async {
+    if (widget.overviewSearch) {
+      return widget.data.overviewScheduledTasksPage(widget.first, search, page);
+    }
     final plan = widget.template != null || widget.facilities != null
         ? ',preventive_task_plan!inner(id)'
         : '';
@@ -1242,6 +1248,14 @@ class _ScheduledTasksState extends State<AdminScheduledTasks> {
           OutlinedButton(onPressed: reload, child: const Text('Refresh')),
         ],
       ),
+      if (widget.overviewSearch) ...[
+        AdminSearch('Search by location, worker, or task', (value) {
+          search = value;
+          page = 0;
+          reload();
+        }),
+        const SizedBox(height: 12),
+      ],
       AdminLoad(
         listing,
         (rows) => Column(
@@ -1263,7 +1277,11 @@ class _ScheduledTasksState extends State<AdminScheduledTasks> {
                     adminCell(
                       row['worker_id'] == null
                           ? '—'
-                          : workerLabel(workers[row['worker_id']]),
+                          : workerLabel(
+                              widget.overviewSearch && row['full_name'] != null
+                                  ? row
+                                  : workers[row['worker_id']],
+                            ),
                     ),
                     adminCell(
                       row['worker_id'] == null

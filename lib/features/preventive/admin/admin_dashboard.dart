@@ -2,8 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../../core/theme/app_theme.dart';
-import '../../../core/widgets/curved_back_button.dart';
 import '../../../shared/account/account.dart';
 import '../../../shared/account/account_controller.dart';
 import '../../../shared/account/account_repository.dart';
@@ -17,6 +15,7 @@ import 'admin_cleaning_optimizer.dart';
 import 'admin_data.dart';
 import 'admin_fixed_patrol.dart';
 import 'admin_leave_requests.dart';
+import 'admin_location_picker.dart' show ModernAdminPalette;
 import 'admin_overview.dart';
 import 'admin_overdue_tasks.dart';
 import 'admin_scheduling.dart';
@@ -41,23 +40,87 @@ class AdminDashboard extends StatelessWidget {
       if (account == null) return _AdminSignIn(accounts: accounts);
       if (!account.role.isAdministrator) {
         return Scaffold(
-          appBar: AppBar(
-            leading: CurvedBackButton.forRoute(context),
-            title: const Text('Uni360 Administration'),
-          ),
+          backgroundColor: ModernAdminPalette.canvas,
           body: Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text(
-                  'An Administrator or Super Administrator account is required.',
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 440),
+                child: Container(
+                  padding: const EdgeInsets.all(28),
+                  decoration: BoxDecoration(
+                    color: ModernAdminPalette.surface,
+                    borderRadius: BorderRadius.circular(22),
+                    border: Border.all(color: ModernAdminPalette.border),
+                    boxShadow: ModernAdminPalette.cardShadow,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 52,
+                        height: 52,
+                        decoration: BoxDecoration(
+                          color: ModernAdminPalette.amberSoft,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: ModernAdminPalette.amberBorder,
+                          ),
+                        ),
+                        child: const Icon(
+                          Icons.shield_outlined,
+                          color: ModernAdminPalette.amberDark,
+                          size: 26,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      const Text(
+                        'Administrator access required',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.3,
+                          color: ModernAdminPalette.ink,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'An Administrator or Super Administrator account is required to open Uni360 Administration.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          color: ModernAdminPalette.inkMuted,
+                          height: 1.45,
+                        ),
+                      ),
+                      const SizedBox(height: 22),
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: ModernAdminPalette.indigo,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 22,
+                            vertical: 14,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(11),
+                          ),
+                        ),
+                        onPressed: accounts.signOut,
+                        icon: const Icon(Icons.logout_rounded, size: 18),
+                        label: const Text(
+                          'Sign out',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                const SizedBox(height: 12),
-                OutlinedButton(
-                  onPressed: accounts.signOut,
-                  child: const Text('Sign out'),
-                ),
-              ],
+              ),
             ),
           ),
         );
@@ -94,6 +157,53 @@ class _AdminSignInState extends State<_AdminSignIn> {
     super.dispose();
   }
 
+  InputDecoration _inputDecoration({
+    required String label,
+    required String hint,
+    required IconData icon,
+    Widget? suffixIcon,
+  }) => InputDecoration(
+    labelText: label,
+    hintText: hint,
+    labelStyle: const TextStyle(
+      fontSize: 13.5,
+      fontWeight: FontWeight.w600,
+      color: ModernAdminPalette.inkMuted,
+    ),
+    hintStyle: const TextStyle(
+      fontSize: 13.5,
+      color: ModernAdminPalette.inkFaint,
+    ),
+    prefixIcon: Icon(icon, size: 20, color: ModernAdminPalette.inkMuted),
+    suffixIcon: suffixIcon,
+    filled: true,
+    fillColor: ModernAdminPalette.subtle,
+    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
+    border: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: const BorderSide(color: ModernAdminPalette.border),
+    ),
+    enabledBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: const BorderSide(color: ModernAdminPalette.border),
+    ),
+    focusedBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: const BorderSide(
+        color: ModernAdminPalette.indigo,
+        width: 1.5,
+      ),
+    ),
+    errorBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: const BorderSide(color: ModernAdminPalette.rose),
+    ),
+    focusedErrorBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: const BorderSide(color: ModernAdminPalette.rose, width: 1.5),
+    ),
+  );
+
   Future<void> signIn() async {
     if (widget.accounts.busy || !form.currentState!.validate()) return;
     setState(() => error = null);
@@ -112,70 +222,233 @@ class _AdminSignInState extends State<_AdminSignIn> {
     }
   }
 
+  Widget _featurePill(IconData icon, String title, String subtitle) =>
+      Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.05),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: ModernAdminPalette.indigo.withValues(alpha: 0.25),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(icon, size: 19, color: const Color(0xFFA5B4FC)),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(
+                      color: Color(0xFF94A3B8),
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final busy = widget.accounts.busy;
     final message = error ?? widget.accounts.sessionMessage;
     return Scaffold(
+      backgroundColor: ModernAdminPalette.canvas,
       body: LayoutBuilder(
         builder: (context, size) {
+          final wide = size.maxWidth >= 880;
           return Row(
             children: [
-              if (size.maxWidth >= 850)
+              if (wide)
                 Expanded(
-                  flex: 2,
-                  child: ColoredBox(
-                    color: AppColors.navy,
-                    child: Padding(
-                      padding: const EdgeInsets.all(44),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const _Brand(),
-                          const Spacer(),
-                          const Icon(
-                            Icons.shield_outlined,
-                            size: 52,
-                            color: Color(0xFFADE2DC),
-                          ),
-                          const SizedBox(height: 18),
-                          Text(
-                            'Administration workspace',
-                            style: Theme.of(context).textTheme.headlineLarge
-                                ?.copyWith(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                          ),
-                          const SizedBox(height: 10),
-                          const Text(
-                            'Manage preventive maintenance and workforce access.',
-                            style: TextStyle(color: Colors.white70),
-                          ),
-                          const Spacer(),
+                  flex: 5,
+                  child: Container(
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          Color(0xFF0F172A),
+                          Color(0xFF171E3A),
+                          Color(0xFF1E1B4B),
                         ],
+                      ),
+                      border: Border(
+                        right: BorderSide(color: Color(0xFF1E293B)),
+                      ),
+                    ),
+                    child: SafeArea(
+                      child: Padding(
+                        padding: const EdgeInsets.all(44),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const _Brand(),
+                            const Spacer(),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: ModernAdminPalette.indigo.withValues(
+                                  alpha: 0.22,
+                                ),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: ModernAdminPalette.indigo.withValues(
+                                    alpha: 0.45,
+                                  ),
+                                ),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.verified_user_outlined,
+                                    size: 14,
+                                    color: Color(0xFFA5B4FC),
+                                  ),
+                                  SizedBox(width: 6),
+                                  Text(
+                                    'Administrator Portal',
+                                    style: TextStyle(
+                                      color: Color(0xFFC7D2FE),
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 18),
+                            const Text(
+                              'Campus operations,\nunified in one place.',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 34,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.9,
+                                height: 1.15,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            const Text(
+                              'Manage preventive schedules, workforce attendance, campus facilities, and task approvals with real-time visibility.',
+                              style: TextStyle(
+                                color: Color(0xFF94A3B8),
+                                fontSize: 14.5,
+                                height: 1.55,
+                              ),
+                            ),
+                            const SizedBox(height: 28),
+                            _featurePill(
+                              Icons.auto_awesome_rounded,
+                              'OR-Tools Smart Scheduling',
+                              'Automated daily, weekly, monthly & event task optimization',
+                            ),
+                            const SizedBox(height: 10),
+                            _featurePill(
+                              Icons.route_rounded,
+                              'QR Checkpoints & Route Replay',
+                              'Track security patrol checkpoints across TAR UMT campus',
+                            ),
+                            const SizedBox(height: 10),
+                            _featurePill(
+                              Icons.groups_outlined,
+                              'Workforce & Leave Control',
+                              'Live attendance, performance scoring, and instant coverage',
+                            ),
+                            const Spacer(),
+                            const Text(
+                              'Uni360 · Campus Facilities & Preventive Operations',
+                              style: TextStyle(
+                                color: Color(0xFF64748B),
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
               Expanded(
-                flex: 3,
-                child: Stack(
-                  children: [
-                    if (Navigator.canPop(context))
-                      const Padding(
-                        padding: EdgeInsets.all(12),
-                        child: CurvedBackButton(),
-                      ),
-                    Center(
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.fromLTRB(24, 64, 24, 32),
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 480),
-                          child: Card(
-                            color: Colors.white,
-                            child: Padding(
-                              padding: const EdgeInsets.all(28),
+                flex: 6,
+                child: SafeArea(
+                  child: Stack(
+                    children: [
+                      if (Navigator.canPop(context))
+                        Positioned(
+                          top: 16,
+                          left: 16,
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: ModernAdminPalette.inkSecondary,
+                              backgroundColor: ModernAdminPalette.surface,
+                              side: const BorderSide(
+                                color: ModernAdminPalette.border,
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 10,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                            onPressed: () => Navigator.of(context).pop(),
+                            icon: const Icon(
+                              Icons.arrow_back_rounded,
+                              size: 17,
+                              color: ModernAdminPalette.indigo,
+                            ),
+                            label: const Text(
+                              'Back',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
+                      Center(
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.fromLTRB(24, 64, 24, 32),
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 440),
+                            child: Container(
+                              padding: const EdgeInsets.all(32),
+                              decoration: BoxDecoration(
+                                color: ModernAdminPalette.surface,
+                                borderRadius: BorderRadius.circular(22),
+                                border: Border.all(
+                                  color: ModernAdminPalette.border,
+                                ),
+                                boxShadow: ModernAdminPalette.cardShadow,
+                              ),
                               child: Form(
                                 key: form,
                                 child: Column(
@@ -183,20 +456,77 @@ class _AdminSignInState extends State<_AdminSignIn> {
                                   crossAxisAlignment:
                                       CrossAxisAlignment.stretch,
                                   children: [
-                                    Text(
-                                      'Administrator sign-in',
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .headlineSmall
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.w800,
+                                    Row(
+                                      children: [
+                                        Container(
+                                          width: 48,
+                                          height: 48,
+                                          decoration: BoxDecoration(
+                                            color:
+                                                ModernAdminPalette.indigoSoft,
+                                            borderRadius: BorderRadius.circular(
+                                              14,
+                                            ),
+                                            border: Border.all(
+                                              color: ModernAdminPalette
+                                                  .indigoBorder,
+                                            ),
                                           ),
-                                    ),
-                                    const SizedBox(height: 10),
-                                    const Text(
-                                      'Use your Uni360 Administrator or Super Administrator account.',
+                                          child: const Icon(
+                                            Icons.lock_person_outlined,
+                                            color: ModernAdminPalette.indigo,
+                                            size: 24,
+                                          ),
+                                        ),
+                                        if (!wide) ...[
+                                          const SizedBox(width: 12),
+                                          const Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                'Uni360',
+                                                style: TextStyle(
+                                                  fontSize: 18,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: ModernAdminPalette.ink,
+                                                ),
+                                              ),
+                                              Text(
+                                                'ADMIN CONSOLE',
+                                                style: TextStyle(
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.w700,
+                                                  letterSpacing: 0.9,
+                                                  color: ModernAdminPalette
+                                                      .inkMuted,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      ],
                                     ),
                                     const SizedBox(height: 20),
+                                    const Text(
+                                      'Administrator sign-in',
+                                      style: TextStyle(
+                                        fontSize: 24,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: -0.5,
+                                        color: ModernAdminPalette.ink,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    const Text(
+                                      'Use your Uni360 Administrator or Super Administrator credentials to continue.',
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        color: ModernAdminPalette.inkMuted,
+                                        height: 1.45,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 24),
                                     TextFormField(
                                       controller: email,
                                       enabled: !busy,
@@ -204,16 +534,17 @@ class _AdminSignInState extends State<_AdminSignIn> {
                                       autofillHints: const [
                                         AutofillHints.username,
                                       ],
-                                      decoration: const InputDecoration(
-                                        labelText: 'Email',
-                                        prefixIcon: Icon(Icons.mail_outline),
+                                      decoration: _inputDecoration(
+                                        label: 'Email address',
+                                        hint: 'admin@uni360.edu.my',
+                                        icon: Icons.mail_outline_rounded,
                                       ),
                                       validator: (value) =>
                                           (value ?? '').contains('@')
                                           ? null
-                                          : 'Enter your email.',
+                                          : 'Enter your email address.',
                                     ),
-                                    const SizedBox(height: 12),
+                                    const SizedBox(height: 14),
                                     TextFormField(
                                       controller: password,
                                       enabled: !busy,
@@ -221,11 +552,10 @@ class _AdminSignInState extends State<_AdminSignIn> {
                                       autofillHints: const [
                                         AutofillHints.password,
                                       ],
-                                      decoration: InputDecoration(
-                                        labelText: 'Password',
-                                        prefixIcon: const Icon(
-                                          Icons.lock_outline,
-                                        ),
+                                      decoration: _inputDecoration(
+                                        label: 'Password',
+                                        hint: 'Enter your password',
+                                        icon: Icons.lock_outline_rounded,
                                         suffixIcon: IconButton(
                                           tooltip: hidePassword
                                               ? 'Show password'
@@ -237,6 +567,8 @@ class _AdminSignInState extends State<_AdminSignIn> {
                                             hidePassword
                                                 ? Icons.visibility_outlined
                                                 : Icons.visibility_off_outlined,
+                                            size: 20,
+                                            color: ModernAdminPalette.inkMuted,
                                           ),
                                         ),
                                       ),
@@ -246,23 +578,80 @@ class _AdminSignInState extends State<_AdminSignIn> {
                                           : null,
                                       onFieldSubmitted: (_) => signIn(),
                                     ),
-                                    if (message != null)
-                                      Padding(
-                                        padding: const EdgeInsets.only(top: 12),
-                                        child: Text(
-                                          message,
-                                          style: TextStyle(
-                                            color: Theme.of(context)
-                                                .colorScheme
-                                                .error,
+                                    if (message != null) ...[
+                                      const SizedBox(height: 14),
+                                      Container(
+                                        padding: const EdgeInsets.all(12),
+                                        decoration: BoxDecoration(
+                                          color: ModernAdminPalette.roseSoft,
+                                          borderRadius: BorderRadius.circular(
+                                            11,
+                                          ),
+                                          border: Border.all(
+                                            color:
+                                                ModernAdminPalette.roseBorder,
+                                          ),
+                                        ),
+                                        child: Row(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            const Icon(
+                                              Icons.error_outline_rounded,
+                                              size: 18,
+                                              color: ModernAdminPalette.rose,
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: Text(
+                                                message,
+                                                style: const TextStyle(
+                                                  fontSize: 13,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: ModernAdminPalette
+                                                      .roseDark,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                    const SizedBox(height: 22),
+                                    FilledButton.icon(
+                                      style: FilledButton.styleFrom(
+                                        backgroundColor:
+                                            ModernAdminPalette.indigo,
+                                        foregroundColor: Colors.white,
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 16,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            12,
                                           ),
                                         ),
                                       ),
-                                    const SizedBox(height: 18),
-                                    FilledButton(
                                       onPressed: busy ? null : signIn,
-                                      child: Text(
+                                      icon: busy
+                                          ? const SizedBox(
+                                              width: 17,
+                                              height: 17,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                                color: Colors.white,
+                                              ),
+                                            )
+                                          : const Icon(
+                                              Icons.login_rounded,
+                                              size: 19,
+                                            ),
+                                      label: Text(
                                         busy ? 'Signing in…' : 'Sign in',
+                                        style: const TextStyle(
+                                          fontSize: 14.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
                                       ),
                                     ),
                                   ],
@@ -272,8 +661,8 @@ class _AdminSignInState extends State<_AdminSignIn> {
                           ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -287,17 +676,50 @@ class _AdminSignInState extends State<_AdminSignIn> {
 class _Brand extends StatelessWidget {
   const _Brand();
   @override
-  Widget build(BuildContext context) => const Row(
+  Widget build(BuildContext context) => Row(
     children: [
-      Icon(Icons.shield_outlined, color: Color(0xFFADE2DC)),
-      SizedBox(width: 12),
-      Text(
-        'Uni360',
-        style: TextStyle(
-          color: Colors.white,
-          fontSize: 23,
-          fontWeight: FontWeight.w800,
+      Container(
+        width: 38,
+        height: 38,
+        decoration: BoxDecoration(
+          color: ModernAdminPalette.indigo,
+          borderRadius: BorderRadius.circular(11),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x4D4F46E5),
+              blurRadius: 10,
+              offset: Offset(0, 3),
+            ),
+          ],
         ),
+        child: const Icon(Icons.shield_rounded, color: Colors.white, size: 21),
+      ),
+      const SizedBox(width: 12),
+      const Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            'Uni360',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 19,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.4,
+              height: 1.1,
+            ),
+          ),
+          SizedBox(height: 2),
+          Text(
+            'ADMIN CONSOLE',
+            style: TextStyle(
+              color: Color(0xFF94A3B8),
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.0,
+            ),
+          ),
+        ],
       ),
     ],
   );
@@ -328,7 +750,8 @@ enum _AdminSection {
   autoSchedule('Auto Schedule Task', Icons.event_available_outlined),
   approvals('Task approvals', Icons.fact_check_outlined),
   leave('Leave requests', Icons.event_busy_outlined),
-  overdue('Overdue tasks', Icons.warning_amber_rounded);
+  overdue('Overdue tasks', Icons.warning_amber_rounded),
+  attendance('Staff attendance & performance', Icons.punch_clock_outlined);
 
   const _AdminSection(this.label, this.icon);
 
@@ -408,116 +831,380 @@ class _WorkspaceState extends State<_Workspace> {
     }
   }
 
-  Widget sidebar({required bool compact}) => Material(
-    color: AppColors.navy,
-    child: SafeArea(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(20, 22, 16, 22),
-            child: _Brand(),
-          ),
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
+  String _initials(String name) {
+    final parts = name
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((p) => p.isNotEmpty)
+        .toList();
+    if (parts.isEmpty) return 'A';
+    if (parts.length == 1) return parts.first.substring(0, 1).toUpperCase();
+    return '${parts.first[0]}${parts[1][0]}'.toUpperCase();
+  }
+
+  Future<void> _confirmSignOut() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => Dialog(
+        backgroundColor: ModernAdminPalette.surface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                for (final section in _AdminSection.values)
-                  ListTile(
-                    leading:
-                        section == _AdminSection.overdue && overdueCount > 0
-                        ? Badge.count(
-                            count: overdueCount,
-                            child: Icon(section.icon, color: Colors.white70),
-                          )
-                        : Icon(section.icon, color: Colors.white70),
-                    title: Text(section.label),
-                    textColor: Colors.white,
-                    selected: correctivePage == null && section == selected,
-                    selectedColor: Colors.white,
-                    selectedTileColor: Colors.white12,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
+                Row(
+                  children: [
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: ModernAdminPalette.roseSoft,
+                        borderRadius: BorderRadius.circular(13),
+                        border: Border.all(
+                          color: ModernAdminPalette.roseBorder,
+                        ),
+                      ),
+                      child: const Icon(
+                        Icons.logout_rounded,
+                        color: ModernAdminPalette.rose,
+                        size: 22,
+                      ),
                     ),
-                    onTap: () {
-                      setState(() {
-                        correctivePage = null;
-                      });
-                      select(section);
-                      if (compact) Navigator.of(context).pop();
-                    },
+                    const SizedBox(width: 14),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Sign out of Uni360?',
+                            style: TextStyle(
+                              fontSize: 19,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.3,
+                              color: ModernAdminPalette.ink,
+                            ),
+                          ),
+                          SizedBox(height: 2),
+                          Text(
+                            'End your current administration session',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: ModernAdminPalette.inkMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: ModernAdminPalette.subtle,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: ModernAdminPalette.border),
                   ),
-                if (widget.corrective != null) ...[
-                  const Divider(
-                    color: Colors.white24,
-                    indent: 10,
-                    endIndent: 10,
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 36,
+                        height: 36,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: ModernAdminPalette.indigoSoft,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          _initials(widget.account.name),
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: ModernAdminPalette.indigoDark,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 11),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              widget.account.name,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: ModernAdminPalette.ink,
+                              ),
+                            ),
+                            Text(
+                              widget.account.role.label,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                color: ModernAdminPalette.inkMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  'You will need to sign in again with your administrator credentials to return to Uni360 Administration.',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    color: ModernAdminPalette.inkSecondary,
+                    height: 1.45,
+                  ),
+                ),
+                const SizedBox(height: 22),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        foregroundColor: ModernAdminPalette.inkMuted,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 13,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      onPressed: () => Navigator.pop(dialogContext, false),
+                      child: const Text(
+                        'Cancel',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: ModernAdminPalette.rose,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 20,
+                          vertical: 14,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                      ),
+                      onPressed: () => Navigator.pop(dialogContext, true),
+                      icon: const Icon(Icons.logout_rounded, size: 18),
+                      label: const Text(
+                        'Sign out',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (confirmed == true && mounted) {
+      widget.signOut();
+    }
+  }
+
+  Widget sidebar({required bool compact}) => Container(
+    decoration: const BoxDecoration(
+      color: Color(0xFF0F172A),
+      border: Border(right: BorderSide(color: Color(0xFF1E293B))),
+    ),
+    child: Material(
+      color: Colors.transparent,
+      child: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(18, 20, 16, 18),
+              child: _Brand(),
+            ),
+            const Divider(height: 1, color: Color(0xFF1E293B)),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(10, 14, 10, 14),
+                children: [
                   const Padding(
-                    padding: EdgeInsets.fromLTRB(12, 10, 10, 6),
+                    padding: EdgeInsets.fromLTRB(10, 2, 10, 8),
                     child: Text(
-                      'Corrective Maintenance',
+                      'PREVENTIVE & WORKFORCE',
                       style: TextStyle(
-                        color: Color(0xFFADE2DC),
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF64748B),
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.9,
                       ),
                     ),
                   ),
-                  for (final page in CorrectiveAdminPage.values)
-                    ListTile(
-                      key: ValueKey(('corrective-nav', page)),
-                      visualDensity: VisualDensity.compact,
-                      leading: Icon(page.icon, size: 20, color: Colors.white70),
-                      title: Text(page.label),
-                      textColor: Colors.white,
-                      selected: correctivePage == page,
-                      selectedColor: Colors.white,
-                      selectedTileColor: Colors.white12,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
+                  for (final section in _AdminSection.values)
+                    _SidebarNavItem(
+                      label: section.label,
+                      icon: section.icon,
+                      selected: correctivePage == null && section == selected,
+                      badgeCount: section == _AdminSection.overdue
+                          ? overdueCount
+                          : 0,
                       onTap: () {
                         setState(() {
-                          if (correctivePage == page) _correctiveSelection++;
-                          correctivePage = page;
+                          correctivePage = null;
                         });
+                        select(section);
                         if (compact) Navigator.of(context).pop();
                       },
                     ),
+                  if (widget.corrective != null) ...[
+                    const Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 12,
+                      ),
+                      child: Divider(height: 1, color: Color(0xFF1E293B)),
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(10, 2, 10, 8),
+                      child: Text(
+                        'CORRECTIVE MAINTENANCE',
+                        style: TextStyle(
+                          color: Color(0xFF818CF8),
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.9,
+                        ),
+                      ),
+                    ),
+                    for (final page in CorrectiveAdminPage.values)
+                      _SidebarNavItem(
+                        key: ValueKey(('corrective-nav', page)),
+                        label: page.label,
+                        icon: page.icon,
+                        selected: correctivePage == page,
+                        compact: true,
+                        onTap: () {
+                          setState(() {
+                            if (correctivePage == page) _correctiveSelection++;
+                            correctivePage = page;
+                          });
+                          if (compact) Navigator.of(context).pop();
+                        },
+                      ),
+                  ],
                 ],
-              ],
+              ),
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  widget.account.name,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                  ),
+            const Divider(height: 1, color: Color(0xFF1E293B)),
+            Padding(
+              padding: const EdgeInsets.all(14),
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1E293B),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0xFF334155)),
                 ),
-                Text(
-                  widget.account.role.label,
-                  style: const TextStyle(color: Colors.white70),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 34,
+                          height: 34,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: ModernAdminPalette.indigo,
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          child: Text(
+                            _initials(widget.account.name),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                widget.account.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Text(
+                                widget.account.role.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Color(0xFF94A3B8),
+                                  fontSize: 11.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 11),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        if (compact) Navigator.of(context).pop();
+                        _confirmSignOut();
+                      },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFFF8FAFC),
+                        backgroundColor: const Color(0xFF0F172A),
+                        side: const BorderSide(color: Color(0xFF334155)),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      icon: const Icon(
+                        Icons.logout_rounded,
+                        size: 16,
+                        color: Color(0xFFFCA5A5),
+                      ),
+                      label: const Text(
+                        'Sign out',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 12),
-                FilledButton(
-                  onPressed: widget.signOut,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: Colors.white,
-                    foregroundColor: AppColors.navy,
-                  ),
-                  child: const Text('Sign out'),
-                ),
-              ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     ),
   );
@@ -568,6 +1255,8 @@ class _WorkspaceState extends State<_Workspace> {
                     : null,
                 coverageOnly:
                     overviewSchedule == AdminOverviewDestination.coverage,
+                overviewSearch:
+                    overviewSchedule == AdminOverviewDestination.scheduledToday,
               ),
             ],
           ),
@@ -576,50 +1265,182 @@ class _WorkspaceState extends State<_Workspace> {
           _AdminSection.approvals => AdminApprovals(data: data),
           _AdminSection.leave => AdminLeaveRequests(data: data),
           _AdminSection.overdue => AdminOverdueTasks(data: data),
+          _AdminSection.attendance => StaffAttendanceScreen(
+            corrective?.client ?? data.client,
+            administrator: true,
+            embedded: true,
+          ),
         };
+        final activeSectionLabel =
+            corrective != null && correctivePage != null
+            ? correctivePage!.label
+            : selected.label;
         return Scaffold(
+          backgroundColor: ModernAdminPalette.canvas,
           appBar: AppBar(
-            leading: compact ? null : CurvedBackButton.forRoute(context),
-            title: const Text('Uni360 Administration'),
+            automaticallyImplyLeading: compact,
+            backgroundColor: ModernAdminPalette.surface,
+            surfaceTintColor: Colors.transparent,
+            foregroundColor: ModernAdminPalette.ink,
+            elevation: 0,
+            toolbarHeight: 62,
+            titleSpacing: compact ? 8 : 24,
+            bottom: const PreferredSize(
+              preferredSize: Size.fromHeight(1),
+              child: Divider(height: 1, color: ModernAdminPalette.border),
+            ),
+            title: Row(
+              children: [
+                Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: ModernAdminPalette.indigoSoft,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: ModernAdminPalette.indigoBorder),
+                  ),
+                  child: const Icon(
+                    Icons.admin_panel_settings_outlined,
+                    size: 17,
+                    color: ModernAdminPalette.indigo,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                const Text(
+                  'Uni360 Administration',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.3,
+                    color: ModernAdminPalette.ink,
+                  ),
+                ),
+                if (!compact) ...[
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 10),
+                    child: Icon(
+                      Icons.chevron_right_rounded,
+                      size: 18,
+                      color: ModernAdminPalette.inkFaint,
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: ModernAdminPalette.subtle,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: ModernAdminPalette.border),
+                    ),
+                    child: Text(
+                      activeSectionLabel,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: ModernAdminPalette.inkSecondary,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
             actions: [
               if (patrolGapCount > 0)
-                IconButton(
-                  tooltip: 'Security patrol rounds needing coverage',
-                  icon: Badge.count(
-                    count: patrolGapCount,
-                    child: const Icon(Icons.notifications_outlined),
-                  ),
-                  onPressed: () => setState(() {
-                    selected = _AdminSection.autoSchedule;
-                    correctivePage = null;
-                    overviewSchedule = null;
-                    patrolFromAlert = true;
-                  }),
-                ),
-              if (corrective != null)
-                IconButton(
-                  tooltip: 'Staff attendance and performance',
-                  icon: const Icon(Icons.punch_clock_outlined),
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => StaffAttendanceScreen(
-                        corrective.client,
-                        administrator: true,
+                Padding(
+                  padding: const EdgeInsets.only(right: 10),
+                  child: FilledButton.tonalIcon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: ModernAdminPalette.amberSoft,
+                      foregroundColor: ModernAdminPalette.amberDark,
+                      side: const BorderSide(
+                        color: ModernAdminPalette.amberBorder,
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 9,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    onPressed: () => setState(() {
+                      selected = _AdminSection.autoSchedule;
+                      correctivePage = null;
+                      overviewSchedule = null;
+                      patrolFromAlert = true;
+                    }),
+                    icon: const Icon(
+                      Icons.notifications_active_outlined,
+                      size: 17,
+                    ),
+                    label: Text(
+                      '$patrolGapCount patrol gap${patrolGapCount == 1 ? '' : 's'}',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
                   ),
                 ),
-              if (compact && Navigator.canPop(context))
-                const CurvedBackButton(tooltip: 'Back to Uni360'),
+              if (!compact)
+                Padding(
+                  padding: const EdgeInsets.only(right: 20),
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(6, 5, 12, 5),
+                    decoration: BoxDecoration(
+                      color: ModernAdminPalette.canvas,
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(color: ModernAdminPalette.border),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 28,
+                          height: 28,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: ModernAdminPalette.indigoSoft,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Text(
+                            _initials(widget.account.name),
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: ModernAdminPalette.indigoDark,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          widget.account.name,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: ModernAdminPalette.ink,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
             ],
           ),
-          drawer: compact ? Drawer(child: sidebar(compact: true)) : null,
+          drawer: compact
+              ? Drawer(
+                  backgroundColor: const Color(0xFF0F172A),
+                  child: sidebar(compact: true),
+                )
+              : null,
           body: SafeArea(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (!compact)
-                  SizedBox(width: 246, child: sidebar(compact: false)),
+                  SizedBox(width: 256, child: sidebar(compact: false)),
                 Expanded(
                   child: corrective != null && correctivePage != null
                       ? CorrectiveAdmin(
@@ -647,4 +1468,102 @@ class _WorkspaceState extends State<_Workspace> {
       },
     );
   }
+}
+
+class _SidebarNavItem extends StatelessWidget {
+  const _SidebarNavItem({
+    super.key,
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+    this.badgeCount = 0,
+    this.compact = false,
+  });
+
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onTap;
+  final int badgeCount;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 3),
+    child: InkWell(
+      borderRadius: BorderRadius.circular(11),
+      hoverColor: Colors.white.withValues(alpha: 0.06),
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        padding: EdgeInsets.symmetric(
+          horizontal: 11,
+          vertical: compact ? 9 : 10.5,
+        ),
+        decoration: BoxDecoration(
+          color: selected
+              ? ModernAdminPalette.indigo.withValues(alpha: 0.22)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(
+            color: selected
+                ? ModernAdminPalette.indigo.withValues(alpha: 0.45)
+                : Colors.transparent,
+          ),
+        ),
+        child: Row(
+          children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 140),
+              width: 3,
+              height: selected ? 18 : 0,
+              margin: const EdgeInsets.only(right: 9),
+              decoration: BoxDecoration(
+                color: const Color(0xFF818CF8),
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
+            Icon(
+              icon,
+              size: compact ? 18 : 19,
+              color: selected
+                  ? const Color(0xFFA5B4FC)
+                  : const Color(0xFF94A3B8),
+            ),
+            const SizedBox(width: 11),
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: compact ? 13 : 13.5,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected ? Colors.white : const Color(0xFFCBD5E1),
+                  height: 1.25,
+                ),
+              ),
+            ),
+            if (badgeCount > 0) ...[
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: ModernAdminPalette.rose,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  '$badgeCount',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    ),
+  );
 }
