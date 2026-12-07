@@ -5,17 +5,25 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/neomorphic_theme.dart';
 import '../../core/widgets/curved_back_button.dart';
 import '../preventive/admin/admin_widgets.dart';
 import 'corrective_facility_scanner.dart';
 import 'corrective_photo_diagnostics.dart';
 import 'corrective_report_location.dart';
 import 'corrective_repository.dart';
-import 'corrective_speech_stub.dart'
-    if (dart.library.js_interop) 'corrective_speech_web.dart';
+import 'corrective_voice_stub.dart'
+    if (dart.library.js_interop) 'corrective_voice_web.dart';
 import 'corrective_widgets.dart';
 
 typedef IncidentReportResult = ({String id, bool openDetails});
+
+typedef _ReportMedia = ({
+  Uint8List bytes,
+  bool video,
+  String name,
+  CorrectiveRow? diagnostics,
+});
 
 enum _FaultStarter {
   leak('Water leak', 'Water is leaking at this location.'),
@@ -35,6 +43,7 @@ class IncidentReportScreen extends StatefulWidget {
   const IncidentReportScreen(
     this.repository, {
     super.key,
+    this.darkAppearance,
     this.pending,
     this.recentLocation,
     this.administrator = false,
@@ -43,6 +52,7 @@ class IncidentReportScreen extends StatefulWidget {
     this.fromReportingQr = false,
   });
   final CorrectiveRepository repository;
+  final ValueNotifier<bool>? darkAppearance;
   final CorrectiveIncident? pending;
   final CorrectiveIncident? recentLocation;
   final bool administrator;
@@ -65,16 +75,15 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
   late Future<CorrectiveRow> _catalog = widget.repository.catalog();
   late String? _facility = widget.pending?.facilityId ?? widget.initialFacility;
   late bool _fixedReportingLocation = widget.fromReportingQr;
-  String _speechLocale = '';
+  CorrectiveVoice? _voice;
+  String? _voicePath;
   CorrectiveRow? _position;
   int _facilitySearchVersion = 0;
   _FaultStarter? _starter;
   String? _suggestedLocation;
   String? _error, _stagedPath, _qr;
-  Uint8List? _photo;
-  Uint8List? _video;
-  String? _videoName;
-  CorrectiveRow? _photoDiagnostics;
+  final _media = <_ReportMedia>[];
+  final _uploads = <_ReportMedia, String>{};
   bool _busy = false;
   bool _submitted = false;
   bool get _canOpenForm =>
@@ -131,14 +140,13 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
       optionsBuilder: (value) {
         final query = value.text.trim().toLowerCase();
         if (query.isEmpty) return const [];
-        final terms = query
-            .split(RegExp(r'[\s/]+'))
-            .where((term) => term.isNotEmpty);
         return locations
-            .where((row) {
-              final path = '${label(row)} ${row['zone'] ?? ''}'.toLowerCase();
-              return terms.every(path.contains);
-            })
+            .where(
+              (row) => matchesCampusLocation(
+                '${label(row)} ${row['zone'] ?? ''}',
+                query,
+              ),
+            )
             .take(20)
             .toList();
       },
@@ -291,30 +299,19 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
     }
   }
 
-  Future<void> _dictate() async {
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      final spoken = await dictateCorrectiveDescription(
-        _speechLocale.isEmpty ? null : _speechLocale,
-      );
-      if (!mounted || spoken == null || spoken.trim().isEmpty) return;
-      final full = [
-        if (_description.text.trim().isNotEmpty) _description.text.trim(),
-        spoken.trim(),
-      ].join(' ');
-      _description.text = full.length > 2000 ? full.substring(0, 2000) : full;
-    } catch (_) {
-      if (mounted) {
-        setState(
-          () => _error = 'Voice input is unavailable on this device. You can type the description.',
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
+  Future<void> _recordVoice() async {
+    final voice = await recordCorrectiveVoice(context);
+    if (!mounted || voice == null) return;
+    _discardVoice();
+    setState(() => _voice = voice);
+  }
+
+  void _discardVoice() {
+    if (_voicePath case final path?) {
+      unawaited(widget.repository.discardDraft(path));
     }
+    _voicePath = null;
+    _voice = null;
   }
 
   Future<void> _capturePosition() async {
@@ -338,8 +335,11 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
 
   @override
   void dispose() {
-    if (!_submitted && !_busy && _stagedPath != null) {
-      unawaited(widget.repository.discardDraft(_stagedPath!));
+    if (!_submitted && !_busy) {
+      _discardVoice();
+      for (final path in _uploads.values) {
+        unawaited(widget.repository.discardDraft(path));
+      }
     }
     _title.dispose();
     _location.dispose();
@@ -347,18 +347,28 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
     super.dispose();
   }
 
-  void _clearEvidence() {
-    if (_stagedPath case final path?) {
+  void _removeMedia(_ReportMedia media) {
+    _media.remove(media);
+    if (_uploads.remove(media) case final path?) {
       unawaited(widget.repository.discardDraft(path));
     }
-    _photo = null;
-    _video = null;
-    _videoName = null;
-    _photoDiagnostics = null;
-    _stagedPath = null;
   }
 
   Future<void> _pickEvidence(ImageSource source, {required bool video}) async {
+    final count =
+        _media.where((item) => item.video == video).length +
+        (widget.pending?.reportAttachments
+                .where((path) => correctiveIsVideo(path) == video)
+                .length ??
+            0);
+    if (count >= (video ? 2 : 5)) {
+      setState(
+        () => _error = video
+            ? 'Up to 2 videos per report.'
+            : 'Up to 5 photos per report.',
+      );
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -384,13 +394,14 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
       final bytes = await file.readAsBytes();
       final diagnostics = video ? null : await inspectCorrectivePhoto(bytes);
       if (!mounted) return;
-      setState(() {
-        _clearEvidence();
-        _photo = video ? null : bytes;
-        _video = video ? bytes : null;
-        _videoName = video ? file.name : null;
-        _photoDiagnostics = diagnostics;
-      });
+      setState(
+        () => _media.add((
+          bytes: bytes,
+          video: video,
+          name: file.name,
+          diagnostics: diagnostics,
+        )),
+      );
     } on CorrectiveException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } on Exception {
@@ -412,8 +423,7 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
       return;
     }
     if (!widget.administrator &&
-        _photo == null &&
-        _video == null &&
+        _media.isEmpty &&
         widget.pending?.reportPhoto == null) {
       setState(
         () => _error =
@@ -457,16 +467,7 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
                 const Text(
                   'Uni360 assesses category and priority when you submit.',
                 ),
-                if (_videoName case final name?) Text('Video: $name'),
-                if (_photo case final photo?)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Image.memory(
-                      photo,
-                      height: 100,
-                      fit: BoxFit.contain,
-                    ),
-                  ),
+                for (final media in _media) Text(media.name),
               ],
             ),
           ),
@@ -485,29 +486,41 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
         ),
       );
       if (confirmed != true || !mounted) return;
-      if ((_photo ?? _video) case final evidence?) {
-        _stagedPath ??= await widget.repository.upload(
+      final paths = [...?widget.pending?.reportAttachments];
+      String? primary;
+      CorrectiveRow? diagnostics;
+      var best = -1;
+      for (final media in _media) {
+        final path = _uploads[media] ??= await widget.repository.upload(
           _id,
-          evidence,
+          media.bytes,
           report: true,
-          video: _video != null,
+          video: media.video,
         );
-      }
-      final attachment = _stagedPath ?? widget.pending?.reportPhoto;
-      if (attachment != null &&
-          (_stagedPath != null || !correctiveIsVideo(attachment))) {
+        paths.add(path);
+        CorrectiveRow? finding;
         try {
-          await widget.repository.inspectReportEvidence(attachment);
+          finding = await widget.repository.inspectReportEvidence(path);
         } on Exception {
-          if (correctiveIsVideo(attachment)) rethrow;
-          // The server can accept a photo and use text triage if its evidence check is unavailable.
+          if (media.video) rethrow;
         }
+        final rank = switch (finding?['priority']) {
+          'Critical' => 5,
+          'High' => 4,
+          'Medium' => 3,
+          'Low' => 2,
+          _ => media.video ? 0 : 1,
+        };
+        if (rank > best) {
+          best = rank;
+          primary = path;
+          diagnostics = media.diagnostics;
+        }
+        if (!mounted) return;
       }
-      if (!mounted) {
-        if (_stagedPath case final path?) {
-          unawaited(widget.repository.discardDraft(path));
-        }
-        return;
+      _stagedPath = primary;
+      if (_voice case final voice?) {
+        _voicePath ??= await widget.repository.uploadVoice(_id, voice.bytes);
       }
       final report = {
         'id': _id,
@@ -517,7 +530,10 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
         'description': _description.text.trim(),
         'location_detail': _location.text.trim(),
         if (_position != null) 'position': _position,
-        if (_photoDiagnostics != null) 'photo_diagnostics': _photoDiagnostics,
+        if (_voicePath != null) 'voice_path': _voicePath,
+        'voice_transcript': ?_voice?.transcript,
+        if (paths.isNotEmpty) 'attachments': paths,
+        'photo_diagnostics': ?diagnostics,
       };
       if (widget.pending != null) {
         await widget.repository.reporterAction(_id, 'edit', {
@@ -536,12 +552,33 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
         context: context,
         builder: (dialog) => AlertDialog(
           title: const Text('Report received'),
+          scrollable: true,
           content: FutureBuilder(
             future: receipt,
-            builder: (context, snapshot) => Text(
-              snapshot.data ??
+            builder: (context, snapshot) {
+              final lines = snapshot.data?.split('\n');
+              if (lines == null) {
+                return const Text(
                   'Your report is saved. Open it to track progress.',
-            ),
+                );
+              }
+              final summary = lines.first.split(' · ');
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    summary.take(2).join(' · '),
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  for (final line in [...summary.skip(2), ...lines.skip(1)])
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(line),
+                    ),
+                ],
+              );
+            },
           ),
           actions: [
             TextButton(
@@ -585,8 +622,42 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) {
+    final appearance = widget.darkAppearance;
+    if (appearance == null) return _page(null);
+    final base = buildWorkerTheme(Theme.of(context));
+    return ValueListenableBuilder<bool>(
+      valueListenable: appearance,
+      builder: (_, dark, _) {
+        final palette = NeomorphicPalette(dark);
+        final theme = palette.applyTo(base);
+        return Theme(
+          data: dark
+              ? theme.copyWith(
+                  scaffoldBackgroundColor: theme.colorScheme.surface,
+                  appBarTheme: theme.appBarTheme.copyWith(
+                    backgroundColor: theme.colorScheme.surface,
+                    foregroundColor: theme.colorScheme.onSurface,
+                  ),
+                  inputDecorationTheme: theme.inputDecorationTheme.copyWith(
+                    fillColor: theme.colorScheme.surfaceContainerHigh,
+                  ),
+                )
+              : theme,
+          child: _page(
+            NeomorphicAppearanceButton(
+              darkAppearance: appearance,
+              palette: palette,
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _page(Widget? themeSwitch) => Scaffold(
     appBar: AppBar(
+      actions: [?themeSwitch],
       leading: widget.onExit == null
           ? CurvedBackButton.forRoute(context)
           : IconButton(
@@ -774,44 +845,33 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
                             ? 'Describe the fault in at least ten characters.'
                             : null,
                       ),
-                      if (browserDictationAvailable ||
-                          (!kIsWeb &&
-                              defaultTargetPlatform ==
-                                  TargetPlatform.android)) ...[
-                        DropdownButtonFormField<String>(
-                          isExpanded: true,
-                          initialValue: _speechLocale,
-                          decoration: const InputDecoration(
-                            labelText: 'Dictation language',
-                          ),
-                          items: const [
-                            DropdownMenuItem(
-                              value: '',
-                              child: Text('Device default'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'ms-MY',
-                              child: Text('Bahasa Melayu'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'cmn-Hans-CN',
-                              child: Text('Mandarin'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'en-MY',
-                              child: Text('English'),
-                            ),
-                          ],
-                          onChanged: _busy
-                              ? null
-                              : (value) =>
-                                    setState(() => _speechLocale = value ?? ''),
-                        ),
+                      if (correctiveVoiceAvailable) ...[
                         OutlinedButton.icon(
-                          onPressed: _busy ? null : _dictate,
-                          icon: const Icon(Icons.mic_none),
-                          label: const Text('Dictate description'),
+                          onPressed: _busy ? null : _recordVoice,
+                          icon: const Icon(Icons.mic),
+                          label: Text(
+                            _voice == null
+                                ? 'Record voice message'
+                                : 'Replace voice message',
+                          ),
                         ),
+                        if (_voice case final voice?)
+                          ListTile(
+                            title: const Text('Voice message attached'),
+                            leading: IconButton(
+                              tooltip: 'Play voice message',
+                              icon: const Icon(Icons.play_circle_outline),
+                              onPressed: () =>
+                                  previewCorrectiveVoice(context, voice.bytes),
+                            ),
+                            trailing: IconButton(
+                              tooltip: 'Remove voice message',
+                              icon: const Icon(Icons.close),
+                              onPressed: _busy
+                                  ? null
+                                  : () => setState(_discardVoice),
+                            ),
+                          ),
                       ],
                       if (widget.pending == null)
                         OutlinedButton.icon(
@@ -823,69 +883,56 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
                                 : 'Refresh shared GPS',
                           ),
                         ),
-                      correctiveGap(16),
-                      if (widget.pending?.reportPhoto case final saved?) ...[
-                        Text(
-                          _photo != null || _video != null
-                              ? 'Original attachment'
-                              : 'Current attachment',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
+                      if (widget.pending == null)
+                        const Text(
+                          'Optional. Shares a one-time map pin so campus operations can find the fault.',
                         ),
-                        correctiveGap(8),
+                      correctiveGap(16),
+                      if (widget.pending?.reportAttachments.isNotEmpty == true)
+                        const CorrectiveHeading('Current attachment'),
+                      for (final path
+                          in widget.pending?.reportAttachments ??
+                              const <String>[])
                         CorrectivePhoto(
                           widget.repository,
-                          saved,
-                          key: ValueKey(saved),
-                          label: 'View current report photograph',
-                          previewHeight: 180,
+                          path,
+                          key: ValueKey(path),
+                          previewHeight: 140,
+                          label: correctiveIsVideo(path)
+                              ? 'Saved video'
+                              : 'Saved photo',
                         ),
-                        correctiveGap(),
-                      ],
-                      if ((_photo != null || _video != null) &&
-                          widget.pending?.reportPhoto != null)
-                        const Text(
-                          'Replacement attachment',
-                          style: TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      if (_photo case final photo?)
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child: Image.memory(
-                            photo,
-                            height: 180,
-                            fit: BoxFit.cover,
-                          ),
-                        ),
-                      if (_videoName case final name?)
+                      for (final media in _media)
                         ListTile(
                           contentPadding: EdgeInsets.zero,
-                          leading: const Icon(Icons.videocam_outlined),
-                          title: Text(name, overflow: TextOverflow.ellipsis),
-                        ),
-                      if (_photo != null || _video != null)
-                        TextButton(
-                          onPressed: _busy
-                              ? null
-                              : () => setState(_clearEvidence),
-                          child: const Text('Remove attachment'),
+                          leading: media.video
+                              ? const Icon(Icons.videocam_outlined)
+                              : Image.memory(
+                                  media.bytes,
+                                  width: 48,
+                                  height: 48,
+                                  fit: BoxFit.cover,
+                                ),
+                          title: Text(
+                            media.name,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: IconButton(
+                            tooltip: 'Remove attachment',
+                            icon: const Icon(Icons.close),
+                            onPressed: _busy
+                                ? null
+                                : () => setState(() => _removeMedia(media)),
+                          ),
                         ),
                       OutlinedButton.icon(
                         onPressed: _busy ? null : _chooseEvidence,
                         icon: const Icon(Icons.photo_camera_outlined),
-                        label: Text(
-                          _photo != null ||
-                                  _video != null ||
-                                  widget.pending?.reportPhoto != null
-                              ? 'Replace photo or video'
-                              : 'Add photo or video',
-                        ),
+                        label: const Text('Add photo or video'),
                       ),
                       correctiveGap(8),
-                      Text(
-                        widget.administrator
-                            ? 'Optional. Videos must be MP4 or MOV, up to 30 seconds and 10 MB.'
-                            : 'One attachment, up to 10 MB. Videos must be MP4 or MOV and no longer than 30 seconds.',
-                        style: const TextStyle(color: AppColors.muted),
+                      const Text(
+                        'Up to 5 photos and 2 videos, 10 MB each. MP4 or MOV videos can be up to 30 seconds.',
                       ),
                       if (_error case final error?) ...[
                         correctiveGap(),

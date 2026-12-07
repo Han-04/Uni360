@@ -10,10 +10,12 @@ class CorrectivePublicReport extends StatefulWidget {
     super.key,
     required this.repository,
     required this.facility,
+    this.darkAppearance,
   });
 
   final CorrectiveRepository repository;
   final String facility;
+  final ValueNotifier<bool>? darkAppearance;
 
   @override
   State<CorrectivePublicReport> createState() => _CorrectivePublicReportState();
@@ -102,6 +104,7 @@ class _CorrectivePublicReportState extends State<CorrectivePublicReport> {
 
   @override
   Widget build(BuildContext context) => NeomorphicPage(
+    darkAppearance: widget.darkAppearance,
     title: 'Public incident report',
     builder: (_, _) => FutureBuilder<String?>(
       future: _facility,

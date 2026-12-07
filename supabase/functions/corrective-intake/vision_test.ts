@@ -48,6 +48,19 @@ test('requires context for water from a tap spout', async () => {
   assert.match(result.observation!, /continues after the tap is closed/);
 });
 
+test('distinguishes a small air conditioner drip from a serious leak or electrical hazard', async () => {
+  for (const [finding, priority] of [
+    ['ac_drip', 'Low'],
+    ['ac_heavy_leak', 'High'],
+    ['active_electrical_hazard', 'Critical'],
+  ]) {
+    const result = await analysePhoto(sample, 'jpg', {
+      apiKey: 'test-key', request: async () => candidate({ finding }),
+    });
+    assert.equal(result.priority, priority);
+  }
+});
+
 test('uses fallback on quota errors and unrecognized findings', async () => {
   for (const response of [
     new Response(null, { status: 429 }),

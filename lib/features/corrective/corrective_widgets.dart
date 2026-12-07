@@ -570,10 +570,12 @@ class IncidentSummary extends StatelessWidget {
     this.repository, {
     super.key,
     this.showHeading = true,
+    this.showVoiceTranscript = false,
   });
   final CorrectiveIncident incident;
   final CorrectiveRepository repository;
   final bool showHeading;
+  final bool showVoiceTranscript;
 
   @override
   Widget build(BuildContext context) => CorrectivePanel(
@@ -642,12 +644,93 @@ class IncidentSummary extends StatelessWidget {
         if (incident.worker != null) Text('Assigned to ${incident.worker}'),
         if (incident.due case final due?)
           Text('Response window ends ${correctiveTime(due)}'),
-        if (incident.reportPhoto case final photo?) ...[
+        if (incident.reportAttachments.isNotEmpty) ...[
           correctiveGap(),
-          CorrectivePhoto(repository, photo, label: 'Report photograph'),
+          CorrectiveHeading(
+            'Attachments (${incident.reportAttachments.length})',
+          ),
+          for (final (index, path) in incident.reportAttachments.indexed)
+            CorrectivePhoto(
+              repository,
+              path,
+              key: ValueKey(path),
+              label:
+                  '${correctiveIsVideo(path) ? 'Video' : 'Photo'} ${index + 1}',
+            ),
+        ],
+        if (incident.voicePath case final path?) ...[
+          correctiveGap(),
+          CorrectiveVoiceMessage(
+            repository,
+            incident.id,
+            path,
+            showTranscript: showVoiceTranscript,
+          ),
         ],
       ],
     ),
+  );
+}
+
+class CorrectiveVoiceMessage extends StatefulWidget {
+  const CorrectiveVoiceMessage(
+    this.repository,
+    this.id,
+    this.path, {
+    super.key,
+    required this.showTranscript,
+  });
+  final CorrectiveRepository repository;
+  final String id, path;
+  final bool showTranscript;
+
+  @override
+  State<CorrectiveVoiceMessage> createState() => _CorrectiveVoiceMessageState();
+}
+
+class _CorrectiveVoiceMessageState extends State<CorrectiveVoiceMessage> {
+  late final _transcript = widget.repository.client.rpc<String?>(
+    'corrective_voice_transcript',
+    params: {'target': widget.id},
+  );
+
+  Future<void> _play() async {
+    try {
+      final url = await widget.repository.photoUrl(widget.path);
+      if (await launchUrl(Uri.parse(url))) return;
+    } catch (_) {}
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open the voice message.')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      OutlinedButton.icon(
+        onPressed: _play,
+        icon: const Icon(Icons.play_circle_outline),
+        label: const Text('Play voice message'),
+      ),
+      if (widget.showTranscript)
+        FutureBuilder<String?>(
+          future: _transcript,
+          builder: (_, snapshot) {
+            if (snapshot.connectionState != ConnectionState.done) {
+              return const LinearProgressIndicator();
+            }
+            final text = snapshot.data;
+            return Text(
+              text == null || text.isEmpty
+                  ? 'Transcript unavailable. Listen to the recording.'
+                  : 'Voice transcript\n$text',
+            );
+          },
+        ),
+    ],
   );
 }
 
@@ -719,4 +802,25 @@ class CorrectiveVisits extends StatelessWidget {
         ),
     ],
   );
+}
+
+bool matchesCampusLocation(String path, String query) {
+  final words = path.toLowerCase().split(RegExp(r'[^a-z0-9]+'));
+  final terms = query
+      .toLowerCase()
+      .split(RegExp(r'[^a-z0-9]+'))
+      .where((term) => term.isNotEmpty)
+      .toList();
+  final block = RegExp(r'\bblock\s+([a-z0-9]+)\b');
+  final requestedBlock = block.firstMatch(query.toLowerCase())?[1];
+  if (requestedBlock != null &&
+      block.firstMatch(path.toLowerCase())?[1] != requestedBlock) {
+    return false;
+  }
+  return terms.isNotEmpty &&
+      terms.every(
+        (term) => words.any(
+          (word) => term.length == 1 ? word == term : word.startsWith(term),
+        ),
+      );
 }

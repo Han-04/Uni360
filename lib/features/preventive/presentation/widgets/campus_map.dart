@@ -15,10 +15,12 @@ class CampusMap extends StatelessWidget {
     this.fitPosition = true,
     this.showVerificationBoundary = false,
     this.dark = false,
+    this.panMargin = 0,
   });
 
   final String label;
   final double aspectRatio;
+  final double panMargin;
   final CustomPainter? overlay;
   final CampusPosition? position;
   final bool fitPosition, showVerificationBoundary, dark;
@@ -44,6 +46,7 @@ class CampusMap extends StatelessWidget {
                 label: label,
                 child: InteractiveViewer(
                   key: ValueKey((fitPosition, position)),
+                  boundaryMargin: EdgeInsets.all(panMargin),
                   maxScale: showVerificationBoundary ? 7 : 5,
                   child: Stack(
                     fit: StackFit.expand,

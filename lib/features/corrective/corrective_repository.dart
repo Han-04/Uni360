@@ -97,7 +97,18 @@ class CorrectiveIncident {
   int get reportAmount => data['report_amount'] as int? ?? 1;
   String? get worker => data['worker_name'] as String?;
   String? get workerId => data['worker_id'] as String?;
+  List<String> get helperIds =>
+      (data['helper_ids'] as List? ?? const []).cast<String>();
+  List<String> get helperNames =>
+      (data['helper_names'] as List? ?? const []).cast<String>();
+  String? get assistanceRequestedAt =>
+      data['assistance_requested_at'] as String?;
   String? get reportPhoto => data['report_photo'] as String?;
+  String? get voicePath => data['voice_path'] as String?;
+  List<String> get reportAttachments => {
+    ...?(data['report_attachments'] as List?)?.cast<String>(),
+    ?reportPhoto,
+  }.toList();
   List<String> get priorReportPhotos =>
       (data['prior_report_photos'] as List? ?? const []).cast<String>();
   CorrectiveRow? get triage => data['triage'] as CorrectiveRow?;
@@ -235,7 +246,11 @@ class CorrectiveRepository {
     const pageSize = 500;
     while (true) {
       var query = client.from('corrective_incident').select();
-      if (!admin) query = query.or('reporter_id.eq.$actor,worker_id.eq.$actor');
+      if (!admin) {
+        query = query.or(
+          'reporter_id.eq.$actor,worker_id.eq.$actor,helper_ids.cs.{$actor}',
+        );
+      }
       if (before != null) query = query.lt('reference', before);
       final page = await query
           .order('reference', ascending: false)
@@ -485,6 +500,23 @@ class CorrectiveRepository {
     } on Exception {
       // The evidence may already have been committed or the device is offline.
     }
+  }
+
+  Future<String> uploadVoice(String id, Uint8List bytes) async {
+    final actor = actorId;
+    if (actor == null) throw const CorrectiveException('Sign in to continue.');
+    if (bytes.isEmpty || bytes.length > 10485760) {
+      throw const CorrectiveException('Record a voice message up to 10 MB.');
+    }
+    final path = '$actor/$id/report/${newId()}.webm';
+    await client.storage
+        .from(_bucket)
+        .uploadBinary(
+          path,
+          bytes,
+          fileOptions: const FileOptions(contentType: 'audio/webm'),
+        );
+    return path;
   }
 }
 

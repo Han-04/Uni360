@@ -267,6 +267,7 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
         context,
         builder: (_) => _display(
           CorrectiveJobScreen(
+            darkAppearance: widget.darkAppearance,
             repository: widget.repository,
             account: widget.account,
             id: id,
@@ -294,6 +295,7 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
           IncidentReportScreen(
             widget.repository,
             recentLocation: ownReports.firstOrNull,
+            darkAppearance: widget.darkAppearance,
           ),
         ),
       ),
@@ -430,7 +432,7 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
     final actor = widget.account.id;
     final all = (_items ?? []).where((incident) {
       return assigned
-          ? incident.workerId == actor
+          ? incident.workerId == actor || incident.helperIds.contains(actor)
           : incident.reporterId == actor;
     }).toList();
     final items = all.where((incident) {
@@ -759,11 +761,13 @@ class _IncidentOverview extends StatelessWidget {
 class CorrectiveJobScreen extends StatefulWidget {
   const CorrectiveJobScreen({
     super.key,
+    this.darkAppearance,
     required this.repository,
     required this.account,
     required this.id,
   });
   final CorrectiveRepository repository;
+  final ValueNotifier<bool>? darkAppearance;
   final Account account;
   final String id;
 
@@ -921,7 +925,7 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
     final note = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Contact dispatch'),
+        title: Text(escalate ? 'Contact dispatch' : 'Request assistance'),
         content: TextField(
           maxLength: 2000,
           minLines: 2,
@@ -1040,8 +1044,11 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
     final updated = await Navigator.of(context).push<IncidentReportResult>(
       correctivePage<IncidentReportResult>(
         context,
-        builder: (_) =>
-            IncidentReportScreen(widget.repository, pending: incident),
+        builder: (_) => IncidentReportScreen(
+          widget.repository,
+          pending: incident,
+          darkAppearance: widget.darkAppearance,
+        ),
       ),
     );
     if (mounted && updated != null) _reload();
@@ -1259,11 +1266,45 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) {
+    final appearance = widget.darkAppearance;
+    if (appearance == null) return _page(null);
+    final base = buildWorkerTheme(Theme.of(context));
+    return ValueListenableBuilder<bool>(
+      valueListenable: appearance,
+      builder: (_, dark, _) {
+        final palette = NeomorphicPalette(dark);
+        final theme = palette.applyTo(base);
+        return Theme(
+          data: dark
+              ? theme.copyWith(
+                  scaffoldBackgroundColor: theme.colorScheme.surface,
+                  appBarTheme: theme.appBarTheme.copyWith(
+                    backgroundColor: theme.colorScheme.surface,
+                    foregroundColor: theme.colorScheme.onSurface,
+                  ),
+                  inputDecorationTheme: theme.inputDecorationTheme.copyWith(
+                    fillColor: theme.colorScheme.surfaceContainerHigh,
+                  ),
+                )
+              : theme,
+          child: _page(
+            NeomorphicAppearanceButton(
+              darkAppearance: appearance,
+              palette: palette,
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _page(Widget? themeSwitch) => Scaffold(
     appBar: AppBar(
       leading: CurvedBackButton.forRoute(context),
       title: const Text('Incident details'),
       actions: [
+        ?themeSwitch,
         IconButton(
           tooltip: 'Refresh incident',
           onPressed: _busy ? null : _reload,
@@ -1352,7 +1393,15 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
                 ),
                 correctiveGap(),
               ],
+              if (incident.helperIds.contains(widget.account.id))
+                CorrectiveMessage(
+                  'You are assisting ${incident.worker ?? 'the assigned worker'} on this incident.',
+                ),
               if (assignedToMe) ...[
+                if (incident.helperNames.isNotEmpty)
+                  CorrectiveMessage(
+                    'Assigned helpers: ${incident.helperNames.join(', ')}',
+                  ),
                 if (incident.status == 'rework') ...[
                   for (final event
                       in detail.events
@@ -1448,9 +1497,24 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
                   CorrectiveVisits(detail, widget.repository),
                 if (!closedCorrectiveStatuses.contains(incident.status)) ...[
                   OutlinedButton.icon(
-                    onPressed: updating ? null : () => _askDispatch(),
+                    onPressed:
+                        updating ||
+                            incident.assistanceRequestedAt != null ||
+                            !const {
+                              'assigned',
+                              'acknowledged',
+                              'checked_in',
+                              'in_progress',
+                              'rework',
+                            }.contains(incident.status)
+                        ? null
+                        : () => _askDispatch(),
                     icon: const Icon(Icons.support_agent),
-                    label: const Text('Contact dispatch'),
+                    label: Text(
+                      incident.assistanceRequestedAt == null
+                          ? 'Request assistance'
+                          : 'Assistance requested',
+                    ),
                   ),
                   OutlinedButton.icon(
                     onPressed: updating
@@ -1461,6 +1525,7 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
                               builder: (_) => IncidentReportScreen(
                                 widget.repository,
                                 initialFacility: incident.facilityId,
+                                darkAppearance: widget.darkAppearance,
                               ),
                             ),
                           ),

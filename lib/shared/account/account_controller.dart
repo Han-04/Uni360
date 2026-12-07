@@ -6,7 +6,14 @@ import 'account.dart';
 import 'account_repository.dart';
 
 class AccountController extends ChangeNotifier {
-  AccountController(this._repository, {this.administratorsUsePortal = false}) {
+  AccountController(
+    this._repository, {
+    this.administratorsUsePortal = false,
+    Account? initialAccount,
+    DateTime? initialActivity,
+    this.onActivity,
+  }) : _account = initialAccount,
+       lastActivity = initialActivity ?? DateTime.now() {
     _subscription = _repository.signedOut.listen((_) {
       if (_account == null || _disposed) return;
       _account = null;
@@ -19,6 +26,8 @@ class AccountController extends ChangeNotifier {
 
   final AccountRepository _repository;
   final bool administratorsUsePortal;
+  final ValueChanged<DateTime>? onActivity;
+  static const idleTimeout = Duration(minutes: 15);
   late final StreamSubscription<void> _subscription;
   Account? _account;
   Uint8List? _photo;
@@ -26,7 +35,7 @@ class AccountController extends ChangeNotifier {
   bool _disposed = false;
   bool _busy = false;
   bool _patrolRecording = false;
-  DateTime lastActivity = DateTime.now();
+  DateTime lastActivity;
   String? sessionMessage;
 
   Account? get account => _account;
@@ -68,7 +77,7 @@ class AccountController extends ChangeNotifier {
         throw AccountException(rejection);
       }
       _account = signedIn;
-      lastActivity = DateTime.now();
+      _recordActivity();
     } finally {
       _busy = false;
       if (!_disposed) notifyListeners();
@@ -96,13 +105,18 @@ class AccountController extends ChangeNotifier {
 
   void touch() {
     checkSession();
-    if (_account != null) lastActivity = DateTime.now();
+    if (_account != null) _recordActivity();
+  }
+
+  void _recordActivity() {
+    lastActivity = DateTime.now();
+    onActivity?.call(lastActivity);
   }
 
   void checkSession() {
     if (_account != null &&
         !_patrolRecording &&
-        DateTime.now().difference(lastActivity).inMinutes >= 15) {
+        DateTime.now().difference(lastActivity) >= idleTimeout) {
       unawaited(signOut(expired: true));
     }
   }
@@ -112,7 +126,7 @@ class AccountController extends ChangeNotifier {
       return;
     }
     _patrolRecording = recording;
-    lastActivity = DateTime.now();
+    _recordActivity();
   }
 
   Future<void> updateProfile(

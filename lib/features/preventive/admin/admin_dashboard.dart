@@ -341,6 +341,62 @@ class _WorkspaceState extends State<_Workspace> {
   AdminOverviewDestination? overviewSchedule;
   CorrectiveAdminPage? correctivePage;
   int _correctiveSelection = 0;
+  final _previousSections =
+      <
+        (_AdminSection, AdminOverviewDestination?, CorrectiveAdminPage?, bool)
+      >[];
+
+  void _rememberSection() => _previousSections.add((
+    selected,
+    overviewSchedule,
+    correctivePage,
+    patrolFromAlert,
+  ));
+
+  void _returnToPreviousSection() {
+    if (_previousSections.isEmpty) return;
+    setState(() {
+      final (section, schedule, corrective, fromAlert) = _previousSections
+          .removeLast();
+      selected = section;
+      overviewSchedule = schedule;
+      correctivePage = corrective;
+      patrolFromAlert = fromAlert;
+    });
+  }
+
+  void _openCorrective(CorrectiveAdminPage page) {
+    setState(() {
+      if (correctivePage == page) {
+        _correctiveSelection++;
+      } else {
+        _rememberSection();
+        correctivePage = page;
+      }
+    });
+  }
+
+  Future<void> _confirmSignOut() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Sign out of Uni360?'),
+        content: const Text('You will return to the sign-in page.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Sign out'),
+          ),
+        ],
+      ),
+    );
+    if (mounted && confirmed == true) widget.signOut();
+  }
+
   int overdueCount = 0;
   int patrolGapCount = 0;
   bool patrolFromAlert = false;
@@ -387,6 +443,12 @@ class _WorkspaceState extends State<_Workspace> {
 
   void select(_AdminSection section, {AdminOverviewDestination? schedule}) {
     setState(() {
+      if (correctivePage != null ||
+          selected != section ||
+          overviewSchedule != schedule) {
+        _rememberSection();
+      }
+      correctivePage = null;
       selected = section;
       overviewSchedule = schedule;
       patrolFromAlert = false;
@@ -440,9 +502,6 @@ class _WorkspaceState extends State<_Workspace> {
                       borderRadius: BorderRadius.circular(10),
                     ),
                     onTap: () {
-                      setState(() {
-                        correctivePage = null;
-                      });
                       select(section);
                       if (compact) Navigator.of(context).pop();
                     },
@@ -478,10 +537,7 @@ class _WorkspaceState extends State<_Workspace> {
                         borderRadius: BorderRadius.circular(10),
                       ),
                       onTap: () {
-                        setState(() {
-                          if (correctivePage == page) _correctiveSelection++;
-                          correctivePage = page;
-                        });
+                        _openCorrective(page);
                         if (compact) Navigator.of(context).pop();
                       },
                     ),
@@ -507,7 +563,7 @@ class _WorkspaceState extends State<_Workspace> {
                 ),
                 const SizedBox(height: 12),
                 FilledButton(
-                  onPressed: widget.signOut,
+                  onPressed: _confirmSignOut,
                   style: FilledButton.styleFrom(
                     backgroundColor: Colors.white,
                     foregroundColor: AppColors.navy,
@@ -579,9 +635,22 @@ class _WorkspaceState extends State<_Workspace> {
         };
         return Scaffold(
           appBar: AppBar(
-            leading: compact ? null : CurvedBackButton.forRoute(context),
+            automaticallyImplyLeading: compact,
+            leading: !compact && _previousSections.isNotEmpty
+                ? IconButton(
+                    tooltip: 'Return to previous section',
+                    onPressed: _returnToPreviousSection,
+                    icon: const Icon(Icons.arrow_back),
+                  )
+                : null,
             title: const Text('Uni360 Administration'),
             actions: [
+              if (compact && _previousSections.isNotEmpty)
+                IconButton(
+                  tooltip: 'Return to previous section',
+                  onPressed: _returnToPreviousSection,
+                  icon: const Icon(Icons.arrow_back),
+                ),
               if (patrolGapCount > 0)
                 IconButton(
                   tooltip: 'Security patrol rounds needing coverage',
@@ -590,6 +659,7 @@ class _WorkspaceState extends State<_Workspace> {
                     child: const Icon(Icons.notifications_outlined),
                   ),
                   onPressed: () => setState(() {
+                    _rememberSection();
                     selected = _AdminSection.autoSchedule;
                     correctivePage = null;
                     overviewSchedule = null;
@@ -609,8 +679,6 @@ class _WorkspaceState extends State<_Workspace> {
                     ),
                   ),
                 ),
-              if (compact && Navigator.canPop(context))
-                const CurvedBackButton(tooltip: 'Back to Uni360'),
             ],
           ),
           drawer: compact ? Drawer(child: sidebar(compact: true)) : null,
@@ -627,10 +695,7 @@ class _WorkspaceState extends State<_Workspace> {
                           repository: corrective,
                           administratorId: widget.account.id,
                           page: correctivePage!,
-                          onNavigate: (page) => setState(() {
-                            if (correctivePage == page) _correctiveSelection++;
-                            correctivePage = page;
-                          }),
+                          onNavigate: _openCorrective,
                         )
                       : selected == _AdminSection.facilities
                       ? section

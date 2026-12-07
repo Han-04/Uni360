@@ -1,9 +1,13 @@
+import '../shared/account/presentation/admin_portal_button.dart'
+    show adminPortalRoute;
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../core/theme/app_theme.dart';
+import '../core/theme/neomorphic_theme.dart';
 import '../core/widgets/phone_viewport.dart';
 import '../features/corrective/corrective_access.dart';
 import '../features/corrective/corrective_public_report.dart';
@@ -24,7 +28,6 @@ import '../shared/account/account.dart';
 import '../shared/account/account_controller.dart';
 import '../shared/account/account_repository.dart';
 import '../shared/account/presentation/login_screen.dart';
-import '../shared/account/presentation/admin_portal_button.dart';
 import 'campus_workspace.dart';
 
 class Uni360App extends StatefulWidget {
@@ -39,6 +42,9 @@ class Uni360App extends StatefulWidget {
     this.alerts,
     this.leave,
     this.initialRecovery = false,
+    this.initialAccount,
+    this.initialAccountActivity,
+    this.onAccountActivity,
   });
   final AccountRepository accounts;
   final WorkerProfileLoader? loadWorkerProfile;
@@ -49,6 +55,9 @@ class Uni360App extends StatefulWidget {
   final PreventiveAlertRepository? alerts;
   final WorkerLeaveRepository? leave;
   final bool initialRecovery;
+  final Account? initialAccount;
+  final DateTime? initialAccountActivity;
+  final ValueChanged<DateTime>? onAccountActivity;
   @override
   State<Uni360App> createState() => _Uni360AppState();
 }
@@ -56,6 +65,9 @@ class Uni360App extends StatefulWidget {
 class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
   late final _accounts = AccountController(
     widget.accounts,
+    initialAccount: widget.initialAccount,
+    initialActivity: widget.initialAccountActivity,
+    onActivity: widget.onAccountActivity,
     administratorsUsePortal:
         widget.corrective != null || widget.administration != null,
   );
@@ -145,8 +157,11 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
       builder: (context, child) => ValueListenableBuilder<bool>(
         valueListenable: _adminVisible,
         child: Listener(onPointerDown: (_) => _accounts.touch(), child: child!),
-        builder: (context, visible, navigator) =>
-            PhoneViewport(fullWidth: visible, child: navigator!),
+        builder: (context, visible, navigator) => PhoneViewport(
+          fullWidth:
+              visible || (_accounts.account?.role.isAdministrator ?? false),
+          child: navigator!,
+        ),
       ),
       routes: {
         adminPortalRoute: (context) {
@@ -191,36 +206,37 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
             corrective,
             initialFacility: facility,
             fromReportingQr: true,
+            darkAppearance: _darkAppearance,
             onExit: (_) => setState(() => _qrFacility = null),
           ),
         );
       }
       if (!_signInForFacility) {
-        return Builder(
-          builder: (context) => Scaffold(
-            appBar: AppBar(title: const Text('Report a campus fault')),
-            body: ListView(
-              padding: const EdgeInsets.all(20),
-              children: [
-                FilledButton(
-                  onPressed: () => setState(() => _signInForFacility = true),
-                  child: const Text('Sign in to report'),
-                ),
-                const SizedBox(height: 12),
-                OutlinedButton(
-                  onPressed: () => Navigator.of(context).push(
-                    correctivePage<void>(
-                      context,
-                      builder: (_) => CorrectivePublicReport(
-                        repository: corrective,
-                        facility: facility,
-                      ),
+        return NeomorphicPage(
+          title: 'Report a campus fault',
+          darkAppearance: _darkAppearance,
+          builder: (context, _) => ListView(
+            padding: const EdgeInsets.all(20),
+            children: [
+              FilledButton(
+                onPressed: () => setState(() => _signInForFacility = true),
+                child: const Text('Sign in to report'),
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton(
+                onPressed: () => Navigator.of(context).push(
+                  correctivePage<void>(
+                    context,
+                    builder: (_) => CorrectivePublicReport(
+                      darkAppearance: _darkAppearance,
+                      repository: corrective,
+                      facility: facility,
                     ),
                   ),
-                  child: const Text('Report without an account'),
                 ),
-              ],
-            ),
+                child: const Text('Report without an account'),
+              ),
+            ],
           ),
         );
       }
@@ -304,10 +320,23 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
         accounts: _accounts,
         account: account,
         corrective: corrective,
+        darkAppearance: _darkAppearance,
+      );
+    }
+    if (widget.administration case final data?) {
+      return Builder(
+        builder: (context) => Theme(
+          data: buildPreventiveTheme(Theme.of(context)),
+          child: AdminDashboard(
+            accounts: _accounts,
+            data: data,
+            corrective: corrective,
+          ),
+        ),
       );
     }
     return Scaffold(
-      appBar: AppBar(title: Text(account.role.label)),
+      appBar: AppBar(title: const Text('Administration unavailable')),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(24),
@@ -316,8 +345,6 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
               'Open the Uni360 administration portal on your computer to manage accounts.',
             ),
             const SizedBox(height: 20),
-            const AdminPortalButton(),
-            const SizedBox(height: 12),
             OutlinedButton(
               onPressed: () => _accounts.signOut(),
               child: const Text('Sign out'),

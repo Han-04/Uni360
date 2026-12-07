@@ -15,6 +15,9 @@ import 'features/preventive/data/preventive_alert_repository.dart';
 import 'features/workforce/worker_leave_repository.dart';
 import 'features/workforce/worker_profile_repository.dart';
 import 'shared/account/supabase_account_repository.dart';
+import 'shared/account/account.dart';
+import 'shared/account/browser_session_storage_stub.dart'
+    if (dart.library.js_interop) 'shared/account/browser_session_storage_web.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -35,19 +38,37 @@ Future<void> main() async {
                 defaultTargetPlatform == TargetPlatform.iOS
             ? await AppLinks().getInitialLink()
             : null);
+  final recoveryLink =
+      initialLink != null && isCorrectiveRecoveryUri(initialLink);
+  final sessionStorage = recoveryLink
+      ? const EmptyLocalStorage()
+      : browserSessionStorage(projectUri);
   await Supabase.initialize(
     url: url,
     publishableKey: publishableKey,
     authOptions: FlutterAuthClientOptions(
-      localStorage: const EmptyLocalStorage(),
+      localStorage: sessionStorage,
       detectSessionInUriPredicate: isCorrectiveRecoveryUri,
     ),
   );
   final client = Supabase.instance.client;
+  final accounts = SupabaseAccountRepository(client);
+  Account? initialAccount;
+  if (kIsWeb && !recoveryLink) {
+    try {
+      initialAccount = await accounts.restoreAccount();
+    } on Exception {
+      // A temporary connection failure during startup should leave sign-in usable.
+    }
+  }
   final work = AssignedWorkRepository(client);
   runApp(
     Uni360App(
-      accounts: SupabaseAccountRepository(client),
+      accounts: accounts,
+      initialAccount: initialAccount,
+      initialAccountActivity: browserSessionActivity(sessionStorage),
+      onAccountActivity: (time) =>
+          recordBrowserSessionActivity(sessionStorage, time),
       loadWorkerProfile: WorkerProfileRepository(client).load,
       loadAssignedWork: work.load,
       workActions: work,
@@ -55,10 +76,7 @@ Future<void> main() async {
       leave: WorkerLeaveRepository(client),
       corrective: CorrectiveRepository(client),
       administration: kIsWeb ? AdminData(client) : null,
-      initialRecovery:
-          initialLink != null &&
-          isCorrectiveRecoveryUri(initialLink) &&
-          client.auth.currentSession != null,
+      initialRecovery: recoveryLink && client.auth.currentSession != null,
     ),
   );
 }

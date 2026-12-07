@@ -118,7 +118,7 @@ class _CampusWorkspaceState extends State<CampusWorkspace> {
   @override
   Widget build(BuildContext context) {
     final appearance = widget.darkAppearance;
-    if (!_worker || appearance == null) return _workspace(context);
+    if (appearance == null) return _workspace(context);
     final theme = buildWorkerTheme(Theme.of(context));
     return ValueListenableBuilder<bool>(
       valueListenable: appearance,

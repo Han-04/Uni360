@@ -46,17 +46,10 @@ class SupabaseAccountRepository implements AccountRepository {
           'The sign-in session could not be created.',
         );
       }
-      final row = await _client
-          .from('account')
-          .select(_fields)
-          .eq('user_id', user.id)
-          .maybeSingle();
-      if (row == null || row['is_active'] != true) {
-        throw const AccountException(
-          'No active Uni360 account was found. Contact your administrator.',
-        );
-      }
-      return _account(row, user.email!);
+      return await _loadAccount(user) ??
+          (throw const AccountException(
+            'No active Uni360 account was found. Contact your administrator.',
+          ));
     } catch (_) {
       try {
         await signOut();
@@ -65,6 +58,33 @@ class SupabaseAccountRepository implements AccountRepository {
       }
       rethrow;
     }
+  }
+
+  Future<Account?> restoreAccount() async {
+    var session = _client.auth.currentSession;
+    if (session == null) return null;
+    if (session.isExpired) {
+      session = (await _client.auth.refreshSession()).session;
+    }
+    final user = session?.user;
+    if (user == null) return null;
+    final account = await _loadAccount(user);
+    if (_client.auth.currentUser?.id != user.id) return null;
+    if (account == null) await signOut();
+    return account;
+  }
+
+  Future<Account?> _loadAccount(User user) async {
+    final email = user.email;
+    if (email == null) return null;
+    final row = await _client
+        .from('account')
+        .select(_fields)
+        .eq('user_id', user.id)
+        .maybeSingle();
+    return row == null || row['is_active'] != true
+        ? null
+        : _account(row, email);
   }
 
   @override

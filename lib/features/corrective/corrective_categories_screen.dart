@@ -31,8 +31,22 @@ class _CorrectiveCategoriesScreenState
   Future<void> _edit(CorrectiveRow? existing) async {
     var name = existing?['name'] as String? ?? '';
     var team = existing?['team'] as String? ?? '';
-    var role = existing?['worker_role'] as String? ?? '';
+    var role = (existing?['worker_role'] as String? ?? '').trim().toLowerCase();
     var active = existing?['active'] as bool? ?? true;
+    CorrectiveRow catalog;
+    try {
+      catalog = await widget.repository.catalog();
+    } on Exception catch (error) {
+      if (mounted) setState(() => _error = correctiveError(error));
+      return;
+    }
+    if (!mounted) return;
+    final roles = (catalog['roles'] as List? ?? const [])
+        .whereType<String>()
+        .toSet();
+    final missingRole = role.isNotEmpty && !roles.contains(role);
+    if (missingRole) role = '';
+    var roleConfirmed = !missingRole;
     final form = GlobalKey<FormState>();
     final settings = await showDialog<CorrectiveRow>(
       context: context,
@@ -72,13 +86,27 @@ class _CorrectiveCategoriesScreenState
                           : null,
                     ),
                     correctiveGap(),
-                    TextFormField(
+                    DropdownButtonFormField<String>(
                       initialValue: role,
-                      maxLength: 80,
-                      decoration: const InputDecoration(
-                        labelText: 'Workforce role (optional)',
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                        labelText: 'Workforce role',
+                        helperText: missingRole
+                            ? 'The previous role is no longer in the workforce catalog.'
+                            : null,
                       ),
-                      onChanged: (value) => role = value.trim(),
+                      items: [
+                        const DropdownMenuItem(
+                          value: '',
+                          child: Text('Any role'),
+                        ),
+                        for (final name in roles)
+                          DropdownMenuItem(value: name, child: Text(name)),
+                      ],
+                      onChanged: (value) => update(() {
+                        role = value ?? '';
+                        roleConfirmed = true;
+                      }),
                     ),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
@@ -97,15 +125,17 @@ class _CorrectiveCategoriesScreenState
               child: const Text('Cancel'),
             ),
             FilledButton(
-              onPressed: () {
-                if (form.currentState!.validate()) {
-                  Navigator.pop(context, {
-                    'team': team,
-                    'worker_role': role.isEmpty ? null : role,
-                    'active': active,
-                  });
-                }
-              },
+              onPressed: !roleConfirmed
+                  ? null
+                  : () {
+                      if (form.currentState!.validate()) {
+                        Navigator.pop(context, {
+                          'team': team,
+                          'worker_role': role.isEmpty ? null : role,
+                          'active': active,
+                        });
+                      }
+                    },
               child: const Text('Save category'),
             ),
           ],
@@ -140,7 +170,10 @@ class _CorrectiveCategoriesScreenState
         builder: (context, snapshot) => ListView(
           padding: const EdgeInsets.all(20),
           children: [
-            const AdminHeading('Corrective settings'),
+            const AdminHeading(
+              'Corrective setup',
+              subtitle: 'Manage check-in locations and match report categories to workforce roles.',
+            ),
             CorrectivePanel(
               padding: EdgeInsets.zero,
               child: ListTile(
