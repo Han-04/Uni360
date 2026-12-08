@@ -1,6 +1,7 @@
 import unittest
 
 from optimizer import optimize
+from building_routes import optimize_building_routes
 
 
 def job(index, *, duration=45, earliest=480, cutoff=1020, level="L1", building="D", equipment=None):
@@ -78,6 +79,38 @@ class CleaningRoutes(unittest.TestCase):
                             {**job(2, duration=10, earliest=480, cutoff=490), "facility_id": "1"}])
         result = optimize(snapshot)
         self.assertEqual(1, len(result["assignments"]))
+
+    def test_event_can_share_a_space_with_a_different_cleaner(self):
+        event = {**job(2, earliest=480, cutoff=525), "facility_id": "1",
+                 "allow_space_overlap": True}
+        fixed = {**job(1, earliest=480, cutoff=525), "eligible": ["a"]}
+        for solve in (optimize, lambda snapshot: optimize_building_routes(snapshot, 1)):
+            with self.subTest(solver=solve):
+                assignments = solve(fixture([fixed, event]))["assignments"]
+                self.assertEqual({("1", "a", 480), ("2", "b", 480)}, {
+                    (row["task_id"], row["worker_id"], row["starts"]) for row in assignments
+                })
+
+                snapshot = fixture([event])
+                snapshot["space_busy"] = [dict(facility_id="1", start=480, end=525)]
+                snapshot["workers"][0]["busy"] = [[480, 525, True]]
+                assignments = solve(snapshot)["assignments"]
+                self.assertEqual(["b"], [row["worker_id"] for row in assignments])
+
+    def test_exact_event_start_does_not_slide_to_next_available_slot(self):
+        first = {**job(1, earliest=480, cutoff=525), "allow_space_overlap": True}
+        second = {**job(2, earliest=540, cutoff=585), "allow_space_overlap": True}
+        snapshot = fixture([first, second])
+        for worker in snapshot["workers"]:
+            worker["busy"] = [[480, 495, True]]
+
+        for solve in (optimize, lambda snapshot: optimize_building_routes(snapshot, 1)):
+            with self.subTest(solver=solve):
+                draft = solve(snapshot)
+                self.assertEqual([("2", 540)], [
+                    (row["task_id"], row["starts"]) for row in draft["assignments"]
+                ])
+                self.assertEqual(1, len(draft["unassigned"]))
 
     def test_large_draft_spans_shifts_and_keeps_sweep_before_mop(self):
         workers = [f"cleaner-{index:03d}" for index in range(150)]

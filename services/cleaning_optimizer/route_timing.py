@@ -39,7 +39,7 @@ def available(windows, blocked, duration, earliest=0, deadline=1440):
 
 def sweep_predecessors(jobs):
     def occurrence(job):
-        return job["facility_id"], job.get("occurrence", job["earliest"])
+        return job["facility_id"], job.get("occurrence", job["earliest"]), job.get("allow_space_overlap", False)
 
     sweeps = {occurrence(job): index for index, job in enumerate(jobs)
               if job["title"].strip().lower() == "sweep floor"}

@@ -126,60 +126,342 @@ class _FacilityQrDialogState extends State<_FacilityQrDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.reporting ? 'Room reporting QR' : 'Facility work QR'),
-    content: SingleChildScrollView(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(widget.roomPath, textAlign: TextAlign.center),
-          const SizedBox(height: 12),
-          Semantics(
-            label: 'QR code for ${widget.roomPath}',
-            image: true,
-            child: CustomPaint(
-              size: const Size.square(192),
-              painter: FacilityQrPainter(widget.link),
-            ),
+  Widget build(BuildContext context) {
+    final isLocalhost =
+        widget.reporting &&
+        const {
+          'localhost',
+          '127.0.0.1',
+          '::1',
+          '',
+        }.contains(Uri.parse(widget.link).host);
+    final accent = widget.reporting
+        ? const Color(0xFF059669)
+        : const Color(0xFF4F46E5);
+    final accentSoft = widget.reporting
+        ? const Color(0xFFECFDF5)
+        : const Color(0xFFEEF2FF);
+    final accentBorder = widget.reporting
+        ? const Color(0xFFA7F3D0)
+        : const Color(0xFFC7D2FE);
+
+    return Dialog(
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 460),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Header
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: accentSoft,
+                      borderRadius: BorderRadius.circular(13),
+                      border: Border.all(color: accentBorder),
+                    ),
+                    child: Icon(
+                      widget.reporting
+                          ? Icons.qr_code_rounded
+                          : Icons.qr_code_2_rounded,
+                      color: accent,
+                      size: 22,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          widget.reporting
+                              ? 'Room reporting QR'
+                              : 'Facility work QR',
+                          style: const TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.3,
+                            color: Color(0xFF0F172A),
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          widget.reporting
+                              ? 'Scan with any phone camera to submit a fault report.'
+                              : 'Scan from a Uni360 work order to verify this location.',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: Color(0xFF64748B),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Close',
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      size: 20,
+                      color: Color(0xFF64748B),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              // Location path chip
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.place_outlined,
+                      size: 16,
+                      color: accent,
+                    ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        widget.roomPath,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 18),
+              // QR Frame
+              Center(
+                child: Container(
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x0D0F172A),
+                        blurRadius: 16,
+                        offset: Offset(0, 6),
+                      ),
+                    ],
+                  ),
+                  child: Semantics(
+                    label: 'QR code for ${widget.roomPath}',
+                    image: true,
+                    child: CustomPaint(
+                      size: const Size.square(200),
+                      painter: FacilityQrPainter(widget.link),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              if (widget.reporting)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF1F5F9),
+                    borderRadius: BorderRadius.circular(11),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: SelectableText(
+                    widget.link,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                      color: Color(0xFF334155),
+                    ),
+                  ),
+                )
+              else
+                const Text(
+                  'Workers scan this code inside their assigned work order.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: Color(0xFF64748B),
+                  ),
+                ),
+              if (isLocalhost) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFFBEB),
+                    borderRadius: BorderRadius.circular(11),
+                    border: Border.all(color: const Color(0xFFFDE68A)),
+                  ),
+                  child: const Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.info_outline_rounded,
+                        size: 17,
+                        color: Color(0xFFD97706),
+                      ),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Use the deployed Uni360 address before printing QR codes for phones.',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: Color(0xFF92400E),
+                            height: 1.4,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              if (_message case final message?) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 9,
+                  ),
+                  decoration: BoxDecoration(
+                    color: message.startsWith('Could not')
+                        ? const Color(0xFFFEF2F2)
+                        : const Color(0xFFECFDF5),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: message.startsWith('Could not')
+                          ? const Color(0xFFFECACA)
+                          : const Color(0xFFA7F3D0),
+                    ),
+                  ),
+                  child: Text(
+                    message,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: message.startsWith('Could not')
+                          ? const Color(0xFFB91C1C)
+                          : const Color(0xFF047857),
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 22),
+              // Actions
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                alignment: WrapAlignment.end,
+                children: [
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      foregroundColor: const Color(0xFF64748B),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 12,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text(
+                      'Close',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                  ),
+                  if (widget.reporting)
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF334155),
+                        side: const BorderSide(color: Color(0xFFCBD5E1)),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      onPressed: _copy,
+                      icon: const Icon(Icons.copy_rounded, size: 17),
+                      label: const Text(
+                        'Copy link',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                    ),
+                  if (kIsWeb)
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF4F46E5),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 13,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      onPressed: _exporting ? null : _download,
+                      icon: _exporting
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.download_rounded, size: 18),
+                      label: Text(
+                        _exporting ? 'Preparing PDF…' : 'Download QR',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
           ),
-          const SizedBox(height: 12),
-          if (widget.reporting)
-            SelectableText(widget.link)
-          else
-            const Text('Scan from the Uni360 work order.'),
-          if (widget.reporting &&
-              const {
-                'localhost',
-                '127.0.0.1',
-                '::1',
-                '',
-              }.contains(Uri.parse(widget.link).host)) ...[
-            const SizedBox(height: 12),
-            const Text(
-              'Use the deployed Uni360 address before printing QR codes for phones.',
-            ),
-          ],
-          if (_message case final message?) Text(message),
-        ],
-      ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.of(context).pop(),
-        child: const Text('Close'),
-      ),
-      if (widget.reporting)
-        OutlinedButton.icon(
-          onPressed: _copy,
-          icon: const Icon(Icons.copy_outlined),
-          label: const Text('Copy link'),
         ),
-      if (kIsWeb)
-        FilledButton.icon(
-          onPressed: _exporting ? null : _download,
-          icon: const Icon(Icons.download_outlined),
-          label: const Text('Download QR'),
-        ),
-    ],
-  );
+      ),
+    );
+  }
 }

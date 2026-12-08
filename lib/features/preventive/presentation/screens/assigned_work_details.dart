@@ -644,7 +644,13 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
           const SectionHeading('GPS route'),
           _patrolControls(phoneApp, palette),
         ],
-        if (widget.actions case final actions?)
+        if (widget.actions case final actions?) ...[
+          WorkOrderPatrolCheckpointsPanel(
+            order: _order,
+            palette: palette,
+            canScan: canUseMobileActions,
+            openScanner: widget.openFacilityScanner,
+          ),
           WorkOrderFacilityChecks(
             order: _order,
             actions: actions,
@@ -657,6 +663,7 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
             }),
             openScanner: widget.openFacilityScanner,
           ),
+        ],
         if (_order.checklist.isNotEmpty ||
             inProgress ||
             _order.evidence.isNotEmpty) ...[
