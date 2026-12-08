@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/neomorphic_theme.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../core/widgets/common.dart';
@@ -422,50 +421,95 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
     final path = evidence.path;
     final video = isEvidenceVideo(path);
     final kind = video ? 'video' : 'photo';
+    final dark = palette.dark;
+    final innerBg = dark
+        ? Colors.white.withValues(alpha: 0.06)
+        : Colors.white.withValues(alpha: 0.65);
+    final innerBorder = dark
+        ? Colors.white.withValues(alpha: 0.1)
+        : Colors.white.withValues(alpha: 0.9);
     final canManage =
         _order.displayStatus == AssignedWorkStatus.inProgress &&
         widget.actions != null &&
         path.startsWith('${widget.workerId}/${_order.id}/');
-    return ListTile(
-      dense: true,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-      leading: Icon(
-        video ? Icons.videocam_outlined : Icons.image_outlined,
-        color: palette.link,
-      ),
-      title: Text('${video ? 'Video' : 'Photo'} $number'),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (canManage && supportsCampusCapture)
-            IconButton(
-              tooltip: 'Replace $kind $number',
-              icon: const Icon(Icons.swap_horiz_rounded),
-              color: palette.link,
-              onPressed: _editing
-                  ? () => _captureEvidence(
-                      context,
-                      evidence.checklistIndex,
-                      video: video,
-                      replacesPath: path,
-                    )
-                  : null,
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+      child: Material(
+        color: innerBg,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: widget.actions == null
+              ? null
+              : () => _viewEvidence(context, path, number),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: innerBorder),
             ),
-          if (canManage)
-            IconButton(
-              tooltip: 'Remove $kind $number',
-              icon: const Icon(Icons.delete_outline),
-              color: Theme.of(context).colorScheme.error,
-              onPressed: _editing
-                  ? () => _removeEvidence(context, palette, path, kind, number)
-                  : null,
+            child: Row(
+              children: [
+                Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: palette.link.withValues(alpha: dark ? 0.2 : 0.12),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Icon(
+                    video ? Icons.videocam_outlined : Icons.image_outlined,
+                    size: 16,
+                    color: palette.link,
+                  ),
+                ),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Text(
+                    '${video ? 'Video' : 'Photo'} $number',
+                    style: TextStyle(
+                      color: palette.ink,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                if (canManage && supportsCampusCapture)
+                  IconButton(
+                    tooltip: 'Replace $kind $number',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                    color: palette.link,
+                    onPressed: _editing
+                        ? () => _captureEvidence(
+                            context,
+                            evidence.checklistIndex,
+                            video: video,
+                            replacesPath: path,
+                          )
+                        : null,
+                  ),
+                if (canManage)
+                  IconButton(
+                    tooltip: 'Remove $kind $number',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                    color: Theme.of(context).colorScheme.error,
+                    onPressed: _editing
+                        ? () =>
+                              _removeEvidence(context, palette, path, kind, number)
+                        : null,
+                  ),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 18,
+                  color: palette.link,
+                ),
+              ],
             ),
-          Icon(Icons.chevron_right, color: palette.link),
-        ],
+          ),
+        ),
       ),
-      onTap: widget.actions == null
-          ? null
-          : () => _viewEvidence(context, path, number),
     );
   }
 
@@ -689,21 +733,71 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
           ],
         ],
         if (widget.corrective case final repository?) ...[
-          const SizedBox(height: 12),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: OutlinedButton.icon(
-              onPressed: _busy
-                  ? null
-                  : () => _reportIncident(context, repository),
-              icon: const Icon(Icons.add),
-              label: const Text('Report'),
+          const SizedBox(height: 14),
+          NeomorphicPanel(
+            palette: palette,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: palette.link.withValues(
+                      alpha: palette.dark ? 0.2 : 0.12,
+                    ),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(
+                    Icons.report_problem_outlined,
+                    size: 18,
+                    color: palette.link,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Found a fault or issue on site?',
+                    style: TextStyle(
+                      color: palette.muted,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: palette.link,
+                    side: BorderSide(
+                      color: palette.link.withValues(alpha: 0.35),
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    textStyle: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  onPressed: _busy
+                      ? null
+                      : () => _reportIncident(context, repository),
+                  icon: const Icon(Icons.add_rounded, size: 17),
+                  label: const Text('Report'),
+                ),
+              ],
             ),
           ),
         ],
         if (widget.actions != null &&
             _order.displayStatus == AssignedWorkStatus.assigned) ...[
           const SizedBox(height: 16),
+          // Keep existing Start task button design
           NeomorphicPrimaryButton(
             onPressed:
                 _busy ||
@@ -715,36 +809,150 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
                 : () => _startTask(context, palette),
             label: _order.requiresPatrolRoute ? 'Start patrol' : 'Start task',
           ),
-          if (!phoneApp)
-            const Text(
-              'Open Uni360 on Android or iOS to verify your location and start the task.',
+          if (!phoneApp) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: palette.dark
+                    ? const Color(0x26F59E0B)
+                    : const Color(0xFFFFFBEB),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: palette.dark
+                      ? const Color(0x4DF59E0B)
+                      : const Color(0xFFFDE68A),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.smartphone_rounded,
+                    size: 17,
+                    color: palette.dark
+                        ? const Color(0xFFFCD34D)
+                        : const Color(0xFFB45309),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Open Uni360 on Android or iOS to verify your location and start the task.',
+                      style: TextStyle(
+                        color: palette.dark
+                            ? const Color(0xFFFDE68A)
+                            : const Color(0xFF92400E),
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
+          ],
         ],
         if (inProgress) ...[
           const SizedBox(height: 16),
-          TextField(
-            controller: _notes,
-            enabled: _editing,
-            maxLines: 3,
-            decoration: const InputDecoration(labelText: 'Notes (optional)'),
+          NeomorphicPanel(
+            palette: palette,
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'COMPLETION NOTES',
+                  style: TextStyle(
+                    color: palette.muted,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.7,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _notes,
+                  enabled: _editing,
+                  maxLines: 3,
+                  style: TextStyle(color: palette.ink, fontSize: 14),
+                  decoration: InputDecoration(
+                    labelText: 'Notes (optional)',
+                    hintText: 'Add any observations or remarks…',
+                    filled: true,
+                    fillColor: palette.dark
+                        ? Colors.white.withValues(alpha: 0.06)
+                        : Colors.white.withValues(alpha: 0.62),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide(
+                        color: palette.dark
+                            ? Colors.white.withValues(alpha: 0.14)
+                            : const Color(0xFFD5E1F6),
+                      ),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide(
+                        color: palette.dark
+                            ? Colors.white.withValues(alpha: 0.14)
+                            : const Color(0xFFD5E1F6),
+                      ),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide(color: palette.link, width: 1.5),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 12),
           if (phoneApp && !canSubmit) ...[
-            Text(
-              checks.hasError
-                  ? 'Retry loading facility checks before submitting.'
-                  : checks.connectionState != ConnectionState.done
-                  ? 'Checking facility QR progress…'
-                  : !qrVerified
-                  ? _order.requiresPatrolRoute
-                        ? 'Scan every patrol checkpoint QR before submitting.'
-                        : 'Scan the required facility QR before submitting.'
-                  : _order.requiresPatrolRoute && _patrol?.saved != true
-                  ? 'Finish and sync your GPS route before submitting.'
-                  : _order.checklist.isEmpty
-                  ? 'Attach a photo or video before submitting.'
-                  : 'Attach a photo or video to each checklist item and mark it complete.',
-              style: TextStyle(color: palette.muted),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: palette.dark
+                    ? Colors.white.withValues(alpha: 0.06)
+                    : Colors.white.withValues(alpha: 0.56),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: palette.dark
+                      ? Colors.white.withValues(alpha: 0.1)
+                      : Colors.white.withValues(alpha: 0.85),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.info_outline_rounded,
+                    size: 16,
+                    color: palette.link,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      checks.hasError
+                          ? 'Retry loading facility checks before submitting.'
+                          : checks.connectionState != ConnectionState.done
+                          ? 'Checking facility QR progress…'
+                          : !qrVerified
+                          ? _order.requiresPatrolRoute
+                                ? 'Scan every patrol checkpoint QR before submitting.'
+                                : 'Scan the required facility QR before submitting.'
+                          : _order.requiresPatrolRoute && _patrol?.saved != true
+                          ? 'Finish and sync your GPS route before submitting.'
+                          : _order.checklist.isEmpty
+                          ? 'Attach a photo or video before submitting.'
+                          : 'Attach a photo or video to each checklist item and mark it complete.',
+                      style: TextStyle(
+                        color: palette.muted,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 12),
           ],
@@ -753,8 +961,34 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
             label: 'Submit for approval',
           ),
         ] else if (_order.notes.isNotEmpty) ...[
-          const SectionHeading('Notes'),
-          NeomorphicPanel(palette: palette, child: Text(_order.notes)),
+          const SizedBox(height: 14),
+          NeomorphicPanel(
+            palette: palette,
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'NOTES',
+                  style: TextStyle(
+                    color: palette.muted,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.7,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  _order.notes,
+                  style: TextStyle(
+                    color: palette.ink,
+                    fontSize: 13.5,
+                    height: 1.45,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
       ],
     );
@@ -859,16 +1093,23 @@ class _WorkOrderSummary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
+    final dark = palette.dark;
+    final innerBg = dark
+        ? Colors.white.withValues(alpha: 0.06)
+        : Colors.white.withValues(alpha: 0.56);
+    final innerBorder = dark
+        ? Colors.white.withValues(alpha: 0.1)
+        : Colors.white.withValues(alpha: 0.85);
+
     return NeomorphicPanel(
       palette: palette,
       prominent: true,
       padding: const EdgeInsets.all(18),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // Icon + Status pill
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               NeomorphicIconTile(
                 order.requiresPatrolRoute
@@ -881,31 +1122,83 @@ class _WorkOrderSummary extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
+
+          // Task title
           Text(
             order.title,
-            style: text.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 12),
-          _metadata(
-            Icons.calendar_today_outlined,
-            '${dateLabel(order.starts)} · ${assignedWorkTime(order)}',
-          ),
-          if (showLocations)
-            for (final location in order.locations) ...[
-              const SizedBox(height: 7),
-              _metadata(Icons.place_outlined, location),
-            ],
-          if (order.instructions.trim().isNotEmpty) ...[
-            Divider(height: 24, color: palette.muted.withValues(alpha: .25)),
-            Text(
-              'Instructions',
-              style: text.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+            style: TextStyle(
+              color: palette.ink,
+              fontSize: 21,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.3,
+              height: 1.2,
             ),
-            const SizedBox(height: 5),
-            Text(
-              order.instructions,
-              style: text.bodyMedium?.copyWith(height: 1.45),
+          ),
+          const SizedBox(height: 14),
+
+          // Frosted schedule + location info block
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: innerBg,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: innerBorder),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _metadata(
+                  Icons.calendar_today_rounded,
+                  '${dateLabel(order.starts)} · ${assignedWorkTime(order)}',
+                  emphasize: true,
+                ),
+                if (showLocations)
+                  for (final location in order.locations) ...[
+                    const SizedBox(height: 9),
+                    _metadata(Icons.place_outlined, location),
+                  ],
+              ],
+            ),
+          ),
+
+          if (order.instructions.trim().isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Icon(
+                  Icons.info_outline_rounded,
+                  size: 14.5,
+                  color: palette.link,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  'INSTRUCTIONS',
+                  style: TextStyle(
+                    color: palette.muted,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.7,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 7),
+            Container(
+              padding: const EdgeInsets.all(13),
+              decoration: BoxDecoration(
+                color: innerBg,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: innerBorder),
+              ),
+              child: Text(
+                order.instructions,
+                style: TextStyle(
+                  color: palette.ink.withValues(alpha: 0.9),
+                  fontSize: 13.5,
+                  height: 1.5,
+                ),
+              ),
             ),
           ],
         ],
@@ -913,16 +1206,36 @@ class _WorkOrderSummary extends StatelessWidget {
     );
   }
 
-  Widget _metadata(IconData icon, String label) => Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Icon(icon, size: 17, color: palette.link),
-      const SizedBox(width: 8),
-      Expanded(
-        child: Text(label, style: TextStyle(color: palette.muted)),
-      ),
-    ],
-  );
+  Widget _metadata(IconData icon, String label, {bool emphasize = false}) =>
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 26,
+            height: 26,
+            decoration: BoxDecoration(
+              color: palette.link.withValues(alpha: palette.dark ? 0.2 : 0.12),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(icon, size: 14.5, color: palette.link),
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Text(
+                label,
+                style: TextStyle(
+                  color: emphasize ? palette.ink : palette.muted,
+                  fontSize: 13,
+                  fontWeight: emphasize ? FontWeight.w700 : FontWeight.w600,
+                  height: 1.35,
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
 }
 
 class _WorkOrderChecklist extends StatelessWidget {
@@ -946,66 +1259,131 @@ class _WorkOrderChecklist extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final dark = palette.dark;
     final total = order.checklist.length;
     final completed = order.checklist.indexed
         .where((entry) => order.isChecklistItemComplete(entry.$1))
         .length;
+    final allDone = total > 0 && completed == total;
     final progress = '$completed/$total completed';
+    final emerald = dark ? const Color(0xFF34D399) : const Color(0xFF059669);
+    final progressColor = allDone ? emerald : palette.link;
     final attachments = <int?, List<(int, AssignedWorkEvidence)>>{};
     for (final (position, evidence) in order.evidence.indexed) {
       final index = evidence.checklistIndex;
       final group = index != null && index >= 0 && index < total ? index : null;
       (attachments[group] ??= []).add((position + 1, evidence));
     }
+
     return NeomorphicPanel(
       palette: palette,
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            'Checklist',
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w800,
-            ),
+          // Header row
+          Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: progressColor.withValues(alpha: dark ? 0.2 : 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  allDone
+                      ? Icons.task_alt_rounded
+                      : Icons.checklist_rounded,
+                  size: 20,
+                  color: progressColor,
+                ),
+              ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Checklist',
+                      style: TextStyle(
+                        color: palette.ink,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.2,
+                      ),
+                    ),
+                    if (total > 0)
+                      Text(
+                        'Progress',
+                        style: TextStyle(
+                          color: palette.muted,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (total > 0)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4.5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: progressColor.withValues(alpha: dark ? 0.2 : 0.12),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    progress,
+                    style: TextStyle(
+                      color: progressColor,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+            ],
           ),
           if (total > 0) ...[
-            const SizedBox(height: 8),
-            Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              spacing: 12,
-              children: [
-                Text('Progress', style: TextStyle(color: palette.muted)),
-                Text(
-                  progress,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-              ],
-            ),
-            const SizedBox(height: 7),
-            LinearProgressIndicator(
-              value: completed / total,
-              semanticsLabel: 'Checklist progress',
-              minHeight: 6,
-              borderRadius: BorderRadius.circular(8),
-              backgroundColor: palette.muted.withValues(alpha: .26),
-              color: palette.link,
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: LinearProgressIndicator(
+                value: completed / total,
+                semanticsLabel: 'Checklist progress',
+                minHeight: 7,
+                backgroundColor: dark
+                    ? Colors.white.withValues(alpha: 0.12)
+                    : const Color(0xFFCBD9F5),
+                color: progressColor,
+              ),
             ),
             const SizedBox(height: 14),
             for (final (index, item) in order.checklist.indexed) ...[
-              if (index > 0) const SizedBox(height: 7),
+              if (index > 0) const SizedBox(height: 9),
               _item(context, index, item, attachments[index] ?? const []),
             ],
           ],
           if (attachments.containsKey(null) || (total == 0 && showCapture)) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 12),
             Row(
               children: [
-                const Expanded(child: Text('Task attachments')),
+                Expanded(
+                  child: Text(
+                    'Task attachments',
+                    style: TextStyle(
+                      color: palette.ink,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
                 if (total == 0 && showCapture) ..._captureButtons(null),
               ],
             ),
+            const SizedBox(height: 6),
             for (final (number, evidence)
                 in attachments[null] ?? const <(int, AssignedWorkEvidence)>[])
               evidenceTile(evidence, number),
@@ -1015,22 +1393,42 @@ class _WorkOrderChecklist extends StatelessWidget {
     );
   }
 
-  List<Widget> _captureButtons(int? index) => [
-    for (final (video, label, icon) in [
-      (false, 'Take photo', Icons.photo_camera_outlined),
-      (true, 'Record video', Icons.videocam_outlined),
-    ])
-      IconButton(
-        tooltip: index == null
-            ? label
-            : '$label for checklist item ${index + 1}',
-        icon: Icon(icon),
-        color: palette.link,
-        onPressed: onCapture == null
-            ? null
-            : () => onCapture!(index, video: video),
-      ),
-  ];
+  List<Widget> _captureButtons(int? index) {
+    final dark = palette.dark;
+    final enabled = onCapture != null;
+    final bg = enabled
+        ? palette.link.withValues(alpha: dark ? 0.2 : 0.12)
+        : (dark
+              ? Colors.white.withValues(alpha: 0.05)
+              : Colors.white.withValues(alpha: 0.45));
+    return [
+      for (final (video, label, icon) in [
+        (false, 'Take photo', Icons.photo_camera_outlined),
+        (true, 'Record video', Icons.videocam_outlined),
+      ])
+        Padding(
+          padding: const EdgeInsets.only(right: 6),
+          child: Material(
+            color: bg,
+            borderRadius: BorderRadius.circular(10),
+            child: IconButton(
+              tooltip: index == null
+                  ? label
+                  : '$label for checklist item ${index + 1}',
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+              padding: EdgeInsets.zero,
+              icon: Icon(icon, size: 18),
+              color: palette.link,
+              disabledColor: palette.muted.withValues(alpha: 0.48),
+              onPressed: onCapture == null
+                  ? null
+                  : () => onCapture!(index, video: video),
+            ),
+          ),
+        ),
+    ];
+  }
 
   Widget _item(
     BuildContext context,
@@ -1038,14 +1436,28 @@ class _WorkOrderChecklist extends StatelessWidget {
     String item,
     List<(int, AssignedWorkEvidence)> attachments,
   ) {
+    final dark = palette.dark;
     final checked = order.isChecklistItemComplete(index);
+    final hasError = missingEvidence.contains(index);
+    final emerald = dark ? const Color(0xFF34D399) : const Color(0xFF059669);
+    final innerBg = checked
+        ? emerald.withValues(alpha: dark ? 0.14 : 0.08)
+        : (dark
+              ? Colors.white.withValues(alpha: 0.06)
+              : Colors.white.withValues(alpha: 0.56));
+    final innerBorder = hasError
+        ? const Color(0xFFEF4444).withValues(alpha: 0.6)
+        : checked
+        ? emerald.withValues(alpha: dark ? 0.38 : 0.28)
+        : (dark
+              ? Colors.white.withValues(alpha: 0.1)
+              : Colors.white.withValues(alpha: 0.85));
+
     return Material(
-      color: checked
-          ? Theme.of(context).colorScheme.secondaryContainer
-          : Colors.transparent,
+      color: innerBg,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: palette.muted.withValues(alpha: .35)),
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: innerBorder),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -1054,14 +1466,26 @@ class _WorkOrderChecklist extends StatelessWidget {
             children: [
               Expanded(
                 child: CheckboxListTile(
-                  contentPadding: const EdgeInsets.only(left: 2, right: 10),
+                  contentPadding: const EdgeInsets.only(
+                    left: 4,
+                    right: 6,
+                    top: 2,
+                    bottom: 2,
+                  ),
                   controlAffinity: ListTileControlAffinity.leading,
                   dense: true,
-                  activeColor: WorkerColors.blue,
+                  activeColor: emerald,
                   checkColor: Colors.white,
+                  checkboxShape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(5),
+                  ),
                   title: Text(
                     item,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      height: 1.35,
+                      decoration: checked ? TextDecoration.lineThrough : null,
                       color: checked ? palette.muted : palette.ink,
                     ),
                   ),
@@ -1074,18 +1498,34 @@ class _WorkOrderChecklist extends StatelessWidget {
               if (showCapture) ..._captureButtons(index),
             ],
           ),
-          if (missingEvidence.contains(index))
+          if (hasError)
             Align(
               alignment: AlignmentDirectional.centerStart,
               child: Padding(
-                padding: const EdgeInsetsDirectional.fromSTEB(12, 0, 12, 9),
+                padding: const EdgeInsetsDirectional.fromSTEB(12, 0, 12, 10),
                 child: Semantics(
                   liveRegion: true,
-                  child: Text(
-                    'Please provide the evidence.',
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.error_outline_rounded,
+                        size: 15,
+                        color: Color(0xFFEF4444),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Please provide the evidence.',
+                          style: TextStyle(
+                            color: dark
+                                ? const Color(0xFFFCA5A5)
+                                : const Color(0xFFB91C1C),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),

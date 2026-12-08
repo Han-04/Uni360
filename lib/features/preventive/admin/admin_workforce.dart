@@ -790,28 +790,24 @@ class _WorkerProfileState extends State<_WorkerProfile> {
     }
   }
 
+  String get workerName =>
+      (widget.worker['full_name'] ?? 'this worker').toString();
+
   Future<void> addSkill() async {
-    final saved = await adminForm(
-      context,
-      'Add skill',
-      {},
-      (values, _) => [
-        adminText(values, 'name', 'Skill name', required: true, max: 120),
-      ],
-      (values) async {
-        await data.client.rpc(
-          'add_worker_skill',
-          params: {
-            'target_worker': workerId,
-            'name': fieldText(values, 'name'),
-          },
-        );
-      },
-      action: 'Add skill',
-      dialogTheme: adminCatalogDialogTheme(context),
-      useCommandButton: true,
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _AddSkillDialog(
+        workerName: workerName,
+        onSave: (name) async {
+          await data.client.rpc(
+            'add_worker_skill',
+            params: {'target_worker': workerId, 'name': name},
+          );
+        },
+      ),
     );
-    if (saved && mounted) {
+    if (saved == true && mounted) {
       reload();
       adminMessage(context, 'Skill added.');
     }
@@ -831,101 +827,67 @@ class _WorkerProfileState extends State<_WorkerProfile> {
   Future<void> editCertificate([AdminRow? row]) async {
     final id = (row?['certification_id'] as String?) ?? _uuid.v4();
     final oldPath = row?['document_path'] as String?;
-    final saved = await adminForm(
-      context,
-      row == null ? 'Add certification' : 'Edit certification',
-      row ?? {},
-      (values, refresh) => [
-        adminText(
-          values,
-          'certification_name',
-          'Certification name',
-          required: true,
-          max: 160,
-        ),
-        adminText(values, 'certification_no', 'Certificate ID', max: 120),
-        AdminCommandButton(
-          expand: true,
-          onPressed: () async {
-            try {
-              final file = await openFile(
-                acceptedTypeGroups: [
-                  XTypeGroup(
-                    label: 'Certificate files',
-                    extensions: _mime.keys.toList(),
-                    mimeTypes: _mime.values.toSet().toList(),
-                  ),
-                ],
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _CertificationDialog(
+        workerName: workerName,
+        isEditing: row != null,
+        initialName: (row?['certification_name'] ?? '').toString(),
+        initialNo: (row?['certification_no'] ?? '').toString(),
+        hasExistingDocument: oldPath != null,
+        allowedExtensions: _mime.keys.toList(),
+        allowedMimeTypes: _mime.values.toSet().toList(),
+        onSave: (certName, certNo, file) async {
+          String? path = oldPath;
+          if (file != null) {
+            final ext = file.name.split('.').last.toLowerCase();
+            final type = _mime[ext];
+            final size = await file.length();
+            if (type == null || size == 0 || size > 10485760) {
+              throw const FormatException(
+                'Choose a JPG, PNG, WebP or PDF file up to 10 MB.',
               );
-              if (file != null) {
-                values['file'] = file;
-                values.remove('file_error');
-                refresh();
-              }
-            } catch (_) {
-              values['file_error'] = 'Could not open the file picker.';
-              refresh();
             }
-          },
-          icon: Icons.upload_file,
-          label: values['file'] is XFile
-              ? (values['file'] as XFile).name
-              : oldPath == null
-              ? 'Upload certificate'
-              : 'Replace document',
-        ),
-        const Text('JPG, PNG, WebP or PDF, up to 10 MB.'),
-        if (values['file_error'] case final String error) Text(error),
-      ],
-      (values) async {
-        String? path = oldPath;
-        if (values['file'] case final XFile file) {
-          final ext = file.name.split('.').last.toLowerCase();
-          final type = _mime[ext];
-          final size = await file.length();
-          if (type == null || size == 0 || size > 10485760) {
-            throw const FormatException(
-              'Choose a JPG, PNG, WebP or PDF file up to 10 MB.',
+            path =
+                '$workerId/$id/${_uuid.v4()}.${ext == "jpeg" ? "jpg" : ext}';
+            await documents.uploadBinary(
+              path,
+              await file.readAsBytes(),
+              fileOptions: FileOptions(contentType: type, cacheControl: '0'),
             );
           }
-          path = '$workerId/$id/${_uuid.v4()}.${ext == "jpeg" ? "jpg" : ext}';
-          await documents.uploadBinary(
-            path,
-            await file.readAsBytes(),
-            fileOptions: FileOptions(contentType: type, cacheControl: '0'),
-          );
-        }
-        final payload = {
-          'certification_name': fieldText(values, 'certification_name'),
-          'certification_no': optionalField(values, 'certification_no'),
-          'document_path': path,
-        };
-        final table = data.table('worker_certification');
-        try {
-          await data.write(
-            row == null
-                ? table.insert({
-                    ...payload,
-                    'worker_id': workerId,
-                    'certification_id': id,
-                  })
-                : table
-                      .update(payload)
-                      .eq('worker_id', workerId)
-                      .eq('certification_id', id),
-            'certification_id',
-          );
-        } on PostgrestException {
-          if (path != null && path != oldPath) await removeDocument(path);
-          rethrow;
-        }
-        if (oldPath != null && oldPath != path) await removeDocument(oldPath);
-      },
-      action: row == null ? 'Add certification' : 'Save changes',
-      dialogTheme: adminCatalogDialogTheme(context),
-      useCommandButton: true,
+          final payload = {
+            'certification_name': certName,
+            'certification_no': certNo.isEmpty ? null : certNo,
+            'document_path': path,
+          };
+          final table = data.table('worker_certification');
+          try {
+            await data.write(
+              row == null
+                  ? table.insert({
+                      ...payload,
+                      'worker_id': workerId,
+                      'certification_id': id,
+                    })
+                  : table
+                        .update(payload)
+                        .eq('worker_id', workerId)
+                        .eq('certification_id', id),
+              'certification_id',
+            );
+          } on PostgrestException {
+            if (path != null && path != oldPath) await removeDocument(path);
+            rethrow;
+          }
+          if (oldPath != null && oldPath != path) {
+            await removeDocument(oldPath);
+          }
+        },
+      ),
     );
-    if (saved && mounted) {
+    if (saved == true && mounted) {
       reload();
       adminMessage(context, 'Certification saved.');
     }
@@ -941,55 +903,327 @@ class _WorkerProfileState extends State<_WorkerProfile> {
 
   void viewCertificate(AdminRow row) {
     final path = row['document_path'] as String;
+    final certName = (row['certification_name'] ?? 'Certificate').toString();
+    final certNo = (row['certification_no'] ?? '').toString().trim();
+    final isPdf = path.toLowerCase().endsWith('.pdf');
+    final ext = path.split('.').last.toUpperCase();
     Future<String> getUrl() => documents.createSignedUrl(path, 300);
     var future = getUrl();
+
     showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(row['certification_name'] as String),
-        content: SizedBox(
-          width: 520,
-          child: StatefulBuilder(
-            builder: (context, render) => AdminLoad(
-              future,
-              (url) => Column(
+      builder: (dialogContext) => Dialog(
+        backgroundColor: ModernAdminPalette.surface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: StatefulBuilder(
+              builder: (context, render) => Column(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (!path.toLowerCase().endsWith('.pdf'))
-                    Flexible(
-                      child: Image.network(
-                        url,
-                        fit: BoxFit.contain,
-                        errorBuilder: (_, _, _) =>
-                            const Text('Could not preview this certificate.'),
+                  // Header
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: ModernAdminPalette.emeraldSoft,
+                          borderRadius: BorderRadius.circular(13),
+                          border: Border.all(
+                            color: ModernAdminPalette.emeraldBorder,
+                          ),
+                        ),
+                        child: Icon(
+                          isPdf
+                              ? Icons.picture_as_pdf_rounded
+                              : Icons.verified_outlined,
+                          color: ModernAdminPalette.emeraldDark,
+                          size: 22,
+                        ),
                       ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              certName,
+                              style: const TextStyle(
+                                fontSize: 19,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.3,
+                                color: ModernAdminPalette.ink,
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(
+                                  workerName,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: ModernAdminPalette.inkMuted,
+                                  ),
+                                ),
+                                if (certNo.isNotEmpty)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 2.5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: ModernAdminPalette.canvas,
+                                      borderRadius: BorderRadius.circular(7),
+                                      border: Border.all(
+                                        color: ModernAdminPalette.border,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      'ID: $certNo',
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: ModernAdminPalette.inkSecondary,
+                                      ),
+                                    ),
+                                  ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 2.5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: ModernAdminPalette.indigoSoft,
+                                    borderRadius: BorderRadius.circular(7),
+                                    border: Border.all(
+                                      color: ModernAdminPalette.indigoBorder,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    ext,
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                      color: ModernAdminPalette.indigoDark,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Close',
+                        onPressed: () => Navigator.pop(dialogContext),
+                        icon: const Icon(
+                          Icons.close_rounded,
+                          size: 20,
+                          color: ModernAdminPalette.inkMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+
+                  // Preview content & footer actions
+                  AdminLoad(
+                    future,
+                    (url) => Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (isPdf)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 24,
+                              vertical: 34,
+                            ),
+                            decoration: BoxDecoration(
+                              color: ModernAdminPalette.canvas,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: ModernAdminPalette.border,
+                              ),
+                            ),
+                            child: Column(
+                              children: [
+                                Container(
+                                  width: 56,
+                                  height: 56,
+                                  decoration: BoxDecoration(
+                                    color: ModernAdminPalette.indigoSoft,
+                                    borderRadius: BorderRadius.circular(16),
+                                    border: Border.all(
+                                      color: ModernAdminPalette.indigoBorder,
+                                    ),
+                                  ),
+                                  child: const Icon(
+                                    Icons.picture_as_pdf_rounded,
+                                    size: 28,
+                                    color: ModernAdminPalette.indigo,
+                                  ),
+                                ),
+                                const SizedBox(height: 14),
+                                const Text(
+                                  'PDF document ready',
+                                  style: TextStyle(
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: ModernAdminPalette.ink,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                const Text(
+                                  'Open this certificate in a new browser tab to inspect or download it.',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: ModernAdminPalette.inkMuted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          )
+                        else
+                          Container(
+                            constraints: const BoxConstraints(maxHeight: 420),
+                            decoration: BoxDecoration(
+                              color: ModernAdminPalette.canvas,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: ModernAdminPalette.border,
+                              ),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: InteractiveViewer(
+                              minScale: 0.8,
+                              maxScale: 4,
+                              child: Image.network(
+                                url,
+                                fit: BoxFit.contain,
+                                loadingBuilder: (context, child, progress) {
+                                  if (progress == null) return child;
+                                  return const SizedBox(
+                                    height: 240,
+                                    child: Center(
+                                      child: CircularProgressIndicator(
+                                        color: ModernAdminPalette.indigo,
+                                      ),
+                                    ),
+                                  );
+                                },
+                                errorBuilder: (_, _, _) => const Padding(
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: 20,
+                                    vertical: 40,
+                                  ),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.broken_image_outlined,
+                                        size: 32,
+                                        color: ModernAdminPalette.inkFaint,
+                                      ),
+                                      SizedBox(height: 10),
+                                      Text(
+                                        'Could not preview this certificate.',
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: ModernAdminPalette.inkMuted,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        const SizedBox(height: 20),
+
+                        // Footer actions
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor:
+                                    ModernAdminPalette.inkSecondary,
+                                side: const BorderSide(
+                                  color: ModernAdminPalette.border,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 12,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                textStyle: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              onPressed: () => Navigator.pop(dialogContext),
+                              child: const Text('Close'),
+                            ),
+                            const SizedBox(width: 10),
+                            Link(
+                              uri: Uri.parse(url),
+                              target: LinkTarget.blank,
+                              builder: (context, open) => FilledButton.icon(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: ModernAdminPalette.indigo,
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 18,
+                                    vertical: 12,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  textStyle: const TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                onPressed: open,
+                                icon: const Icon(
+                                  Icons.open_in_new_rounded,
+                                  size: 17,
+                                ),
+                                label: const Text('Open document'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
-                  Link(
-                    uri: Uri.parse(url),
-                    target: LinkTarget.blank,
-                    builder: (context, open) => TextButton.icon(
-                      onPressed: open,
-                      icon: const Icon(Icons.open_in_new),
-                      label: const Text('Open document'),
-                    ),
+                    retry: () {
+                      final next = getUrl();
+                      render(() {
+                        future = next;
+                      });
+                    },
                   ),
                 ],
               ),
-              retry: () {
-                final next = getUrl();
-                render(() {
-                  future = next;
-                });
-              },
             ),
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
-          ),
-        ],
       ),
     );
   }
@@ -1609,4 +1843,804 @@ class _WfHeader extends StatelessWidget {
       color: ModernAdminPalette.inkMuted,
     ),
   );
+}
+
+InputDecoration _wfDialogInputDecoration(String hintText) => InputDecoration(
+  hintText: hintText,
+  hintStyle: const TextStyle(
+    color: ModernAdminPalette.inkFaint,
+    fontSize: 13.5,
+  ),
+  filled: true,
+  fillColor: ModernAdminPalette.canvas,
+  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+  counterText: '',
+  border: OutlineInputBorder(
+    borderRadius: BorderRadius.circular(12),
+    borderSide: const BorderSide(color: ModernAdminPalette.border),
+  ),
+  enabledBorder: OutlineInputBorder(
+    borderRadius: BorderRadius.circular(12),
+    borderSide: const BorderSide(color: ModernAdminPalette.border),
+  ),
+  focusedBorder: OutlineInputBorder(
+    borderRadius: BorderRadius.circular(12),
+    borderSide: const BorderSide(color: ModernAdminPalette.indigo, width: 1.6),
+  ),
+  errorBorder: OutlineInputBorder(
+    borderRadius: BorderRadius.circular(12),
+    borderSide: const BorderSide(color: ModernAdminPalette.rose),
+  ),
+  focusedErrorBorder: OutlineInputBorder(
+    borderRadius: BorderRadius.circular(12),
+    borderSide: const BorderSide(color: ModernAdminPalette.rose, width: 1.6),
+  ),
+);
+
+Widget _wfDialogErrorBanner(String message) => Container(
+  padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+  decoration: BoxDecoration(
+    color: ModernAdminPalette.roseSoft,
+    borderRadius: BorderRadius.circular(12),
+    border: Border.all(color: ModernAdminPalette.roseBorder),
+  ),
+  child: Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      const Icon(
+        Icons.error_outline_rounded,
+        size: 18,
+        color: ModernAdminPalette.roseDark,
+      ),
+      const SizedBox(width: 9),
+      Expanded(
+        child: Text(
+          message,
+          style: const TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            color: ModernAdminPalette.roseDark,
+            height: 1.35,
+          ),
+        ),
+      ),
+    ],
+  ),
+);
+
+class _AddSkillDialog extends StatefulWidget {
+  const _AddSkillDialog({required this.workerName, required this.onSave});
+
+  final String workerName;
+  final Future<void> Function(String name) onSave;
+
+  @override
+  State<_AddSkillDialog> createState() => _AddSkillDialogState();
+}
+
+class _AddSkillDialogState extends State<_AddSkillDialog> {
+  final _form = GlobalKey<FormState>();
+  final _name = TextEditingController();
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_saving || !_form.currentState!.validate()) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.onSave(_name.text.trim());
+      if (mounted) Navigator.pop(context, true);
+    } on PostgrestException catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = error.message.isNotEmpty
+              ? error.message
+              : 'Could not add skill. Try again.';
+        });
+      }
+    } on FormatException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'Could not add skill. Try again.');
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Dialog(
+    backgroundColor: ModernAdminPalette.surface,
+    surfaceTintColor: Colors.transparent,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+    insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 460),
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Form(
+          key: _form,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Header
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: ModernAdminPalette.indigoSoft,
+                      borderRadius: BorderRadius.circular(13),
+                      border: Border.all(
+                        color: ModernAdminPalette.indigoBorder,
+                      ),
+                    ),
+                    child: const Icon(
+                      Icons.workspace_premium_outlined,
+                      color: ModernAdminPalette.indigo,
+                      size: 22,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Add skill',
+                          style: TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.3,
+                            color: ModernAdminPalette.ink,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          'Add a verified skill to ${widget.workerName}.',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: ModernAdminPalette.inkMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Close',
+                    onPressed: _saving
+                        ? null
+                        : () => Navigator.pop(context, false),
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      size: 20,
+                      color: ModernAdminPalette.inkMuted,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+
+              const _WfHeader('SKILL NAME *'),
+              const SizedBox(height: 8),
+              TextFormField(
+                controller: _name,
+                enabled: !_saving,
+                autofocus: true,
+                maxLength: 120,
+                textInputAction: TextInputAction.done,
+                onFieldSubmitted: (_) => _submit(),
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: ModernAdminPalette.ink,
+                ),
+                decoration: _wfDialogInputDecoration(
+                  'e.g. Deep Sanitization, Lift Inspection, First Aid',
+                ),
+                validator: (value) => (value?.trim().isEmpty ?? true)
+                    ? 'Enter a skill name.'
+                    : null,
+              ),
+
+              if (_error case final error?) ...[
+                const SizedBox(height: 14),
+                _wfDialogErrorBanner(error),
+              ],
+              const SizedBox(height: 22),
+
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: ModernAdminPalette.inkSecondary,
+                      side: const BorderSide(color: ModernAdminPalette.border),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 12,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      textStyle: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    onPressed: _saving
+                        ? null
+                        : () => Navigator.pop(context, false),
+                    child: const Text('Cancel'),
+                  ),
+                  const SizedBox(width: 10),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: ModernAdminPalette.indigo,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 12,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      textStyle: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    onPressed: _saving ? null : _submit,
+                    icon: _saving
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.add_rounded, size: 18),
+                    label: Text(_saving ? 'Adding…' : 'Add skill'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _CertificationDialog extends StatefulWidget {
+  const _CertificationDialog({
+    required this.workerName,
+    required this.isEditing,
+    required this.initialName,
+    required this.initialNo,
+    required this.hasExistingDocument,
+    required this.allowedExtensions,
+    required this.allowedMimeTypes,
+    required this.onSave,
+  });
+
+  final String workerName;
+  final bool isEditing;
+  final String initialName;
+  final String initialNo;
+  final bool hasExistingDocument;
+  final List<String> allowedExtensions;
+  final List<String> allowedMimeTypes;
+  final Future<void> Function(String name, String certNo, XFile? file) onSave;
+
+  @override
+  State<_CertificationDialog> createState() => _CertificationDialogState();
+}
+
+class _CertificationDialogState extends State<_CertificationDialog> {
+  final _form = GlobalKey<FormState>();
+  late final _name = TextEditingController(text: widget.initialName);
+  late final _certNo = TextEditingController(text: widget.initialNo);
+  XFile? _file;
+  int? _fileSize;
+  bool _picking = false;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _certNo.dispose();
+    super.dispose();
+  }
+
+  String _formatSize(int bytes) {
+    if (bytes >= 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    return '${(bytes / 1024).ceil()} KB';
+  }
+
+  Future<void> _pickFile() async {
+    setState(() {
+      _picking = true;
+      _error = null;
+    });
+    try {
+      final file = await openFile(
+        acceptedTypeGroups: [
+          XTypeGroup(
+            label: 'Certificate files',
+            extensions: widget.allowedExtensions,
+            mimeTypes: widget.allowedMimeTypes,
+          ),
+        ],
+      );
+      if (file != null && mounted) {
+        final size = await file.length();
+        if (mounted) {
+          setState(() {
+            _file = file;
+            _fileSize = size;
+          });
+        }
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'Could not open the file picker.');
+      }
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
+  Future<void> _submit() async {
+    if (_saving || _picking || !_form.currentState!.validate()) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.onSave(_name.text.trim(), _certNo.text.trim(), _file);
+      if (mounted) Navigator.pop(context, true);
+    } on FormatException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } on PostgrestException catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = error.message.isNotEmpty
+              ? error.message
+              : 'Could not save certification. Try again.';
+        });
+      }
+    } on StorageException catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = error.message.isNotEmpty
+              ? error.message
+              : 'Could not upload certificate document.';
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'Could not save certification. Try again.');
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final title = widget.isEditing ? 'Edit certification' : 'Add certification';
+    final submitLabel = widget.isEditing ? 'Save changes' : 'Add certification';
+
+    return Dialog(
+      backgroundColor: ModernAdminPalette.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 500),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Form(
+            key: _form,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Header
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: ModernAdminPalette.emeraldSoft,
+                        borderRadius: BorderRadius.circular(13),
+                        border: Border.all(
+                          color: ModernAdminPalette.emeraldBorder,
+                        ),
+                      ),
+                      child: const Icon(
+                        Icons.verified_outlined,
+                        color: ModernAdminPalette.emeraldDark,
+                        size: 22,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            style: const TextStyle(
+                              fontSize: 19,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.3,
+                              color: ModernAdminPalette.ink,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            'Record certification details and supporting proof for ${widget.workerName}.',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: ModernAdminPalette.inkMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Close',
+                      onPressed: _saving
+                          ? null
+                          : () => Navigator.pop(context, false),
+                      icon: const Icon(
+                        Icons.close_rounded,
+                        size: 20,
+                        color: ModernAdminPalette.inkMuted,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 20),
+
+                // Certification name
+                const _WfHeader('CERTIFICATION NAME *'),
+                const SizedBox(height: 8),
+                TextFormField(
+                  controller: _name,
+                  enabled: !_saving,
+                  autofocus: !widget.isEditing,
+                  maxLength: 160,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: ModernAdminPalette.ink,
+                  ),
+                  decoration: _wfDialogInputDecoration(
+                    'e.g. CIDB Green Card, Safety & Health Officer',
+                  ),
+                  validator: (value) => (value?.trim().isEmpty ?? true)
+                      ? 'Enter a certification name.'
+                      : null,
+                ),
+                const SizedBox(height: 16),
+
+                // Certificate ID
+                const _WfHeader('CERTIFICATE ID (OPTIONAL)'),
+                const SizedBox(height: 8),
+                TextFormField(
+                  controller: _certNo,
+                  enabled: !_saving,
+                  maxLength: 120,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: ModernAdminPalette.ink,
+                  ),
+                  decoration: _wfDialogInputDecoration(
+                    'e.g. CERT-2026-00418',
+                  ),
+                ),
+                const SizedBox(height: 16),
+
+                // Supporting document upload
+                const _WfHeader('CERTIFICATE DOCUMENT (OPTIONAL)'),
+                const SizedBox(height: 8),
+                if (_file case final file?)
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(13, 11, 8, 11),
+                    decoration: BoxDecoration(
+                      color: ModernAdminPalette.indigoSoft.withValues(
+                        alpha: 0.55,
+                      ),
+                      borderRadius: BorderRadius.circular(13),
+                      border: Border.all(
+                        color: ModernAdminPalette.indigoBorder,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            color: ModernAdminPalette.surface,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: ModernAdminPalette.indigoBorder,
+                            ),
+                          ),
+                          child: Icon(
+                            file.name.toLowerCase().endsWith('.pdf')
+                                ? Icons.picture_as_pdf_rounded
+                                : Icons.image_outlined,
+                            size: 20,
+                            color: ModernAdminPalette.indigo,
+                          ),
+                        ),
+                        const SizedBox(width: 11),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                file.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: ModernAdminPalette.ink,
+                                ),
+                              ),
+                              if (_fileSize case final size?) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  _formatSize(size),
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: ModernAdminPalette.inkMuted,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: _saving || _picking ? null : _pickFile,
+                          child: const Text(
+                            'Change',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Remove selected file',
+                          onPressed: _saving || _picking
+                              ? null
+                              : () => setState(() {
+                                  _file = null;
+                                  _fileSize = null;
+                                }),
+                          icon: const Icon(
+                            Icons.close_rounded,
+                            size: 18,
+                            color: ModernAdminPalette.inkMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else ...[
+                  if (widget.hasExistingDocument) ...[
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 9,
+                      ),
+                      decoration: BoxDecoration(
+                        color: ModernAdminPalette.emeraldSoft,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: ModernAdminPalette.emeraldBorder,
+                        ),
+                      ),
+                      child: const Row(
+                        children: [
+                          Icon(
+                            Icons.check_circle_outline_rounded,
+                            size: 16,
+                            color: ModernAdminPalette.emeraldDark,
+                          ),
+                          SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'A certificate document is already attached. Upload a new file below to replace it.',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: ModernAdminPalette.emeraldDark,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  Material(
+                    color: ModernAdminPalette.canvas,
+                    borderRadius: BorderRadius.circular(14),
+                    child: InkWell(
+                      onTap: _saving || _picking ? null : _pickFile,
+                      borderRadius: BorderRadius.circular(14),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 16,
+                        ),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: ModernAdminPalette.indigoBorder,
+                            width: 1.2,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 40,
+                              height: 40,
+                              decoration: const BoxDecoration(
+                                color: ModernAdminPalette.indigoSoft,
+                                shape: BoxShape.circle,
+                              ),
+                              child: _picking
+                                  ? const Padding(
+                                      padding: EdgeInsets.all(10),
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2.2,
+                                        color: ModernAdminPalette.indigo,
+                                      ),
+                                    )
+                                  : const Icon(
+                                      Icons.upload_file_rounded,
+                                      size: 20,
+                                      color: ModernAdminPalette.indigo,
+                                    ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    widget.hasExistingDocument
+                                        ? 'Replace document'
+                                        : 'Upload certificate',
+                                    style: const TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                      color: ModernAdminPalette.indigoDark,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  const Text(
+                                    'JPG, PNG, WebP or PDF · Up to 10 MB',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: ModernAdminPalette.inkMuted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const Icon(
+                              Icons.chevron_right_rounded,
+                              color: ModernAdminPalette.indigo,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+
+                if (_error case final error?) ...[
+                  const SizedBox(height: 14),
+                  _wfDialogErrorBanner(error),
+                ],
+                const SizedBox(height: 22),
+
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: ModernAdminPalette.inkSecondary,
+                        side: const BorderSide(
+                          color: ModernAdminPalette.border,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        textStyle: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      onPressed: _saving
+                          ? null
+                          : () => Navigator.pop(context, false),
+                      child: const Text('Cancel'),
+                    ),
+                    const SizedBox(width: 10),
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: ModernAdminPalette.indigo,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 12,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        textStyle: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      onPressed: _saving || _picking ? null : _submit,
+                      icon: _saving
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : Icon(
+                              widget.isEditing
+                                  ? Icons.check_rounded
+                                  : Icons.add_rounded,
+                              size: 18,
+                            ),
+                      label: Text(_saving ? 'Saving…' : submitLabel),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 
 import '../widgets/curved_back_button.dart';
@@ -65,6 +67,91 @@ class NeomorphicPalette {
       );
 }
 
+class NeomorphicGlassHeaderBackground extends StatelessWidget {
+  const NeomorphicGlassHeaderBackground({super.key, required this.palette});
+
+  final NeomorphicPalette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = palette.dark;
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: dark
+                  ? [
+                      const Color(0xFF1F2F4D).withValues(alpha: 0.72),
+                      const Color(0xFF142139).withValues(alpha: 0.56),
+                    ]
+                  : [
+                      Colors.white.withValues(alpha: 0.68),
+                      const Color(0xFFE6EEFC).withValues(alpha: 0.44),
+                    ],
+            ),
+            border: Border(
+              bottom: BorderSide(
+                color: dark
+                    ? Colors.white.withValues(alpha: 0.12)
+                    : Colors.white.withValues(alpha: 0.8),
+                width: 1,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class NeomorphicGlassIconSlot extends StatelessWidget {
+  const NeomorphicGlassIconSlot({
+    super.key,
+    required this.palette,
+    required this.child,
+  });
+
+  final NeomorphicPalette palette;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = palette.dark;
+    return Center(
+      child: Container(
+        width: 38,
+        height: 38,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(13),
+          color: dark
+              ? Colors.white.withValues(alpha: 0.09)
+              : Colors.white.withValues(alpha: 0.68),
+          border: Border.all(
+            color: dark
+                ? Colors.white.withValues(alpha: 0.16)
+                : Colors.white.withValues(alpha: 0.92),
+            width: 1.1,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: dark
+                  ? const Color(0x40060B18)
+                  : const Color(0x1F4C6FA8),
+              blurRadius: 8,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        child: child,
+      ),
+    );
+  }
+}
+
 class NeomorphicAppearanceButton extends StatelessWidget {
   const NeomorphicAppearanceButton({
     super.key,
@@ -76,13 +163,15 @@ class NeomorphicAppearanceButton extends StatelessWidget {
   final NeomorphicPalette palette;
 
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: palette.raised(16),
+  Widget build(BuildContext context) => NeomorphicGlassIconSlot(
+    palette: palette,
     child: IconButton(
+      padding: EdgeInsets.zero,
       tooltip: palette.dark ? 'Use light appearance' : 'Use dark appearance',
       icon: Icon(
         palette.dark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
-        size: 21,
+        size: 19,
+        color: palette.dark ? const Color(0xFFFCD34D) : palette.link,
       ),
       onPressed: () => darkAppearance.value = !palette.dark,
     ),
@@ -145,18 +234,41 @@ class NeomorphicPage extends StatelessWidget {
         bottomNavigationBar: bottomNavigationBar,
         extendBodyBehindAppBar: true,
         appBar: AppBar(
-          title: Text(title, style: titleStyle),
-          leading: CurvedBackButton.forRoute(context),
+          toolbarHeight: 60,
+          scrolledUnderElevation: 0,
+          elevation: 0,
           backgroundColor: Colors.transparent,
           foregroundColor: palette.ink,
+          flexibleSpace: NeomorphicGlassHeaderBackground(palette: palette),
+          leading: switch (CurvedBackButton.forRoute(context)) {
+            final button? => Padding(
+              padding: const EdgeInsets.only(left: 12),
+              child: NeomorphicGlassIconSlot(palette: palette, child: button),
+            ),
+            null => null,
+          },
+          title: Text(
+            title,
+            style:
+                titleStyle ??
+                TextStyle(
+                  color: palette.ink,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.3,
+                ),
+          ),
           actions: [
             if (darkAppearance case final appearance?)
               NeomorphicAppearanceButton(
                 darkAppearance: appearance,
                 palette: palette,
               ),
-            ...actions,
-            const SizedBox(width: 8),
+            for (final action in actions) ...[
+              const SizedBox(width: 8),
+              NeomorphicGlassIconSlot(palette: palette, child: action),
+            ],
+            const SizedBox(width: 14),
           ],
         ),
         body: Stack(

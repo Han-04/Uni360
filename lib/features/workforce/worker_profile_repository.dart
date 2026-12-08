@@ -27,10 +27,12 @@ class WorkerCertification {
   const WorkerCertification({
     required this.name,
     required this.number,
+    this.documentPath,
     this.loadDocumentUrl,
   });
   final String name;
   final String? number;
+  final String? documentPath;
   final Future<String> Function()? loadDocumentUrl;
 }
 
@@ -74,6 +76,7 @@ class WorkerProfileRepository {
     return WorkerCertification(
       name: row['certification_name'] as String,
       number: row['certification_no'] as String?,
+      documentPath: path,
       loadDocumentUrl: path == null
           ? null
           : () => _client.storage

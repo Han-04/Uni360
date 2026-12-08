@@ -71,63 +71,337 @@ class _WorkOrderFacilityChecksState extends State<WorkOrderFacilityChecks> {
     final snapshot = widget.checks;
     final checks = snapshot.data ?? const [];
     if (snapshot.hasData && checks.isEmpty) return const SizedBox.shrink();
+    final palette = widget.palette;
+    final dark = palette.dark;
+    final innerBg = dark
+        ? Colors.white.withValues(alpha: 0.06)
+        : Colors.white.withValues(alpha: 0.56);
+    final innerBorder = dark
+        ? Colors.white.withValues(alpha: 0.1)
+        : Colors.white.withValues(alpha: 0.85);
+    final accent = palette.link;
+    final emerald = dark ? const Color(0xFF34D399) : const Color(0xFF059669);
+    final amber = dark ? const Color(0xFFFCD34D) : const Color(0xFFB45309);
+
+    final scannedCount = checks.where((c) => c.scannedAt != null).length;
     final missing = checks.any((check) => check.scannedAt == null);
+    final allVerified = checks.isNotEmpty && !missing;
+    final scanEnabled =
+        widget.order.displayStatus == AssignedWorkStatus.inProgress &&
+        widget.canScan &&
+        !_scanning;
+
     return Padding(
       padding: const EdgeInsets.only(top: 14),
       child: NeomorphicPanel(
-        palette: widget.palette,
+        palette: palette,
+        padding: const EdgeInsets.all(18),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              widget.order.requiresPatrolRoute
-                  ? 'Patrol checkpoints'
-                  : 'Facility verification',
-              style: Theme.of(context).textTheme.titleMedium,
+            // Card Header
+            Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: (allVerified ? emerald : accent).withValues(
+                      alpha: dark ? 0.2 : 0.12,
+                    ),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(
+                    allVerified
+                        ? Icons.verified_rounded
+                        : Icons.qr_code_scanner_rounded,
+                    size: 20,
+                    color: allVerified ? emerald : accent,
+                  ),
+                ),
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Text(
+                    widget.order.requiresPatrolRoute
+                        ? 'Patrol checkpoints'
+                        : 'Facility verification',
+                    style: TextStyle(
+                      color: palette.ink,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.2,
+                    ),
+                  ),
+                ),
+                if (snapshot.connectionState == ConnectionState.done &&
+                    !snapshot.hasError &&
+                    checks.isNotEmpty)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: (allVerified ? emerald : amber).withValues(
+                        alpha: dark ? 0.2 : 0.14,
+                      ),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      allVerified
+                          ? 'Verified'
+                          : (checks.length == 1
+                                ? 'Pending'
+                                : '$scannedCount/${checks.length} scanned'),
+                      style: TextStyle(
+                        color: allVerified ? emerald : amber,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+              ],
             ),
+            const SizedBox(height: 14),
+
             if (snapshot.connectionState != ConnectionState.done)
-              const LinearProgressIndicator()
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: LinearProgressIndicator(color: accent),
+              )
             else if (snapshot.hasError)
-              TextButton(
-                onPressed: widget.onRetry,
-                child: const Text('Retry loading facility checks'),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: innerBg,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: innerBorder),
+                ),
+                child: Column(
+                  children: [
+                    Text(
+                      'Could not load facility verification details.',
+                      style: TextStyle(color: palette.muted, fontSize: 13),
+                    ),
+                    const SizedBox(height: 8),
+                    FilledButton.tonalIcon(
+                      onPressed: widget.onRetry,
+                      icon: const Icon(Icons.refresh_rounded, size: 17),
+                      label: const Text('Retry loading facility checks'),
+                    ),
+                  ],
+                ),
               )
             else ...[
-              for (final check in checks)
-                ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(
-                    check.scannedAt == null
-                        ? Icons.qr_code_2
-                        : Icons.check_circle_outline,
-                  ),
-                  title: Text(
-                    widget.order.requiresPatrolRoute
-                        ? '${check.position}. ${check.path}'
-                        : check.path,
-                  ),
-                  subtitle: Text(
-                    check.scannedAt == null
-                        ? 'Awaiting scan'
-                        : '${dateLabel(malaysiaTime(check.scannedAt!))} · ${timeLabel(malaysiaTime(check.scannedAt!))} Malaysia time',
-                  ),
+              for (var i = 0; i < checks.length; i++) ...[
+                if (i > 0) const SizedBox(height: 8),
+                _facilityCheckTile(
+                  checks[i],
+                  palette: palette,
+                  innerBg: innerBg,
+                  innerBorder: innerBorder,
+                  accent: accent,
+                  emerald: emerald,
                 ),
+              ],
               if (missing &&
-                  widget.order.displayStatus == AssignedWorkStatus.inProgress)
-                OutlinedButton.icon(
-                  onPressed: widget.canScan && !_scanning ? _scan : null,
-                  icon: const Icon(Icons.qr_code_scanner),
-                  label: Text(_scanning ? 'Verifying…' : 'Scan facility QR'),
+                  (widget.order.displayStatus ==
+                          AssignedWorkStatus.inProgress ||
+                      widget.order.displayStatus ==
+                          AssignedWorkStatus.assigned)) ...[
+                const SizedBox(height: 12),
+                SizedBox(
+                  height: 46,
+                  child: FilledButton.tonalIcon(
+                    onPressed: scanEnabled ? _scan : null,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: accent.withValues(
+                        alpha: dark ? 0.24 : 0.14,
+                      ),
+                      foregroundColor: accent,
+                      disabledBackgroundColor: innerBg,
+                      disabledForegroundColor: palette.muted.withValues(
+                        alpha: 0.6,
+                      ),
+                      side: BorderSide(
+                        color: scanEnabled
+                            ? accent.withValues(alpha: 0.38)
+                            : innerBorder,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      textStyle: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    icon: _scanning
+                        ? SizedBox(
+                            width: 17,
+                            height: 17,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.2,
+                              color: accent,
+                            ),
+                          )
+                        : const Icon(Icons.qr_code_scanner_rounded, size: 19),
+                    label: Text(_scanning ? 'Verifying…' : 'Scan facility QR'),
+                  ),
                 ),
-              if (_error case final error?)
-                Text(
-                  error,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                if (widget.order.displayStatus == AssignedWorkStatus.assigned)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 11,
+                        vertical: 9,
+                      ),
+                      decoration: BoxDecoration(
+                        color: innerBg,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: innerBorder),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.info_outline_rounded,
+                            size: 16,
+                            color: palette.muted,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              widget.order.requiresPatrolRoute
+                                  ? 'Tap Start patrol below to enable the in-app QR scanner.'
+                                  : 'Tap Start task below to enable the in-app QR scanner.',
+                              style: TextStyle(
+                                color: palette.muted,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+              if (_error case final error?) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: dark
+                        ? const Color(0x33EF4444)
+                        : const Color(0xFFFEF2F2),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: const Color(0xFFEF4444).withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.error_outline_rounded,
+                        size: 17,
+                        color: Color(0xFFEF4444),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          error,
+                          style: TextStyle(
+                            color: dark
+                                ? const Color(0xFFFCA5A5)
+                                : const Color(0xFFB91C1C),
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
+              ],
             ],
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _facilityCheckTile(
+    FacilityCheck check, {
+    required NeomorphicPalette palette,
+    required Color innerBg,
+    required Color innerBorder,
+    required Color accent,
+    required Color emerald,
+  }) {
+    final scanned = check.scannedAt != null;
+    final dark = palette.dark;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+      decoration: BoxDecoration(
+        color: scanned ? emerald.withValues(alpha: dark ? 0.14 : 0.08) : innerBg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: scanned
+              ? emerald.withValues(alpha: dark ? 0.38 : 0.28)
+              : innerBorder,
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: (scanned ? emerald : accent).withValues(
+                alpha: dark ? 0.2 : 0.12,
+              ),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(
+              scanned ? Icons.check_circle_rounded : Icons.qr_code_2_rounded,
+              size: 19,
+              color: scanned ? emerald : accent,
+            ),
+          ),
+          const SizedBox(width: 11),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  widget.order.requiresPatrolRoute
+                      ? '${check.position}. ${check.path}'
+                      : check.path,
+                  style: TextStyle(
+                    color: palette.ink,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  scanned
+                      ? '${dateLabel(malaysiaTime(check.scannedAt!))} · ${timeLabel(malaysiaTime(check.scannedAt!))} Malaysia time'
+                      : 'Awaiting scan',
+                  style: TextStyle(
+                    color: scanned ? emerald : palette.muted,
+                    fontSize: 12,
+                    fontWeight: scanned ? FontWeight.w600 : FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -243,9 +517,18 @@ class _WorkOrderPatrolCheckpointsPanelState
                 ),
                 const SizedBox(height: 10),
                 if (nextExpected != null &&
-                    widget.order.displayStatus == AssignedWorkStatus.inProgress)
+                    (widget.order.displayStatus ==
+                            AssignedWorkStatus.inProgress ||
+                        widget.order.displayStatus ==
+                            AssignedWorkStatus.assigned)) ...[
                   OutlinedButton.icon(
-                    onPressed: widget.canScan && !_scanning ? _scan : null,
+                    onPressed:
+                        widget.order.displayStatus ==
+                                AssignedWorkStatus.inProgress &&
+                            widget.canScan &&
+                            !_scanning
+                        ? _scan
+                        : null,
                     icon: const Icon(Icons.qr_code_scanner),
                     label: Text(
                       _scanning
@@ -253,6 +536,17 @@ class _WorkOrderPatrolCheckpointsPanelState
                           : 'Scan checkpoint #$nextExpected QR',
                     ),
                   ),
+                  if (widget.order.displayStatus == AssignedWorkStatus.assigned)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        'Tap Start patrol below to enable the in-app QR scanner.',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: widget.palette.muted,
+                        ),
+                      ),
+                    ),
+                ],
                 if (_error case final message?) ...[
                   const SizedBox(height: 6),
                   Text(
