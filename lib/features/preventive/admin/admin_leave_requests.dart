@@ -18,15 +18,57 @@ class _AdminLeaveRequestsState extends State<AdminLeaveRequests> {
   late final _repository = WorkerLeaveRepository(widget.data.client);
   String? _filter = 'pending';
   int _page = 0;
+  final _searchController = TextEditingController();
+  String _appliedSearch = '';
   late var _listing = _load();
   Map<String, AdminRow> _workers = {};
 
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
   Future<List<WorkerLeave>> _load() async {
-    final rows = await _repository.list(status: _filter, page: _page);
+    final search = _appliedSearch.trim();
+    List<String>? filteredWorkerIds;
+    if (search.isNotEmpty) {
+      if (_workers.isEmpty) {
+        _workers = await widget.data.workerDirectory();
+      }
+      filteredWorkerIds = widget.data.matchingWorkerIds(_workers, search);
+      if (filteredWorkerIds.isEmpty) {
+        return const [];
+      }
+    }
+    final rows = await _repository.list(
+      workerIds: filteredWorkerIds,
+      status: _filter,
+      page: _page,
+    );
     if (rows.isNotEmpty && _workers.isEmpty) {
       _workers = await widget.data.workerDirectory();
     }
     return rows;
+  }
+
+  void _applySearch() {
+    final next = _searchController.text.trim();
+    if (next == _appliedSearch && _page == 0) return;
+    _appliedSearch = next;
+    _page = 0;
+    _reload();
+  }
+
+  void _clearSearch() {
+    _searchController.clear();
+    if (_appliedSearch.isEmpty) {
+      setState(() {});
+      return;
+    }
+    _appliedSearch = '';
+    _page = 0;
+    _reload();
   }
 
   void _reload() {
@@ -645,31 +687,122 @@ class _AdminLeaveRequestsState extends State<AdminLeaveRequests> {
                                         ]
                                       : null,
                                 ),
-                                child: Text(
-                                  label,
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: (_filter ?? '') == value
-                                        ? ModernAdminPalette.indigoDark
-                                        : ModernAdminPalette.inkMuted,
+                                  child: Text(
+                                    label,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: (_filter ?? '') == value
+                                          ? ModernAdminPalette.indigoDark
+                                          : ModernAdminPalette.inkMuted,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 320),
+                            child: TextField(
+                              controller: _searchController,
+                              onChanged: (_) => setState(() {}),
+                              onSubmitted: (_) => _applySearch(),
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                color: ModernAdminPalette.ink,
+                              ),
+                              decoration: InputDecoration(
+                                hintText: 'Search employee name or ID...',
+                                hintStyle: const TextStyle(
+                                  fontSize: 13.5,
+                                  color: ModernAdminPalette.inkFaint,
+                                ),
+                                prefixIcon: const Icon(
+                                  Icons.search_rounded,
+                                  size: 19,
+                                  color: ModernAdminPalette.inkMuted,
+                                ),
+                                suffixIcon: _searchController.text.isNotEmpty
+                                    ? IconButton(
+                                        tooltip: 'Clear search',
+                                        onPressed: _clearSearch,
+                                        icon: const Icon(
+                                          Icons.close_rounded,
+                                          size: 17,
+                                          color: ModernAdminPalette.inkMuted,
+                                        ),
+                                      )
+                                    : null,
+                                filled: true,
+                                fillColor: ModernAdminPalette.canvas,
+                                isDense: true,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 11,
+                                ),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(11),
+                                  borderSide: const BorderSide(
+                                    color: ModernAdminPalette.border,
+                                  ),
+                                ),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(11),
+                                  borderSide: const BorderSide(
+                                    color: ModernAdminPalette.border,
+                                  ),
+                                ),
+                                focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(11),
+                                  borderSide: const BorderSide(
+                                    color: ModernAdminPalette.indigo,
+                                    width: 1.5,
                                   ),
                                 ),
                               ),
                             ),
+                          ),
+                          FilledButton.tonalIcon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: ModernAdminPalette.indigoSoft,
+                              foregroundColor: ModernAdminPalette.indigoDark,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 15,
+                                vertical: 12,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(11),
+                              ),
+                            ),
+                            onPressed: _applySearch,
+                            icon: const Icon(Icons.search_rounded, size: 17),
+                            label: const Text(
+                              'Search',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
                         ],
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              const Divider(height: 1, color: ModernAdminPalette.border),
+                const Divider(height: 1, color: ModernAdminPalette.border),
 
               AdminLoad(_listing, (rows) {
                 final visibleRows = rows.take(25).toList();
                 final hasNext = rows.length > 25;
 
                 if (visibleRows.isEmpty) {
+                  final searching = _appliedSearch.isNotEmpty;
                   return Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 24,
@@ -685,17 +818,21 @@ class _AdminLeaveRequestsState extends State<AdminLeaveRequests> {
                               color: ModernAdminPalette.subtle,
                               borderRadius: BorderRadius.circular(16),
                             ),
-                            child: const Icon(
-                              Icons.event_available_rounded,
+                            child: Icon(
+                              searching
+                                  ? Icons.search_off_rounded
+                                  : Icons.event_available_rounded,
                               size: 28,
                               color: ModernAdminPalette.inkFaint,
                             ),
                           ),
                           const SizedBox(height: 12),
                           Text(
-                            _filter == null
-                                ? 'No leave requests'
-                                : 'No $_filter leave requests',
+                            searching
+                                ? 'No matching leave requests'
+                                : (_filter == null
+                                      ? 'No leave requests'
+                                      : 'No $_filter leave requests'),
                             style: const TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w700,
@@ -703,9 +840,11 @@ class _AdminLeaveRequestsState extends State<AdminLeaveRequests> {
                             ),
                           ),
                           const SizedBox(height: 4),
-                          const Text(
-                            'Worker leave submissions matching this filter will appear here.',
-                            style: TextStyle(
+                          Text(
+                            searching
+                                ? 'No leave requests matched employee "$_appliedSearch".'
+                                : 'Worker leave submissions matching this filter will appear here.',
+                            style: const TextStyle(
                               fontSize: 13,
                               color: ModernAdminPalette.inkMuted,
                             ),

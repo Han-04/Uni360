@@ -25,6 +25,9 @@ class AdminApprovals extends StatefulWidget {
 class _AdminApprovalsState extends State<AdminApprovals> {
   AdminData get data => widget.data;
   int page = 0;
+  bool showingHistory = false;
+  final _searchController = TextEditingController();
+  String _appliedSearch = '';
   String? selected;
   late var listing = load();
   Future<(AdminRow, List<_Evidence>, PatrolRoute?, List<PatrolCheckpoint>)>?
@@ -34,19 +37,84 @@ class _AdminApprovalsState extends State<AdminApprovals> {
   Map<String, AdminRow> workers = {};
   final penalized = <String>{};
 
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
   Future<List<AdminRow>> load() async {
-    final rows = await data.withCatalogWorkOrders(
-      (query) async => query
-          .eq('status', 'submitted')
-          .order('submitted_at', ascending: true)
-          .order('id')
-          .range(page * 25, (page + 1) * 25),
-      fields: '$orderFields,submitted_at',
-    );
+    final search = _appliedSearch.trim();
+    List<String>? filteredWorkerIds;
+    if (search.isNotEmpty) {
+      if (workers.isEmpty) {
+        workers = await data.workerDirectory();
+      }
+      filteredWorkerIds = data.matchingWorkerIds(workers, search);
+      if (filteredWorkerIds.isEmpty) {
+        return const [];
+      }
+    }
+    final rows = showingHistory
+        ? await data.withCatalogWorkOrders(
+            (query) async {
+              var filtered = query
+                  .or('status.eq.completed,review_note.not.is.null')
+                  .neq('status', 'submitted');
+              if (filteredWorkerIds != null) {
+                filtered = filtered.inFilter('worker_id', filteredWorkerIds);
+              }
+              return filtered
+                  .order('scheduled_for', ascending: false)
+                  .order('id')
+                  .range(page * 25, (page + 1) * 25);
+            },
+            fields: '$orderFields,submitted_at,completed_at,review_note',
+          )
+        : await data.withCatalogWorkOrders(
+            (query) async {
+              var filtered = query.eq('status', 'submitted');
+              if (filteredWorkerIds != null) {
+                filtered = filtered.inFilter('worker_id', filteredWorkerIds);
+              }
+              return filtered
+                  .order('submitted_at', ascending: true)
+                  .order('id')
+                  .range(page * 25, (page + 1) * 25);
+            },
+            fields: '$orderFields,submitted_at',
+          );
     if (rows.isNotEmpty && workers.isEmpty) {
       workers = await data.workerDirectory();
     }
     return rows;
+  }
+
+  void _applySearch() {
+    final next = _searchController.text.trim();
+    if (next == _appliedSearch && page == 0) return;
+    _appliedSearch = next;
+    page = 0;
+    reload();
+  }
+
+  void _clearSearch() {
+    _searchController.clear();
+    if (_appliedSearch.isEmpty) {
+      setState(() {});
+      return;
+    }
+    _appliedSearch = '';
+    page = 0;
+    reload();
+  }
+
+  void _setHistoryMode(bool value) {
+    if (showingHistory == value) return;
+    showingHistory = value;
+    page = 0;
+    selected = null;
+    reload();
   }
 
   void reload() {
@@ -57,15 +125,22 @@ class _AdminApprovalsState extends State<AdminApprovals> {
   }
 
   Future<(AdminRow, List<_Evidence>, PatrolRoute?, List<PatrolCheckpoint>)>
-  loadSubmission(String id) async {
+  loadSubmission(String id, {bool readOnly = false}) async {
     final row = await data.withCatalogWorkOrders(
-      (query) async =>
-          query.eq('id', id).eq('status', 'submitted').maybeSingle(),
+      (query) async {
+        final filtered = query.eq('id', id);
+        return (readOnly ? filtered : filtered.eq('status', 'submitted'))
+            .maybeSingle();
+      },
       fields:
-          '$orderFields,submitted_at,instructions,checklist,checked_items,worker_notes,location_verified_at,requires_patrol_route,preventive_work_evidence(path,checklist_item_index)',
+          '$orderFields,submitted_at,completed_at,review_note,instructions,checklist,checked_items,worker_notes,location_verified_at,requires_patrol_route,preventive_work_evidence(path,checklist_item_index)',
     );
     if (row == null) {
-      throw const FormatException('This task is no longer awaiting review.');
+      throw FormatException(
+        readOnly
+            ? 'This work order record is no longer available.'
+            : 'This task is no longer awaiting review.',
+      );
     }
     if (workers.isEmpty) {
       workers = await data.workerDirectory();
@@ -100,9 +175,9 @@ class _AdminApprovalsState extends State<AdminApprovals> {
     return (row, evidence, route, patrolCheckpoints);
   }
 
-  void open(String id) => setState(() {
+  void open(String id, {bool readOnly = false}) => setState(() {
     selected = id;
-    submission = loadSubmission(id);
+    submission = loadSubmission(id, readOnly: readOnly);
     locations = null;
     qrChecks = null;
   });
@@ -1122,37 +1197,62 @@ class _AdminApprovalsState extends State<AdminApprovals> {
                                       color: ModernAdminPalette.ink,
                                     ),
                                   ),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 5,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: ModernAdminPalette.amberSoft,
-                                      borderRadius: BorderRadius.circular(20),
-                                      border: Border.all(
-                                        color: ModernAdminPalette.amberBorder,
-                                      ),
-                                    ),
-                                    child: const Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          Icons.circle,
-                                          size: 7,
-                                          color: ModernAdminPalette.amber,
+                                  Builder(
+                                    builder: (_) {
+                                      final status = (row['status'] ?? '')
+                                          .toString();
+                                      final isCompleted = status == 'completed';
+                                      final isSubmitted = status == 'submitted';
+                                      final label = isSubmitted
+                                          ? 'Awaiting approval'
+                                          : isCompleted
+                                          ? 'Approved'
+                                          : 'Returned';
+                                      final bg = isCompleted
+                                          ? ModernAdminPalette.emeraldSoft
+                                          : ModernAdminPalette.amberSoft;
+                                      final border = isCompleted
+                                          ? ModernAdminPalette.emeraldBorder
+                                          : ModernAdminPalette.amberBorder;
+                                      final dot = isCompleted
+                                          ? ModernAdminPalette.emerald
+                                          : ModernAdminPalette.amber;
+                                      final fg = isCompleted
+                                          ? ModernAdminPalette.emeraldDark
+                                          : ModernAdminPalette.amberDark;
+                                      return Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 5,
                                         ),
-                                        SizedBox(width: 6),
-                                        Text(
-                                          'Awaiting approval',
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w700,
-                                            color: ModernAdminPalette.amberDark,
+                                        decoration: BoxDecoration(
+                                          color: bg,
+                                          borderRadius: BorderRadius.circular(
+                                            20,
                                           ),
+                                          border: Border.all(color: border),
                                         ),
-                                      ],
-                                    ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              Icons.circle,
+                                              size: 7,
+                                              color: dot,
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Text(
+                                              label,
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w700,
+                                                color: fg,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                    },
                                   ),
                                 ],
                               ),
@@ -1170,103 +1270,79 @@ class _AdminApprovalsState extends State<AdminApprovals> {
                         ),
                       ],
                     ),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: isPenalized
-                                ? ModernAdminPalette.inkMuted
-                                : ModernAdminPalette.roseDark,
-                            backgroundColor: isPenalized
-                                ? ModernAdminPalette.subtle
-                                : ModernAdminPalette.roseSoft,
-                            side: BorderSide(
-                              color: isPenalized
-                                  ? ModernAdminPalette.border
-                                  : ModernAdminPalette.roseBorder,
+                    if (row['status'] == 'submitted')
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: isPenalized
+                                  ? ModernAdminPalette.inkMuted
+                                  : ModernAdminPalette.roseDark,
+                              backgroundColor: isPenalized
+                                  ? ModernAdminPalette.subtle
+                                  : ModernAdminPalette.roseSoft,
+                              side: BorderSide(
+                                color: isPenalized
+                                    ? ModernAdminPalette.border
+                                    : ModernAdminPalette.roseBorder,
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 15,
+                                vertical: 13,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(11),
+                              ),
                             ),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 15,
-                              vertical: 13,
+                            onPressed: isPenalized ? null : () => penalize(row),
+                            icon: Icon(
+                              isPenalized
+                                  ? Icons.check_circle_outline_rounded
+                                  : Icons.gavel_rounded,
+                              size: 17,
                             ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(11),
-                            ),
-                          ),
-                          onPressed: isPenalized ? null : () => penalize(row),
-                          icon: Icon(
-                            isPenalized
-                                ? Icons.check_circle_outline_rounded
-                                : Icons.gavel_rounded,
-                            size: 17,
-                          ),
-                          label: Text(
-                            isPenalized
-                                ? 'Penalty recorded'
-                                : 'Record penalty',
-                            style: const TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: ModernAdminPalette.amberDark,
-                            backgroundColor: ModernAdminPalette.amberSoft,
-                            side: const BorderSide(
-                              color: ModernAdminPalette.amberBorder,
-                            ),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 15,
-                              vertical: 13,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(11),
+                            label: Text(
+                              isPenalized
+                                  ? 'Penalty recorded'
+                                  : 'Record penalty',
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
-                          onPressed: () => review(row, false),
-                          icon: const Icon(Icons.undo_rounded, size: 17),
-                          label: const Text(
-                            'Return for changes',
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
+                          FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: ModernAdminPalette.emerald,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 18,
+                                vertical: 14,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(11),
+                              ),
+                            ),
+                            onPressed: canApprove
+                                ? () => review(row, true)
+                                : null,
+                            icon: const Icon(
+                              Icons.check_circle_outline_rounded,
+                              size: 18,
+                            ),
+                            label: const Text(
+                              'Approve completion',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
-                        ),
-                        FilledButton.icon(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: ModernAdminPalette.emerald,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 18,
-                              vertical: 14,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(11),
-                            ),
-                          ),
-                          onPressed: canApprove
-                              ? () => review(row, true)
-                              : null,
-                          icon: const Icon(
-                            Icons.check_circle_outline_rounded,
-                            size: 18,
-                          ),
-                          label: const Text(
-                            'Approve completion',
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                        ],
+                      ),
                   ],
                 ),
                 const SizedBox(height: 16),
@@ -1623,20 +1699,22 @@ class _AdminApprovalsState extends State<AdminApprovals> {
                   horizontal: 16,
                   vertical: 12,
                 ),
-                child: const Row(
+                child: Row(
                   children: [
-                    Expanded(flex: 2, child: _ApprovalHeader('TASK')),
-                    Expanded(flex: 3, child: _ApprovalHeader('WORKER')),
-                    Expanded(flex: 3, child: _ApprovalHeader('LOCATION')),
-                    SizedBox(
+                    const Expanded(flex: 2, child: _ApprovalHeader('TASK')),
+                    const Expanded(flex: 3, child: _ApprovalHeader('WORKER')),
+                    const Expanded(flex: 3, child: _ApprovalHeader('LOCATION')),
+                    const SizedBox(
                       width: scheduledWidth,
                       child: _ApprovalHeader('SCHEDULED'),
                     ),
                     SizedBox(
                       width: submittedWidth,
-                      child: _ApprovalHeader('SUBMITTED'),
+                      child: _ApprovalHeader(
+                        showingHistory ? 'RESULT' : 'SUBMITTED',
+                      ),
                     ),
-                    SizedBox(
+                    const SizedBox(
                       width: actionsWidth,
                       child: Align(
                         alignment: Alignment.centerRight,
@@ -1801,58 +1879,159 @@ class _AdminApprovalsState extends State<AdminApprovals> {
               ),
             ),
           ),
-          // Submitted
+          // Submitted / Review Result
           SizedBox(
             width: submittedWidth,
             child: Padding(
               padding: const EdgeInsets.only(right: 8),
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: ModernAdminPalette.indigoSoft,
-                    borderRadius: BorderRadius.circular(7),
-                  ),
-                  child: Text(
-                    malaysiaStamp(row['submitted_at']),
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: ModernAdminPalette.indigoDark,
-                    ),
-                  ),
-                ),
+                child: showingHistory
+                    ? Builder(
+                        builder: (_) {
+                          final isCompleted = row['status'] == 'completed';
+                          final note = (row['review_note'] ?? '')
+                              .toString()
+                              .trim();
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isCompleted
+                                      ? ModernAdminPalette.emeraldSoft
+                                      : ModernAdminPalette.amberSoft,
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(
+                                    color: isCompleted
+                                        ? ModernAdminPalette.emeraldBorder
+                                        : ModernAdminPalette.amberBorder,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.circle,
+                                      size: 6.5,
+                                      color: isCompleted
+                                          ? ModernAdminPalette.emerald
+                                          : ModernAdminPalette.amber,
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      isCompleted ? 'Approved' : 'Returned',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: isCompleted
+                                            ? ModernAdminPalette.emeraldDark
+                                            : ModernAdminPalette.amberDark,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (note.isNotEmpty) ...[
+                                const SizedBox(height: 3),
+                                Text(
+                                  note,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: ModernAdminPalette.inkMuted,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          );
+                        },
+                      )
+                    : Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: ModernAdminPalette.indigoSoft,
+                          borderRadius: BorderRadius.circular(7),
+                        ),
+                        child: Text(
+                          malaysiaStamp(row['submitted_at']),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: ModernAdminPalette.indigoDark,
+                          ),
+                        ),
+                      ),
               ),
             ),
           ),
-          // Review Action
+          // Review / View Action
           SizedBox(
             width: actionsWidth,
             child: Align(
               alignment: Alignment.centerRight,
-              child: FilledButton.tonalIcon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: ModernAdminPalette.indigoSoft,
-                  foregroundColor: ModernAdminPalette.indigoDark,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 15,
-                    vertical: 11,
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                onPressed: () => open(row['id'] as String),
-                icon: const Icon(Icons.fact_check_outlined, size: 17),
-                label: const Text(
-                  'Review',
-                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
-                ),
-              ),
+              child: showingHistory
+                  ? OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: ModernAdminPalette.inkSecondary,
+                        backgroundColor: ModernAdminPalette.surface,
+                        side: const BorderSide(
+                          color: ModernAdminPalette.border,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 11,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      onPressed: () =>
+                          open(row['id'] as String, readOnly: true),
+                      icon: const Icon(
+                        Icons.visibility_outlined,
+                        size: 17,
+                        color: ModernAdminPalette.indigo,
+                      ),
+                      label: const Text(
+                        'View',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    )
+                  : FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: ModernAdminPalette.indigoSoft,
+                        foregroundColor: ModernAdminPalette.indigoDark,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 15,
+                          vertical: 11,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      onPressed: () => open(row['id'] as String),
+                      icon: const Icon(Icons.fact_check_outlined, size: 17),
+                      label: const Text(
+                        'Review',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
             ),
           ),
         ],
@@ -1887,16 +2066,21 @@ class _AdminApprovalsState extends State<AdminApprovals> {
                 size: 17,
                 color: ModernAdminPalette.indigo,
               ),
-              label: const Text(
-                'Back to Task approvals',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+              label: Text(
+                showingHistory
+                    ? 'Back to Review history'
+                    : 'Back to Task approvals',
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
           ),
           AdminLoad(
             submission!,
             (result) => detail(result.$1, result.$2, result.$3, result.$4),
-            retry: () => open(id),
+            retry: () => open(id, readOnly: showingHistory),
           ),
         ],
       );
@@ -1907,77 +2091,210 @@ class _AdminApprovalsState extends State<AdminApprovals> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Modern Hero Header
-          Wrap(
-            spacing: 16,
-            runSpacing: 14,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
+          if (showingHistory)
+            Container(
+              margin: const EdgeInsets.only(bottom: 16),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: ModernAdminPalette.surface,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: ModernAdminPalette.border),
+              ),
+              child: Wrap(
+                spacing: 4,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      color: ModernAdminPalette.indigoSoft,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: ModernAdminPalette.indigoBorder,
+                  InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => _setHistoryMode(false),
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.fact_check_outlined,
+                            size: 15,
+                            color: ModernAdminPalette.indigo,
+                          ),
+                          SizedBox(width: 6),
+                          Text(
+                            'Task approvals',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: ModernAdminPalette.inkSecondary,
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                    child: const Icon(
-                      Icons.fact_check_outlined,
-                      color: ModernAdminPalette.indigo,
-                      size: 24,
                     ),
                   ),
-                  const SizedBox(width: 14),
-                  const Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Task approvals',
-                        style: TextStyle(
-                          fontSize: 26,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.6,
-                          color: ModernAdminPalette.ink,
-                        ),
+                  const Icon(
+                    Icons.chevron_right_rounded,
+                    size: 16,
+                    color: ModernAdminPalette.inkFaint,
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: ModernAdminPalette.indigoSoft,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Text(
+                      'History',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: ModernAdminPalette.indigoDark,
                       ),
-                      SizedBox(height: 4),
-                      Text(
-                        'Review submitted checklists, QR checks, and visual evidence.',
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: ModernAdminPalette.inkMuted,
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ],
               ),
-              FilledButton.tonalIcon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: ModernAdminPalette.indigoSoft,
-                  foregroundColor: ModernAdminPalette.indigoDark,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 18,
-                    vertical: 14,
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
+            ),
+
+          // Modern Hero Header
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              spacing: 16,
+              runSpacing: 14,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 48,
+                      height: 48,
+                      decoration: BoxDecoration(
+                        color: ModernAdminPalette.indigoSoft,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: ModernAdminPalette.indigoBorder,
+                        ),
+                      ),
+                      child: Icon(
+                        showingHistory
+                            ? Icons.history_rounded
+                            : Icons.fact_check_outlined,
+                        color: ModernAdminPalette.indigo,
+                        size: 24,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          showingHistory ? 'Review history' : 'Task approvals',
+                          style: const TextStyle(
+                            fontSize: 26,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.6,
+                            color: ModernAdminPalette.ink,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          showingHistory
+                              ? 'Previously approved and returned work orders.'
+                              : 'Review submitted checklists, QR checks, and visual evidence.',
+                          style: const TextStyle(
+                            fontSize: 14,
+                            color: ModernAdminPalette.inkMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
-                onPressed: reload,
-                icon: const Icon(Icons.refresh_rounded, size: 19),
-                label: const Text(
-                  'Refresh',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: ModernAdminPalette.indigoSoft,
+                        foregroundColor: ModernAdminPalette.indigoDark,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 14,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onPressed: reload,
+                      icon: const Icon(Icons.refresh_rounded, size: 19),
+                      label: const Text(
+                        'Refresh',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ),
+                    if (showingHistory)
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: ModernAdminPalette.inkSecondary,
+                          backgroundColor: ModernAdminPalette.surface,
+                          side: const BorderSide(
+                            color: ModernAdminPalette.border,
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 18,
+                            vertical: 14,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: () => _setHistoryMode(false),
+                        icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                        label: const Text(
+                          'Back to approvals',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                          ),
+                        ),
+                      )
+                    else
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: ModernAdminPalette.indigo,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 20,
+                            vertical: 15,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: () => _setHistoryMode(true),
+                        icon: const Icon(Icons.history_rounded, size: 19),
+                        label: const Text(
+                          'History',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
           const SizedBox(height: 22),
 
@@ -1990,112 +2307,199 @@ class _AdminApprovalsState extends State<AdminApprovals> {
               boxShadow: ModernAdminPalette.cardShadow,
             ),
             clipBehavior: Clip.antiAlias,
-            child: AdminLoad(listing, (rows) {
-              final visibleRows = rows.take(25).toList();
-              final hasNext = rows.length > 25;
-
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // Queue Toolbar
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 15,
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text(
-                          'Submitted work orders',
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            color: ModernAdminPalette.ink,
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: visibleRows.isEmpty
-                                ? ModernAdminPalette.emeraldSoft
-                                : ModernAdminPalette.amberSoft,
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                              color: visibleRows.isEmpty
-                                  ? ModernAdminPalette.emeraldBorder
-                                  : ModernAdminPalette.amberBorder,
-                            ),
-                          ),
-                          child: Text(
-                            visibleRows.isEmpty
-                                ? 'All caught up'
-                                : '${visibleRows.length}${hasNext ? '+' : ''} awaiting review',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: visibleRows.isEmpty
-                                  ? ModernAdminPalette.emeraldDark
-                                  : ModernAdminPalette.amberDark,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Queue & Search Toolbar
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 15,
                   ),
-                  const Divider(height: 1, color: ModernAdminPalette.border),
-
-                  if (visibleRows.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 24,
-                        vertical: 52,
+                  child: Wrap(
+                    spacing: 12,
+                    runSpacing: 10,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        showingHistory
+                            ? 'Reviewed work orders'
+                            : 'Submitted work orders',
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: ModernAdminPalette.ink,
+                        ),
                       ),
-                      child: Center(
-                        child: Column(
-                          children: [
-                            Container(
-                              width: 56,
-                              height: 56,
-                              decoration: BoxDecoration(
-                                color: ModernAdminPalette.emeraldSoft,
-                                borderRadius: BorderRadius.circular(16),
-                                border: Border.all(
-                                  color: ModernAdminPalette.emeraldBorder,
-                                ),
-                              ),
-                              child: const Icon(
-                                Icons.task_alt_rounded,
-                                size: 28,
-                                color: ModernAdminPalette.emerald,
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            const Text(
-                              'No tasks are awaiting approval',
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 320),
+                            child: TextField(
+                              controller: _searchController,
+                              onChanged: (_) => setState(() {}),
+                              onSubmitted: (_) => _applySearch(),
+                              style: const TextStyle(
+                                fontSize: 13.5,
                                 color: ModernAdminPalette.ink,
                               ),
-                            ),
-                            const SizedBox(height: 4),
-                            const Text(
-                              'Submitted work orders from campus staff will appear here for review.',
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: ModernAdminPalette.inkMuted,
+                              decoration: InputDecoration(
+                                hintText: 'Search employee name or ID...',
+                                hintStyle: const TextStyle(
+                                  fontSize: 13.5,
+                                  color: ModernAdminPalette.inkFaint,
+                                ),
+                                prefixIcon: const Icon(
+                                  Icons.search_rounded,
+                                  size: 19,
+                                  color: ModernAdminPalette.inkMuted,
+                                ),
+                                suffixIcon: _searchController.text.isNotEmpty
+                                    ? IconButton(
+                                        tooltip: 'Clear search',
+                                        onPressed: _clearSearch,
+                                        icon: const Icon(
+                                          Icons.close_rounded,
+                                          size: 17,
+                                          color: ModernAdminPalette.inkMuted,
+                                        ),
+                                      )
+                                    : null,
+                                filled: true,
+                                fillColor: ModernAdminPalette.canvas,
+                                isDense: true,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 11,
+                                ),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(11),
+                                  borderSide: const BorderSide(
+                                    color: ModernAdminPalette.border,
+                                  ),
+                                ),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(11),
+                                  borderSide: const BorderSide(
+                                    color: ModernAdminPalette.border,
+                                  ),
+                                ),
+                                focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(11),
+                                  borderSide: const BorderSide(
+                                    color: ModernAdminPalette.indigo,
+                                    width: 1.5,
+                                  ),
+                                ),
                               ),
                             ),
-                          ],
-                        ),
+                          ),
+                          FilledButton.tonalIcon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: ModernAdminPalette.indigoSoft,
+                              foregroundColor: ModernAdminPalette.indigoDark,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 15,
+                                vertical: 12,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(11),
+                              ),
+                            ),
+                            onPressed: _applySearch,
+                            icon: const Icon(Icons.search_rounded, size: 17),
+                            label: const Text(
+                              'Search',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    )
-                  else
-                    _buildQueueTable(visibleRows),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1, color: ModernAdminPalette.border),
+                AdminLoad(listing, (rows) {
+                  final visibleRows = rows.take(25).toList();
+                  final hasNext = rows.length > 25;
+                  final searching = _appliedSearch.isNotEmpty;
+
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (visibleRows.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 24,
+                            vertical: 52,
+                          ),
+                          child: Center(
+                            child: Column(
+                              children: [
+                                Container(
+                                  width: 56,
+                                  height: 56,
+                                  decoration: BoxDecoration(
+                                    color: searching || showingHistory
+                                        ? ModernAdminPalette.subtle
+                                        : ModernAdminPalette.emeraldSoft,
+                                    borderRadius: BorderRadius.circular(16),
+                                    border: Border.all(
+                                      color: searching || showingHistory
+                                          ? ModernAdminPalette.border
+                                          : ModernAdminPalette.emeraldBorder,
+                                    ),
+                                  ),
+                                  child: Icon(
+                                    searching
+                                        ? Icons.search_off_rounded
+                                        : (showingHistory
+                                              ? Icons.history_toggle_off_rounded
+                                              : Icons.task_alt_rounded),
+                                    size: 28,
+                                    color: searching || showingHistory
+                                        ? ModernAdminPalette.inkFaint
+                                        : ModernAdminPalette.emerald,
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                Text(
+                                  searching
+                                      ? 'No matching work orders'
+                                      : (showingHistory
+                                            ? 'No reviewed tasks yet'
+                                            : 'No tasks are awaiting approval'),
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    color: ModernAdminPalette.ink,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  searching
+                                      ? 'No records matched employee "$_appliedSearch".'
+                                      : (showingHistory
+                                            ? 'Approved and returned work orders will appear here after review.'
+                                            : 'Submitted work orders from campus staff will appear here for review.'),
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    color: ModernAdminPalette.inkMuted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      else
+                        _buildQueueTable(visibleRows),
 
                   if (page > 0 || hasNext) ...[
                     const Divider(height: 1, color: ModernAdminPalette.border),
@@ -2201,6 +2605,8 @@ class _AdminApprovalsState extends State<AdminApprovals> {
                 ],
               );
             }, retry: reload),
+              ],
+            ),
           ),
         ],
       ),

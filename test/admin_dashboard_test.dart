@@ -437,7 +437,10 @@ class _TestAdministration extends AdminData {
   Future<int> fixedPatrolGapCount() async => 0;
 
   @override
-  Future<List<AdminRow>> overdueOrders(int page) async => [
+  Future<List<AdminRow>> overdueOrders(
+    int page, {
+    List<String>? workerIds,
+  }) async => [
     if (!emptyLists)
       for (final row in await scheduledTasksOn(
         'Toilet Cleaning',

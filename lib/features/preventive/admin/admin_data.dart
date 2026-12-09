@@ -145,6 +145,50 @@ class AdminData {
     ),
   );
 
+  Future<String> nextWorkerEmployeeId() async {
+    final pattern = RegExp(r'^EMP-(\d+)$', caseSensitive: false);
+    var maxNumber = 0;
+    var minWidth = 4;
+    const batchSize = 5;
+
+    for (var startPage = 0; startPage < 200; startPage += batchSize) {
+      final results = await Future.wait([
+        for (var offset = 0; offset < batchSize; offset++)
+          client.rpc<AdminRow>(
+            'list_managed_accounts',
+            params: {
+              'search_text': 'EMP-',
+              'page_number': startPage + offset,
+              'active_filter': null,
+              'role_filter': 'worker',
+            },
+          ),
+      ]);
+      var reachedEnd = false;
+      for (final pageResult in results) {
+        for (final row in adminRows(pageResult['rows'])) {
+          final raw = (row['employee_id'] ?? '').toString().trim();
+          final match = pattern.firstMatch(raw);
+          if (match == null) continue;
+          final digits = match.group(1)!;
+          final number = int.tryParse(digits);
+          if (number != null && number > maxNumber) {
+            maxNumber = number;
+            if (digits.length > minWidth) minWidth = digits.length;
+          }
+        }
+        if (pageResult['hasNext'] != true) {
+          reachedEnd = true;
+          break;
+        }
+      }
+      if (reachedEnd) break;
+    }
+
+    final next = (maxNumber + 1).toString().padLeft(minWidth, '0');
+    return 'EMP-$next';
+  }
+
   Future<AdminRow> accounts(String action, AdminRow values) async {
     if (action == 'list') {
       final result = await client.rpc<AdminRow>(
@@ -157,6 +201,8 @@ class AdminData {
             'inactive' => false,
             _ => null,
           },
+          if (values['targetRole'] case final String targetRole)
+            'role_filter': targetRole,
         },
       );
       return {
@@ -219,18 +265,91 @@ class AdminData {
     String search,
     int page,
   ) async {
-    final result = await client.rpc<AdminRow>(
-      'preventive_facility_page',
-      params: {
-        'parent_trail': trail,
-        'search_text': search,
-        'page_number': page,
-      },
+    final parentId = trail.lastOrNull;
+    final term = search.trim();
+    final safePage = page < 0 ? 0 : page;
+    final start = safePage * 10;
+
+    var query = table('preventive_facility')
+        .select('id,name,parent_id,facility_type,metadata,is_active')
+        .eq('is_active', true);
+    if (parentId == null) {
+      query = query.isFilter('parent_id', null);
+    } else {
+      query = query.eq('parent_id', parentId);
+    }
+    if (term.isNotEmpty) {
+      query = query.ilike('name', '%$term%');
+    }
+
+    final (trailRows, rawRows) = await (
+      trail.isEmpty
+          ? Future.value(const <dynamic>[])
+          : table('preventive_facility')
+                .select('id,name,parent_id,facility_type,metadata,is_active')
+                .inFilter('id', trail),
+      query
+          .not('metadata', 'cs', '{"arena_replaced":true}')
+          .not('metadata', 'cs', '{"catalog_removed":true}')
+          .order('name', ascending: true)
+          .order('id', ascending: true)
+          .range(start, start + 10),
+    ).wait;
+
+    final resolvedTrail = [
+      for (final row in adminRows(trailRows))
+        {...row, 'effective_active': row['is_active'] == true},
+    ];
+    final parentEffective = resolvedTrail.every(
+      (node) => node['is_active'] == true,
     );
+    final candidates = [
+      for (final row in adminRows(rawRows))
+        {
+          ...row,
+          'effective_active': row['is_active'] == true && parentEffective,
+        },
+    ];
     return (
-      trail: adminRows(result['trail']),
-      rows: adminRows(result['rows']),
-      hasNext: result['hasNext'] == true,
+      trail: resolvedTrail,
+      rows: candidates.take(10).toList(),
+      hasNext: candidates.length > 10,
+    );
+  }
+
+  Future<({List<AdminRow> rows, Map<dynamic, AdminRow> byId, bool hasNext})>
+  deactivatedFacilities(String search, int page) async {
+    final term = search.trim();
+    final safePage = page < 0 ? 0 : page;
+    final start = safePage * 10;
+
+    var query = table('preventive_facility')
+        .select('id,name,parent_id,facility_type,metadata,is_active')
+        .eq('is_active', false)
+        .not('metadata', 'cs', '{"arena_replaced":true}')
+        .not('metadata', 'cs', '{"catalog_removed":true}');
+    if (term.isNotEmpty) {
+      query = query.ilike('name', '%$term%');
+    }
+
+    final (rawRows, allNodes) = await (
+      query
+          .order('name', ascending: true)
+          .order('id', ascending: true)
+          .range(start, start + 10),
+      table('preventive_facility').select('id,name,parent_id,is_active'),
+    ).wait;
+
+    final byId = <dynamic, AdminRow>{
+      for (final node in adminRows(allNodes)) node['id']: node,
+    };
+    final candidates = [
+      for (final row in adminRows(rawRows)) {...row, 'effective_active': false},
+    ];
+    return (
+      rows: candidates.take(10).toList(),
+      byId: byId,
+      hasNext: candidates.length > 10,
     );
   }
 
@@ -805,13 +924,38 @@ class AdminData {
     fields: 'id,preventive_work_order_target()',
   );
 
-  Future<List<AdminRow>> overdueOrders(int page) => withCatalogWorkOrders(
-    (query) async =>
-        _overdue(query)
-            .order('scheduled_for', ascending: false)
-            .order('id')
-            .range(page * 25, (page + 1) * 25),
-  );
+  Future<List<AdminRow>> overdueOrders(
+    int page, {
+    List<String>? workerIds,
+  }) async {
+    var filtered = _overdue(
+      table('preventive_work_order')
+          .select(orderFields)
+          .isFilter('cancelled_at', null),
+    );
+    if (workerIds != null) {
+      filtered = filtered.inFilter('worker_id', workerIds);
+    }
+    return filtered
+        .order('scheduled_for', ascending: false)
+        .order('id')
+        .range(page * 25, (page + 1) * 25);
+  }
+
+  List<String> matchingWorkerIds(
+    Map<String, AdminRow> workers,
+    String search,
+  ) {
+    final term = search.trim().toLowerCase();
+    if (term.isEmpty) return workers.keys.toList();
+    return [
+      for (final entry in workers.entries)
+        if ('${entry.value['full_name'] ?? ''} ${entry.value['employee_id'] ?? ''}'
+            .toLowerCase()
+            .contains(term))
+          entry.key,
+    ];
+  }
 
   Future<List<String>> scheduledTaskNames() async =>
       (await client.rpc<List<dynamic>>('admin_scheduled_task_names'))
