@@ -15,18 +15,96 @@ class AdminOverdueTasks extends StatefulWidget {
 
 class _AdminOverdueTasksState extends State<AdminOverdueTasks> {
   int page = 0;
-  late var listing = load();
+  final _searchController = TextEditingController();
+  String _appliedSearch = '';
+  Map<String, AdminRow> _workers = {};
+  List<AdminRow>? _orders;
+  bool _loading = true;
+  String? _error;
+  int _requestId = 0;
   final _notifiedIds = <String>{};
 
-  Future<(List<AdminRow>, Map<String, AdminRow>)> load() async {
-    final rows = await widget.data.overdueOrders(page);
-    final workers = rows.isEmpty
-        ? const <String, AdminRow>{}
-        : await widget.data.workerDirectory();
-    return (rows, workers);
+  @override
+  void initState() {
+    super.initState();
+    _fetchPage(0);
   }
 
-  void reload() => setState(() => listing = load());
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _fetchPage(int targetPage, {bool scrollToTop = false}) async {
+    final requestId = ++_requestId;
+    setState(() {
+      page = targetPage;
+      _loading = true;
+      _error = null;
+    });
+    if (scrollToTop) {
+      final scrollable = Scrollable.maybeOf(context);
+      if (scrollable != null && scrollable.position.hasPixels) {
+        scrollable.position.jumpTo(0);
+      }
+    }
+    try {
+      final search = _appliedSearch.trim();
+      List<String>? filteredWorkerIds;
+      if (search.isNotEmpty) {
+        if (_workers.isEmpty) {
+          _workers = await widget.data.workerDirectory();
+        }
+        filteredWorkerIds = widget.data.matchingWorkerIds(_workers, search);
+        if (filteredWorkerIds.isEmpty) {
+          if (!mounted || requestId != _requestId) return;
+          setState(() {
+            _orders = const [];
+            _loading = false;
+          });
+          return;
+        }
+      }
+      final rows = await widget.data.overdueOrders(
+        targetPage,
+        workerIds: filteredWorkerIds,
+      );
+      if (rows.isNotEmpty && _workers.isEmpty) {
+        _workers = await widget.data.workerDirectory();
+      }
+      if (!mounted || requestId != _requestId) return;
+      setState(() {
+        _orders = rows;
+        _loading = false;
+      });
+    } catch (failure) {
+      if (!mounted || requestId != _requestId) return;
+      setState(() {
+        _error = adminError(failure);
+        _loading = false;
+      });
+    }
+  }
+
+  void _applySearch() {
+    final next = _searchController.text.trim();
+    if (next == _appliedSearch && page == 0) return;
+    _appliedSearch = next;
+    _fetchPage(0);
+  }
+
+  void _clearSearch() {
+    _searchController.clear();
+    if (_appliedSearch.isEmpty) {
+      setState(() {});
+      return;
+    }
+    _appliedSearch = '';
+    _fetchPage(0);
+  }
+
+  void reload() => _fetchPage(page);
 
   String _initials(String name) {
     final parts = name
@@ -457,217 +535,378 @@ class _AdminOverdueTasksState extends State<AdminOverdueTasks> {
             boxShadow: ModernAdminPalette.cardShadow,
           ),
           clipBehavior: Clip.antiAlias,
-          child: AdminLoad(listing, (result) {
-            final (orders, workers) = result;
-            final visibleRows = orders.take(25).toList();
-            final hasNext = orders.length > 25;
-
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 20,
-                    vertical: 15,
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
-                        'Overdue work orders',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: ModernAdminPalette.ink,
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: visibleRows.isEmpty
-                              ? ModernAdminPalette.emeraldSoft
-                              : ModernAdminPalette.roseSoft,
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(
-                            color: visibleRows.isEmpty
-                                ? ModernAdminPalette.emeraldBorder
-                                : ModernAdminPalette.roseBorder,
-                          ),
-                        ),
-                        child: Text(
-                          visibleRows.isEmpty
-                              ? 'All on track'
-                              : '${visibleRows.length}${hasNext ? '+' : ''} overdue',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: visibleRows.isEmpty
-                                ? ModernAdminPalette.emeraldDark
-                                : ModernAdminPalette.roseDark,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Search Toolbar
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 15,
                 ),
-                const Divider(height: 1, color: ModernAdminPalette.border),
-
-                if (visibleRows.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 24,
-                      vertical: 52,
+                child: Wrap(
+                  spacing: 12,
+                  runSpacing: 10,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const Text(
+                      'Overdue work orders',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: ModernAdminPalette.ink,
+                      ),
                     ),
-                    child: Center(
-                      child: Column(
-                        children: [
-                          Container(
-                            width: 56,
-                            height: 56,
-                            decoration: BoxDecoration(
-                              color: ModernAdminPalette.emeraldSoft,
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(
-                                color: ModernAdminPalette.emeraldBorder,
-                              ),
-                            ),
-                            child: const Icon(
-                              Icons.task_alt_rounded,
-                              size: 28,
-                              color: ModernAdminPalette.emerald,
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          const Text(
-                            'No overdue tasks',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 320),
+                          child: TextField(
+                            controller: _searchController,
+                            onChanged: (_) => setState(() {}),
+                            onSubmitted: (_) => _applySearch(),
+                            style: const TextStyle(
+                              fontSize: 13.5,
                               color: ModernAdminPalette.ink,
                             ),
-                          ),
-                          const SizedBox(height: 4),
-                          const Text(
-                            'Every scheduled preventive task is either completed or still within its schedule.',
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: ModernAdminPalette.inkMuted,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                else
-                  _buildTable(visibleRows, workers),
-
-                if (page > 0 || hasNext) ...[
-                  const Divider(height: 1, color: ModernAdminPalette.border),
-                  Container(
-                    color: ModernAdminPalette.canvas,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 12,
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: ModernAdminPalette.surface,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: ModernAdminPalette.border,
-                            ),
-                          ),
-                          child: Text(
-                            'Page ${page + 1}',
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                              color: ModernAdminPalette.inkSecondary,
+                            decoration: InputDecoration(
+                              hintText: 'Search employee name or ID...',
+                              hintStyle: const TextStyle(
+                                fontSize: 13.5,
+                                color: ModernAdminPalette.inkFaint,
+                              ),
+                              prefixIcon: const Icon(
+                                Icons.search_rounded,
+                                size: 19,
+                                color: ModernAdminPalette.inkMuted,
+                              ),
+                              suffixIcon: _searchController.text.isNotEmpty
+                                  ? IconButton(
+                                      tooltip: 'Clear search',
+                                      onPressed: _clearSearch,
+                                      icon: const Icon(
+                                        Icons.close_rounded,
+                                        size: 17,
+                                        color: ModernAdminPalette.inkMuted,
+                                      ),
+                                    )
+                                  : null,
+                              filled: true,
+                              fillColor: ModernAdminPalette.canvas,
+                              isDense: true,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 11,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(11),
+                                borderSide: const BorderSide(
+                                  color: ModernAdminPalette.border,
+                                ),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(11),
+                                borderSide: const BorderSide(
+                                  color: ModernAdminPalette.border,
+                                ),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(11),
+                                borderSide: const BorderSide(
+                                  color: ModernAdminPalette.indigo,
+                                  width: 1.5,
+                                ),
+                              ),
                             ),
                           ),
                         ),
-                        Row(
-                          children: [
-                            OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor:
-                                    ModernAdminPalette.inkSecondary,
-                                side: const BorderSide(
-                                  color: ModernAdminPalette.border,
-                                ),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 10,
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(9),
-                                ),
-                              ),
-                              onPressed: page > 0
-                                  ? () {
-                                      page -= 1;
-                                      reload();
-                                    }
-                                  : null,
-                              icon: const Icon(
-                                Icons.chevron_left_rounded,
-                                size: 18,
-                              ),
-                              label: const Text(
-                                'Previous',
-                                style: TextStyle(fontWeight: FontWeight.w600),
-                              ),
+                        FilledButton.tonalIcon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: ModernAdminPalette.indigoSoft,
+                            foregroundColor: ModernAdminPalette.indigoDark,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 15,
+                              vertical: 12,
                             ),
-                            const SizedBox(width: 8),
-                            OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor:
-                                    ModernAdminPalette.inkSecondary,
-                                side: const BorderSide(
-                                  color: ModernAdminPalette.border,
-                                ),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 10,
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(9),
-                                ),
-                              ),
-                              onPressed: hasNext
-                                  ? () {
-                                      page += 1;
-                                      reload();
-                                    }
-                                  : null,
-                              icon: const Icon(
-                                Icons.chevron_right_rounded,
-                                size: 18,
-                              ),
-                              label: const Text(
-                                'Next',
-                                style: TextStyle(fontWeight: FontWeight.w600),
-                              ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(11),
                             ),
-                          ],
+                          ),
+                          onPressed: _applySearch,
+                          icon: const Icon(Icons.search_rounded, size: 17),
+                          label: const Text(
+                            'Search',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                            ),
+                          ),
                         ),
                       ],
                     ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1, color: ModernAdminPalette.border),
+              if (_loading)
+                const LinearProgressIndicator(
+                  minHeight: 3,
+                  color: ModernAdminPalette.indigo,
+                  backgroundColor: ModernAdminPalette.indigoSoft,
+                ),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _error!,
+                        style: const TextStyle(
+                          color: ModernAdminPalette.roseDark,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed: reload,
+                        icon: const Icon(Icons.refresh_rounded, size: 17),
+                        label: const Text('Retry'),
+                      ),
+                    ],
                   ),
-                ],
+                )
+              else if (_orders == null)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 48),
+                  child: Center(
+                    child: Text(
+                      'Loading overdue work orders...',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        color: ModernAdminPalette.inkMuted,
+                      ),
+                    ),
+                  ),
+                )
+              else ...[
+                Builder(
+                  builder: (context) {
+                    final orders = _orders!;
+                    final visibleRows = orders.take(25).toList();
+                    final hasNext = orders.length > 25;
+                    final searching = _appliedSearch.isNotEmpty;
+
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (visibleRows.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 24,
+                              vertical: 52,
+                            ),
+                            child: Center(
+                              child: Column(
+                                children: [
+                                  Container(
+                                    width: 56,
+                                    height: 56,
+                                    decoration: BoxDecoration(
+                                      color: searching
+                                          ? ModernAdminPalette.subtle
+                                          : ModernAdminPalette.emeraldSoft,
+                                      borderRadius: BorderRadius.circular(16),
+                                      border: Border.all(
+                                        color: searching
+                                            ? ModernAdminPalette.border
+                                            : ModernAdminPalette.emeraldBorder,
+                                      ),
+                                    ),
+                                    child: Icon(
+                                      searching
+                                          ? Icons.search_off_rounded
+                                          : Icons.task_alt_rounded,
+                                      size: 28,
+                                      color: searching
+                                          ? ModernAdminPalette.inkFaint
+                                          : ModernAdminPalette.emerald,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Text(
+                                    searching
+                                        ? 'No matching overdue tasks'
+                                        : 'No overdue tasks',
+                                    style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                      color: ModernAdminPalette.ink,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    searching
+                                        ? 'No overdue tasks matched employee "$_appliedSearch".'
+                                        : 'Every scheduled preventive task is either completed or still within its schedule.',
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      color: ModernAdminPalette.inkMuted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          )
+                        else
+                          Opacity(
+                            opacity: _loading ? 0.55 : 1,
+                            child: _buildTable(visibleRows, _workers),
+                          ),
+
+                        if (page > 0 || hasNext) ...[
+                          const Divider(
+                            height: 1,
+                            color: ModernAdminPalette.border,
+                          ),
+                          Container(
+                            color: ModernAdminPalette.canvas,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 20,
+                              vertical: 12,
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: ModernAdminPalette.surface,
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(
+                                          color: ModernAdminPalette.border,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        'Page ${page + 1}',
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                          color:
+                                              ModernAdminPalette.inkSecondary,
+                                        ),
+                                      ),
+                                    ),
+                                    if (_loading) ...[
+                                      const SizedBox(width: 10),
+                                      const SizedBox(
+                                        width: 15,
+                                        height: 15,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: ModernAdminPalette.indigo,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                Row(
+                                  children: [
+                                    OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor:
+                                            ModernAdminPalette.inkSecondary,
+                                        backgroundColor:
+                                            ModernAdminPalette.surface,
+                                        side: const BorderSide(
+                                          color: ModernAdminPalette.border,
+                                        ),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 10,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius:
+                                              BorderRadius.circular(9),
+                                        ),
+                                      ),
+                                      onPressed: !_loading && page > 0
+                                          ? () => _fetchPage(
+                                              page - 1,
+                                              scrollToTop: true,
+                                            )
+                                          : null,
+                                      icon: const Icon(
+                                        Icons.chevron_left_rounded,
+                                        size: 18,
+                                      ),
+                                      label: const Text(
+                                        'Previous',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor:
+                                            ModernAdminPalette.inkSecondary,
+                                        backgroundColor:
+                                            ModernAdminPalette.surface,
+                                        side: const BorderSide(
+                                          color: ModernAdminPalette.border,
+                                        ),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 10,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius:
+                                              BorderRadius.circular(9),
+                                        ),
+                                      ),
+                                      iconAlignment: IconAlignment.end,
+                                      onPressed: !_loading && hasNext
+                                          ? () => _fetchPage(
+                                              page + 1,
+                                              scrollToTop: true,
+                                            )
+                                          : null,
+                                      icon: const Icon(
+                                        Icons.chevron_right_rounded,
+                                        size: 18,
+                                      ),
+                                      label: const Text(
+                                        'Next',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                    );
+                  },
+                ),
               ],
-            );
-          }, retry: reload),
+            ],
+          ),
         ),
       ],
     ),

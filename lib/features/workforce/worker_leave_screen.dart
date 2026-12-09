@@ -4,7 +4,6 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/theme/neomorphic_theme.dart';
 import '../../core/utils/formatters.dart';
-import '../../core/widgets/common.dart';
 import '../../core/widgets/worker_calendar_dialog.dart';
 import '../preventive/data/assigned_work_repository.dart' show malaysiaToday;
 import 'leave_document_button.dart';
@@ -41,15 +40,194 @@ class WorkerLeaveEntry extends StatelessWidget {
     BuildContext context,
     WorkerLeaveRepository repository,
   ) async {
-    final saved = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
-        builder: (_) =>
-            _LeaveForm(repository: repository, darkAppearance: darkAppearance),
+    final submitted =
+        await Navigator.of(
+          context,
+        ).push<({String type, String period, String duration})>(
+          MaterialPageRoute(
+            builder: (_) => _LeaveForm(
+              repository: repository,
+              darkAppearance: darkAppearance,
+            ),
+          ),
+        );
+    if (submitted != null && context.mounted) {
+      await _showSubmittedDialog(context, submitted);
+    }
+  }
+
+  Future<void> _showSubmittedDialog(
+    BuildContext context,
+    ({String type, String period, String duration}) submitted,
+  ) async {
+    final dark =
+        darkAppearance?.value ??
+        Theme.of(context).brightness == Brightness.dark;
+    final palette = NeomorphicPalette(dark);
+    final innerBg = dark
+        ? Colors.white.withValues(alpha: 0.07)
+        : Colors.white.withValues(alpha: 0.62);
+    final innerBorder = dark
+        ? Colors.white.withValues(alpha: 0.12)
+        : Colors.white.withValues(alpha: 0.9);
+    const emerald = Color(0xFF10B981);
+
+    Widget summaryRow(String label, String value) => Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            color: palette.muted,
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            value,
+            textAlign: TextAlign.end,
+            style: TextStyle(
+              color: palette.ink,
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ],
+    );
+
+    await showDialog<void>(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: dark ? 0.62 : 0.36),
+      builder: (dialogContext) => Dialog(
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 360),
+          child: NeomorphicPanel(
+            palette: palette,
+            prominent: true,
+            padding: const EdgeInsets.fromLTRB(22, 18, 22, 22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Align(
+                  alignment: Alignment.topRight,
+                  child: Material(
+                    color: innerBg,
+                    shape: CircleBorder(side: BorderSide(color: innerBorder)),
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: () => Navigator.pop(dialogContext),
+                      child: Padding(
+                        padding: const EdgeInsets.all(7),
+                        child: Icon(
+                          Icons.close_rounded,
+                          size: 18,
+                          color: palette.muted,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+
+                // Layered glowing emerald checkmark badge
+                Center(
+                  child: Container(
+                    width: 68,
+                    height: 68,
+                    padding: const EdgeInsets.all(7),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: emerald.withValues(alpha: dark ? 0.2 : 0.13),
+                      border: Border.all(
+                        color: emerald.withValues(alpha: dark ? 0.38 : 0.26),
+                        width: 1.5,
+                      ),
+                    ),
+                    child: Container(
+                      decoration: const BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [Color(0xFF34D399), Color(0xFF059669)],
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Color(0x4D10B981),
+                            blurRadius: 12,
+                            offset: Offset(0, 4),
+                          ),
+                        ],
+                      ),
+                      child: const Icon(
+                        Icons.check_rounded,
+                        size: 30,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+
+                Text(
+                  'Leave request submitted',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: palette.ink,
+                    fontSize: 19,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Your leave request has been sent to your administrator for review.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: palette.muted,
+                    fontSize: 13,
+                    height: 1.45,
+                  ),
+                ),
+                const SizedBox(height: 16),
+
+                // Submitted details summary card
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: innerBg,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: innerBorder),
+                  ),
+                  child: Column(
+                    children: [
+                      summaryRow('Leave type', submitted.type),
+                      const SizedBox(height: 8),
+                      summaryRow('Period', submitted.period),
+                      const SizedBox(height: 8),
+                      summaryRow('Duration', submitted.duration),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 20),
+
+                NeomorphicPrimaryButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  label: 'Done',
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
-    if (saved == true && context.mounted) {
-      showMessage(context, 'Leave request submitted.');
-    }
   }
 
   @override
@@ -1051,7 +1229,16 @@ class _LeaveFormState extends State<_LeaveForm> {
         _reason.text.trim(),
         document: _document,
       );
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) {
+        final period = first == last
+            ? dateLabel(first)
+            : '${dateLabel(first)} – ${dateLabel(last)}';
+        Navigator.pop(context, (
+          type: leaveTypes[_kind!] ?? 'Leave',
+          period: period,
+          duration: _leaveDuration(first, last),
+        ));
+      }
     } on PostgrestException catch (error) {
       if (mounted) {
         setState(

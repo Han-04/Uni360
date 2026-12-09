@@ -16,8 +16,9 @@ class AdminCleaningOptimizer extends StatefulWidget {
 }
 
 class _AdminCleaningOptimizerState extends State<AdminCleaningOptimizer> {
-  late var eventSchedules = widget.data.publishedEventSchedules(0);
-  late var routineDrafts = widget.data.routineDrafts(0);
+  bool showingHistory = false;
+  late var eventSchedules = _loadEventSchedules(0);
+  late var routineDrafts = _loadRoutineDrafts(0);
   AdminRow? selectedRoutine;
   AdminRow? selectedEvent;
   bool creatingEvent = false;
@@ -25,12 +26,94 @@ class _AdminCleaningOptimizerState extends State<AdminCleaningOptimizer> {
   int routinePage = 0;
   int page = 0;
 
+  static const _pageSize = 15;
+  static const _maxRpcPages = 20;
+
+  DateTime? _parseIsoDate(Object? value) {
+    final raw = value?.toString().trim() ?? '';
+    if (raw.length < 10) return null;
+    final parsed = DateTime.tryParse(raw.substring(0, 10));
+    if (parsed == null) return null;
+    return DateTime.utc(parsed.year, parsed.month, parsed.day);
+  }
+
+  bool _isRoutineEnded(AdminRow row, DateTime today) {
+    final end =
+        _parseIsoDate(row['last_date']) ?? _parseIsoDate(row['first_date']);
+    return end != null && end.isBefore(today);
+  }
+
+  bool _isEventEnded(AdminRow row, DateTime today) {
+    final dates = (row['event_dates'] as List? ?? const [])
+        .map(_parseIsoDate)
+        .whereType<DateTime>()
+        .toList();
+    if (dates.isEmpty) return false;
+    final latest = dates.reduce((a, b) => a.isAfter(b) ? a : b);
+    return latest.isBefore(today);
+  }
+
+  Future<List<AdminRow>> _loadFilteredPages({
+    required Future<List<AdminRow>> Function(int rpcPage) fetchPage,
+    required bool Function(AdminRow row, DateTime today) isEnded,
+    required bool ended,
+    required int targetPage,
+  }) async {
+    final today = adminToday();
+    final needed = (targetPage + 1) * _pageSize + 1;
+    final matched = <AdminRow>[];
+    for (var rpcPage = 0; rpcPage < _maxRpcPages; rpcPage++) {
+      final batch = await fetchPage(rpcPage);
+      final hasMore = batch.length > _pageSize;
+      final items = hasMore ? batch.take(_pageSize) : batch;
+      for (final row in items) {
+        if (isEnded(row, today) == ended) {
+          matched.add(row);
+        }
+      }
+      if (!hasMore || matched.length >= needed) break;
+    }
+    return matched.skip(targetPage * _pageSize).take(_pageSize + 1).toList();
+  }
+
+  Future<List<AdminRow>> _loadRoutineDrafts(int targetPage) =>
+      _loadFilteredPages(
+        fetchPage: widget.data.routineDrafts,
+        isEnded: _isRoutineEnded,
+        ended: showingHistory,
+        targetPage: targetPage,
+      );
+
+  Future<List<AdminRow>> _loadEventSchedules(int targetPage) =>
+      _loadFilteredPages(
+        fetchPage: widget.data.publishedEventSchedules,
+        isEnded: _isEventEnded,
+        ended: showingHistory,
+        targetPage: targetPage,
+      );
+
+  void _setHistoryMode(bool value) {
+    if (showingHistory == value) return;
+    setState(() {
+      showingHistory = value;
+      selectedRoutine = null;
+      selectedEvent = null;
+      creatingEvent = false;
+      previewingRoutine = false;
+      routinePage = 0;
+      page = 0;
+      routineDrafts = _loadRoutineDrafts(0);
+      eventSchedules = _loadEventSchedules(0);
+    });
+    Scrollable.maybeOf(context)?.position.jumpTo(0);
+  }
+
   void listSchedules([int? nextPage]) {
     setState(() {
       selectedEvent = null;
       creatingEvent = false;
       page = nextPage ?? page;
-      eventSchedules = widget.data.publishedEventSchedules(page);
+      eventSchedules = _loadEventSchedules(page);
     });
     Scrollable.maybeOf(context)?.position.jumpTo(0);
   }
@@ -40,7 +123,7 @@ class _AdminCleaningOptimizerState extends State<AdminCleaningOptimizer> {
       selectedRoutine = null;
       previewingRoutine = false;
       routinePage = nextPage;
-      routineDrafts = widget.data.routineDrafts(nextPage);
+      routineDrafts = _loadRoutineDrafts(nextPage);
     });
     Scrollable.maybeOf(context)?.position.jumpTo(0);
   }
@@ -116,46 +199,121 @@ class _AdminCleaningOptimizerState extends State<AdminCleaningOptimizer> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (showingHistory) ...[
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => _setHistoryMode(false),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                    child: Text(
+                      'Auto Schedule Task',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: ModernAdminPalette.indigo,
+                      ),
+                    ),
+                  ),
+                ),
+                const Icon(
+                  Icons.chevron_right_rounded,
+                  size: 16,
+                  color: ModernAdminPalette.inkFaint,
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: ModernAdminPalette.subtle,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: ModernAdminPalette.border),
+                  ),
+                  child: const Text(
+                    'History',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: ModernAdminPalette.inkSecondary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+          ],
+
           // Modern Hero Header
-          Wrap(
-            spacing: 16,
-            runSpacing: 14,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              const Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Auto Schedule Task',
-                    style: TextStyle(
-                      fontSize: 26,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.6,
-                      color: ModernAdminPalette.ink,
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              spacing: 16,
+              runSpacing: 14,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (showingHistory) ...[
+                      Container(
+                        width: 48,
+                        height: 48,
+                        decoration: BoxDecoration(
+                          color: ModernAdminPalette.indigoSoft,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: ModernAdminPalette.indigoBorder,
+                          ),
+                        ),
+                        child: const Icon(
+                          Icons.history_rounded,
+                          color: ModernAdminPalette.indigo,
+                          size: 24,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                    ],
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          showingHistory
+                              ? 'Schedule history'
+                              : 'Auto Schedule Task',
+                          style: const TextStyle(
+                            fontSize: 26,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.6,
+                            color: ModernAdminPalette.ink,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          showingHistory
+                              ? 'Published routine tasks and event schedules that have already ended.'
+                              : 'Generate and manage OR-Tools optimized campus routines and special event schedules.',
+                          style: const TextStyle(
+                            fontSize: 14,
+                            color: ModernAdminPalette.inkMuted,
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                  SizedBox(height: 4),
-                  Text(
-                    'Generate and manage OR-Tools optimized campus routines and special event schedules.',
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: ModernAdminPalette.inkMuted,
-                    ),
-                  ),
-                ],
-              ),
-              Wrap(
-                spacing: 10,
-                runSpacing: 8,
-                children: [
+                  ],
+                ),
+                if (showingHistory)
                   OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: ModernAdminPalette.indigoDark,
+                      foregroundColor: ModernAdminPalette.inkSecondary,
                       backgroundColor: ModernAdminPalette.surface,
-                      side: const BorderSide(
-                        color: ModernAdminPalette.indigoBorder,
-                      ),
+                      side: const BorderSide(color: ModernAdminPalette.border),
                       padding: const EdgeInsets.symmetric(
                         horizontal: 16,
                         vertical: 14,
@@ -164,35 +322,86 @@ class _AdminCleaningOptimizerState extends State<AdminCleaningOptimizer> {
                         borderRadius: BorderRadius.circular(12),
                       ),
                     ),
-                    onPressed: () => openEventSchedule(),
-                    icon: const Icon(Icons.add_rounded, size: 18),
+                    onPressed: () => _setHistoryMode(false),
+                    icon: const Icon(Icons.arrow_back_rounded, size: 18),
                     label: const Text(
-                      'Add event schedule',
+                      'Back to schedules',
                       style: TextStyle(fontWeight: FontWeight.w600),
                     ),
-                  ),
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: ModernAdminPalette.indigo,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 14,
+                  )
+                else
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: ModernAdminPalette.indigoDark,
+                          backgroundColor: ModernAdminPalette.surface,
+                          side: const BorderSide(
+                            color: ModernAdminPalette.indigoBorder,
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 14,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: () => openEventSchedule(),
+                        icon: const Icon(Icons.add_rounded, size: 18),
+                        label: const Text(
+                          'Add event schedule',
+                          style: TextStyle(fontWeight: FontWeight.w600),
+                        ),
                       ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: ModernAdminPalette.indigo,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 18,
+                            vertical: 14,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: () =>
+                            setState(() => previewingRoutine = true),
+                        icon: const Icon(Icons.bolt_rounded, size: 19),
+                        label: const Text(
+                          'Generate routine schedule',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
                       ),
-                    ),
-                    onPressed: () => setState(() => previewingRoutine = true),
-                    icon: const Icon(Icons.bolt_rounded, size: 19),
-                    label: const Text(
-                      'Generate routine schedule',
-                      style: TextStyle(fontWeight: FontWeight.w700),
-                    ),
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: ModernAdminPalette.indigo,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 20,
+                            vertical: 15,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: () => _setHistoryMode(true),
+                        icon: const Icon(Icons.history_rounded, size: 19),
+                        label: const Text(
+                          'History',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-            ],
+              ],
+            ),
           ),
           const SizedBox(height: 24),
 
@@ -237,11 +446,11 @@ class _AdminCleaningOptimizerState extends State<AdminCleaningOptimizer> {
                   ),
                 ),
                 const SizedBox(width: 12),
-                const Expanded(
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
+                      const Text(
                         'Routine Task',
                         style: TextStyle(
                           fontSize: 17,
@@ -250,8 +459,10 @@ class _AdminCleaningOptimizerState extends State<AdminCleaningOptimizer> {
                         ),
                       ),
                       Text(
-                        'Published daily, weekly, and monthly schedules',
-                        style: TextStyle(
+                        showingHistory
+                            ? 'Ended daily, weekly, and monthly schedules'
+                            : 'Published daily, weekly, and monthly schedules not yet ended',
+                        style: const TextStyle(
                           fontSize: 12.5,
                           color: ModernAdminPalette.inkMuted,
                         ),
@@ -278,10 +489,15 @@ class _AdminCleaningOptimizerState extends State<AdminCleaningOptimizer> {
               final visible = rows.take(15).toList();
               if (visible.isEmpty) {
                 return _EmptyTableState(
-                  icon: Icons.event_repeat_rounded,
-                  title: 'No published routine schedules yet',
-                  subtitle:
-                      'Click "Generate routine schedule" above to create and publish a daily, weekly, or monthly schedule.',
+                  icon: showingHistory
+                      ? Icons.history_rounded
+                      : Icons.event_repeat_rounded,
+                  title: showingHistory
+                      ? 'No ended routine schedules yet'
+                      : 'No active routine schedules',
+                  subtitle: showingHistory
+                      ? 'Published routine schedules move here automatically once their end date has passed.'
+                      : 'Click "Generate routine schedule" above to create and publish a daily, weekly, or monthly schedule.',
                 );
               }
               return Column(
@@ -444,27 +660,35 @@ class _AdminCleaningOptimizerState extends State<AdminCleaningOptimizer> {
                     vertical: 4,
                   ),
                   decoration: BoxDecoration(
-                    color: ModernAdminPalette.emeraldSoft,
+                    color: showingHistory
+                        ? ModernAdminPalette.subtle
+                        : ModernAdminPalette.emeraldSoft,
                     borderRadius: BorderRadius.circular(20),
                     border: Border.all(
-                      color: ModernAdminPalette.emeraldBorder,
+                      color: showingHistory
+                          ? ModernAdminPalette.border
+                          : ModernAdminPalette.emeraldBorder,
                     ),
                   ),
-                  child: const Row(
+                  child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
                         Icons.circle,
                         size: 7,
-                        color: ModernAdminPalette.emerald,
+                        color: showingHistory
+                            ? ModernAdminPalette.inkMuted
+                            : ModernAdminPalette.emerald,
                       ),
-                      SizedBox(width: 6),
+                      const SizedBox(width: 6),
                       Text(
-                        'Published',
+                        showingHistory ? 'Ended' : 'Published',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
-                          color: ModernAdminPalette.emeraldDark,
+                          color: showingHistory
+                              ? ModernAdminPalette.inkSecondary
+                              : ModernAdminPalette.emeraldDark,
                         ),
                       ),
                     ],
@@ -541,11 +765,11 @@ class _AdminCleaningOptimizerState extends State<AdminCleaningOptimizer> {
                   ),
                 ),
                 const SizedBox(width: 12),
-                const Expanded(
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
+                      const Text(
                         'Event Schedule',
                         style: TextStyle(
                           fontSize: 17,
@@ -554,8 +778,10 @@ class _AdminCleaningOptimizerState extends State<AdminCleaningOptimizer> {
                         ),
                       ),
                       Text(
-                        'Published ad-hoc and multi-day special campus event tasks',
-                        style: TextStyle(
+                        showingHistory
+                            ? 'Ended special campus event schedules'
+                            : 'Published ad-hoc and multi-day special campus event tasks not yet ended',
+                        style: const TextStyle(
                           fontSize: 12.5,
                           color: ModernAdminPalette.inkMuted,
                         ),
@@ -572,26 +798,31 @@ class _AdminCleaningOptimizerState extends State<AdminCleaningOptimizer> {
                     color: ModernAdminPalette.inkMuted,
                   ),
                 ),
-                const SizedBox(width: 6),
-                FilledButton.tonalIcon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: ModernAdminPalette.indigoSoft,
-                    foregroundColor: ModernAdminPalette.indigoDark,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 11,
+                if (!showingHistory) ...[
+                  const SizedBox(width: 6),
+                  FilledButton.tonalIcon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: ModernAdminPalette.indigoSoft,
+                      foregroundColor: ModernAdminPalette.indigoDark,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 11,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
                     ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
+                    onPressed: () => openEventSchedule(),
+                    icon: const Icon(Icons.add_rounded, size: 17),
+                    label: const Text(
+                      'Add event schedule',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
+                      ),
                     ),
                   ),
-                  onPressed: () => openEventSchedule(),
-                  icon: const Icon(Icons.add_rounded, size: 17),
-                  label: const Text(
-                    'Add event schedule',
-                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
-                  ),
-                ),
+                ],
               ],
             ),
           ),
@@ -601,11 +832,16 @@ class _AdminCleaningOptimizerState extends State<AdminCleaningOptimizer> {
             (rows) {
               final visible = rows.take(15).toList();
               if (visible.isEmpty) {
-                return const _EmptyTableState(
-                  icon: Icons.celebration_outlined,
-                  title: 'No published event schedules yet',
-                  subtitle:
-                      'Click "Add event schedule" to schedule temporary tasks for upcoming campus events.',
+                return _EmptyTableState(
+                  icon: showingHistory
+                      ? Icons.history_rounded
+                      : Icons.celebration_outlined,
+                  title: showingHistory
+                      ? 'No ended event schedules yet'
+                      : 'No active event schedules',
+                  subtitle: showingHistory
+                      ? 'Published event schedules move here automatically once their last event date has passed.'
+                      : 'Click "Add event schedule" to schedule temporary tasks for upcoming campus events.',
                 );
               }
               return Column(

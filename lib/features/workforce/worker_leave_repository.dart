@@ -130,6 +130,7 @@ class WorkerLeaveRepository {
 
   Future<List<WorkerLeave>> list({
     String? workerId,
+    List<String>? workerIds,
     String? status,
     int page = 0,
   }) async {
@@ -138,6 +139,7 @@ class WorkerLeaveRepository {
         .from('worker_leave_request')
         .select(_fields);
     if (workerId != null) query = query.eq('worker_id', workerId);
+    if (workerIds != null) query = query.inFilter('worker_id', workerIds);
     if (status != null) query = query.eq('status', status);
     final rows = await query
         .order('requested_at')

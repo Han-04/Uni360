@@ -124,9 +124,10 @@ typedef _Row = Map<String, dynamic>;
 
 class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
   late DateTime _month = malaysiaToday().copyWith(day: 1);
-  late Future<(_Row, int?)> _registration = _loadRegistration();
+  late Future<(_Row, int?, List<_Row>)> _registration = _loadRegistration();
   Future<_Row>? _history;
   bool _busy = false;
+  bool _showAllDeductions = false;
 
   Future<T> _rpc<T>(String name, {Map<String, dynamic>? params}) async {
     if (widget.client.auth.currentUser?.id != widget.workerId) {
@@ -135,10 +136,16 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
     return widget.client.rpc<T>(name, params: params);
   }
 
-  Future<(_Row, int?)> _loadRegistration() async {
+  Future<(_Row, int?, List<_Row>)> _loadRegistration() async {
     final clock = await _rpc<_Row>('staff_clock');
     final scores = await _rpc<List<dynamic>>('staff_performance');
-    return (clock, scores.isEmpty ? null : scores.first['score'] as int?);
+    if (scores.isEmpty) return (clock, null, const <_Row>[]);
+    final first = scores.first as _Row;
+    final rawDeductions = first['deductions'];
+    final deductions = rawDeductions is List
+        ? rawDeductions.whereType<Map>().map((e) => _Row.from(e)).toList()
+        : const <_Row>[];
+    return (clock, first['score'] as int?, deductions);
   }
 
   Future<_Row> _loadHistory() => _rpc<_Row>(
@@ -406,7 +413,7 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
           setState(() => _registration = _loadRegistration());
         });
       }
-      final (clock, score) = data;
+      final (clock, score, deductions) = data;
       final clockIn = _time(context, clock['clock_in']);
       final clockOut = _time(context, clock['clock_out']);
       final dark = palette.dark;
@@ -666,6 +673,7 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
               _buildScoreCard(
                 palette: palette,
                 score: score.clamp(0, 100),
+                deductions: deductions,
                 innerBorder: innerBorder,
                 subtleBg: subtleBg,
               ),
@@ -727,12 +735,14 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
   Widget _buildScoreCard({
     required NeomorphicPalette palette,
     required int score,
+    required List<_Row> deductions,
     required Color innerBorder,
     required Color subtleBg,
   }) {
     final dark = palette.dark;
     final ink = palette.ink;
     final muted = palette.muted;
+    final dividerColor = muted.withValues(alpha: dark ? 0.18 : 0.14);
     final (rating, color, softBg) = score >= 85
         ? (
             'Strong',
@@ -750,6 +760,9 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
             dark ? const Color(0xFFFCA5A5) : const Color(0xFFDC2626),
             dark ? const Color(0x33EF4444) : const Color(0xFFFEF2F2),
           );
+    final visibleDeductions = _showAllDeductions
+        ? deductions
+        : deductions.take(5).toList();
 
     return NeomorphicPanel(
       palette: palette,
@@ -844,7 +857,142 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
               valueColor: AlwaysStoppedAnimation(color),
             ),
           ),
-          const SizedBox(height: 16),
+
+          // Deduction breakdown
+          if (deductions.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(13),
+              decoration: BoxDecoration(
+                color: subtleBg,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: innerBorder),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Text(
+                        'DEDUCTION BREAKDOWN',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.7,
+                          color: muted,
+                        ),
+                      ),
+                      const Spacer(),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: softBg,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '${deductions.length} ${deductions.length == 1 ? 'item' : 'items'}',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            color: color,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  for (var i = 0; i < visibleDeductions.length; i++) ...[
+                    if (i > 0)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Divider(height: 1, color: dividerColor),
+                      ),
+                    _deductionRow(
+                      item: visibleDeductions[i],
+                      dark: dark,
+                      ink: ink,
+                      muted: muted,
+                    ),
+                  ],
+                  if (deductions.length > 5) ...[
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        style: TextButton.styleFrom(
+                          foregroundColor: palette.link,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 4,
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          textStyle: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        onPressed: () => setState(
+                          () => _showAllDeductions = !_showAllDeductions,
+                        ),
+                        icon: Icon(
+                          _showAllDeductions
+                              ? Icons.expand_less_rounded
+                              : Icons.expand_more_rounded,
+                          size: 18,
+                        ),
+                        label: Text(
+                          _showAllDeductions
+                              ? 'Show fewer'
+                              : 'Show all ${deductions.length} deductions',
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ] else if (score == 100) ...[
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: dark ? const Color(0x2610B981) : const Color(0xFFECFDF5),
+                borderRadius: BorderRadius.circular(13),
+                border: Border.all(
+                  color: const Color(0xFF10B981).withValues(alpha: 0.3),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.verified_rounded,
+                    size: 17,
+                    color: dark
+                        ? const Color(0xFF6EE7B7)
+                        : const Color(0xFF059669),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'No deductions this month — great work!',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: dark
+                            ? const Color(0xFF6EE7B7)
+                            : const Color(0xFF047857),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+
+          const SizedBox(height: 14),
           Container(
             padding: const EdgeInsets.all(13),
             decoration: BoxDecoration(
@@ -889,6 +1037,93 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _deductionRow({
+    required _Row item,
+    required bool dark,
+    required Color ink,
+    required Color muted,
+  }) {
+    final kind = (item['kind'] ?? '').toString();
+    final points = item['points'] as int? ?? 0;
+    final label = (item['label'] ?? 'Performance deduction').toString();
+    final detail = (item['detail'] ?? '').toString().trim();
+    final isSevere = points <= -5;
+    final badgeColor = isSevere
+        ? (dark ? const Color(0xFFFCA5A5) : const Color(0xFFDC2626))
+        : (dark ? const Color(0xFFFCD34D) : const Color(0xFFD97706));
+    final badgeBg = isSevere
+        ? (dark ? const Color(0x33EF4444) : const Color(0xFFFEF2F2))
+        : (dark ? const Color(0x33F59E0B) : const Color(0xFFFFFBEB));
+    final icon = switch (kind) {
+      'absent' => Icons.person_off_outlined,
+      'late_clock_in' => Icons.schedule_rounded,
+      'overdue' => Icons.assignment_late_outlined,
+      'attitude' => Icons.report_outlined,
+      _ => Icons.remove_circle_outline_rounded,
+    };
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 28,
+          height: 28,
+          decoration: BoxDecoration(
+            color: badgeBg,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Icon(icon, size: 15, color: badgeColor),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: ink,
+                  height: 1.25,
+                ),
+              ),
+              if (detail.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(
+                  detail,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: muted,
+                    height: 1.3,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+          decoration: BoxDecoration(
+            color: badgeBg,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(
+            '${points < 0 ? '−' : ''}${points.abs()}',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              color: badgeColor,
+            ),
+          ),
+        ),
+      ],
     );
   }
 
