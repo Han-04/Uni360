@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/utils/formatters.dart';
+
 import 'admin_data.dart';
 import 'admin_widgets.dart';
 
@@ -277,10 +279,7 @@ class _AdminDailyCleaningScheduleState
   ) async {
     String formatClock(Object? value) {
       final parts = (value as String).split(':');
-      return TimeOfDay(
-        hour: int.parse(parts[0]),
-        minute: int.parse(parts[1]),
-      ).format(context);
+      return clockLabel(int.parse(parts[0]), int.parse(parts[1]));
     }
 
     return await showDialog<bool>(
@@ -433,11 +432,11 @@ class _AdminDailyCleaningScheduleState
                         ? null
                         : () => chooseTime(id, index: index),
                     icon: const Icon(Icons.schedule),
-                    label: Text(time.format(context)),
+                    label: Text(clockLabel(time.hour, time.minute)),
                   ),
                   if (times.length > 1)
                     IconButton(
-                      tooltip: 'Remove ${time.format(context)}',
+                      tooltip: 'Remove ${clockLabel(time.hour, time.minute)}',
                       onPressed: saving
                           ? null
                           : () => setState(() => times.removeAt(index)),

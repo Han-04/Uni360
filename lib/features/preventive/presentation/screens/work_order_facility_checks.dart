@@ -403,7 +403,7 @@ class _WorkOrderFacilityChecksState extends State<WorkOrderFacilityChecks> {
                 const SizedBox(height: 2),
                 Text(
                   scanned
-                      ? '${dateLabel(malaysiaTime(check.scannedAt!))} · ${timeLabel(malaysiaTime(check.scannedAt!))} Malaysia time'
+                      ? '${dateLabel(malaysiaTime(check.scannedAt!))} · ${timeLabel(malaysiaTime(check.scannedAt!))}'
                       : 'Awaiting scan',
                   style: TextStyle(
                     color: scanned ? emerald : palette.muted,
@@ -594,7 +594,7 @@ class _WorkOrderPatrolCheckpointsPanelState
                           ? (cp.order == nextExpected
                                 ? 'Next checkpoint · Awaiting QR scan'
                                 : 'Awaiting QR scan')
-                          : '${timeLabel(malaysiaTime(cp.scannedAt!))} Malaysia time${cp.outOfOrder ? ' · Out of order' : ''}',
+                          : '${timeLabel(malaysiaTime(cp.scannedAt!))}${cp.outOfOrder ? ' · Out of order' : ''}',
                     ),
                     trailing: Icon(
                       !cp.isScanned

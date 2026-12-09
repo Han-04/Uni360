@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/utils/formatters.dart';
+
 import '../presentation/widgets/tarumt_patrol_map.dart';
 import 'admin_data.dart';
 import 'admin_location_picker.dart';
@@ -1064,7 +1066,7 @@ class _AdminRoutineOptimizerState extends State<AdminRoutineOptimizer> {
                               ),
                               const SizedBox(width: 6),
                               Text(
-                                time.format(context),
+                                clockLabel(time.hour, time.minute),
                                 style: const TextStyle(
                                   fontSize: 13.5,
                                   fontWeight: FontWeight.w700,

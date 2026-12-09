@@ -344,8 +344,15 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
       }
       final status = incident.status;
       final matches = switch (widget.page) {
-        CorrectiveAdminPage.dispatch || CorrectiveAdminPage.evidence =>
-          _matchesWorkQueue(incident, widget.page),
+        CorrectiveAdminPage.dispatch => _matchesWorkQueue(
+          incident,
+          widget.page,
+        ),
+        CorrectiveAdminPage.evidence =>
+          _matchesWorkQueue(incident, widget.page) ||
+              (status == 'resolved' &&
+                  !incident.archived &&
+                  !incident.withdrawn),
         CorrectiveAdminPage.assigned =>
           incident.worker != null && !incident.closed && !incident.archived,
         _ when _scope == 'all' => true,
@@ -399,7 +406,20 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
         incident.reporter,
       ].join(' ').toLowerCase().contains(search);
     }).toList()..sort((a, b) {
+      if (widget.page == CorrectiveAdminPage.evidence) {
+        final reviewOrder = (a.status == 'resolved' ? 1 : 0).compareTo(
+          b.status == 'resolved' ? 1 : 0,
+        );
+        if (reviewOrder != 0) return reviewOrder;
+        if (a.status == 'resolved') {
+          return (b.resolved ?? b.created).compareTo(a.resolved ?? a.created);
+        }
+      }
       if (widget.page == CorrectiveAdminPage.assigned) {
+        final escalations = (b.status == 'escalated' ? 1 : 0).compareTo(
+          a.status == 'escalated' ? 1 : 0,
+        );
+        if (escalations != 0) return escalations;
         final requested = (b.assistanceRequestedAt == null ? 0 : 1).compareTo(
           a.assistanceRequestedAt == null ? 0 : 1,
         );
@@ -434,8 +454,8 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
         'No repairs need assignment. Approved reports and escalated cases will appear here.',
       ),
       CorrectiveAdminPage.evidence => (
-        'Check the worker’s submitted notes and evidence, then resolve the incident or request rework.',
-        'No completed repairs are waiting for a check. Worker submissions will appear here.',
+        'Review submitted repairs and revisit resolved incidents.',
+        'No submitted repairs or resolved incidents are available.',
       ),
       _ => (
         'Search all reports you can access, including closed, withdrawn and archived cases.',
@@ -776,6 +796,7 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
           key: ValueKey(id),
           repository: widget.repository,
           id: id,
+          openEvidence: widget.page == CorrectiveAdminPage.evidence,
           onChange: _refresh,
           onBack: () => setState(() => _selected = null),
           onEdit: _report,
@@ -850,12 +871,14 @@ class _AdminIncident extends StatefulWidget {
     required this.onChange,
     required this.onBack,
     required this.onEdit,
+    required this.openEvidence,
   });
   final CorrectiveRepository repository;
   final String id;
   final VoidCallback onChange;
   final VoidCallback onBack;
   final ValueChanged<CorrectiveIncident> onEdit;
+  final bool openEvidence;
 
   @override
   State<_AdminIncident> createState() => _AdminIncidentState();
@@ -1188,21 +1211,6 @@ class _AdminIncidentState extends State<_AdminIncident> {
                 icon: const Icon(Icons.fact_check_outlined),
                 label: const Text('Review and approve'),
               ),
-              OutlinedButton(
-                onPressed: disabled
-                    ? null
-                    : () => _withNote(
-                        'request_information',
-                        'Request more information',
-                      ),
-                child: const Text('Request information'),
-              ),
-              OutlinedButton(
-                onPressed: disabled
-                    ? null
-                    : () => _withNote('inspect', 'Request physical inspection'),
-                child: const Text('Request inspection'),
-              ),
               TextButton(
                 onPressed: disabled
                     ? null
@@ -1372,12 +1380,6 @@ class _AdminIncidentState extends State<_AdminIncident> {
                 onPressed: disabled ? null : () => _escalate(incident),
                 child: const Text('Escalate'),
               ),
-              OutlinedButton(
-                onPressed: disabled
-                    ? null
-                    : () => _withNote('external', 'Record external assistance'),
-                child: const Text('External assistance'),
-              ),
               TextButton(
                 onPressed: disabled
                     ? null
@@ -1453,6 +1455,49 @@ class _AdminIncidentState extends State<_AdminIncident> {
           const CorrectiveHeading('Assigned staff'),
           correctiveGap(6),
           Text('Lead worker: ${incident.worker}'),
+          if (incident.status == 'escalated') ...[
+            correctiveGap(),
+            const CorrectiveHeading('Escalation review'),
+            for (final event
+                in detail.events
+                    .where((event) => event['event'] == 'Escalated')
+                    .take(1))
+              if (event['note'] case final String note) Text(note),
+            correctiveGap(),
+            CorrectiveEvidenceGallery(
+              repository: widget.repository,
+              paths: [
+                for (final photo in detail.photos)
+                  if (photo['attempt'] == incident.attempt)
+                    photo['path'] as String,
+              ],
+            ),
+            correctiveGap(),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                FilledButton(
+                  onPressed: disabled
+                      ? null
+                      : () => _withNote(
+                          'review_escalation_resume',
+                          'Resume repair',
+                        ),
+                  child: const Text('Resume with current worker'),
+                ),
+                OutlinedButton(
+                  onPressed: disabled
+                      ? null
+                      : () => _withNote(
+                          'review_escalation_reassign',
+                          'Return to dispatch',
+                        ),
+                  child: const Text('Return to dispatch'),
+                ),
+              ],
+            ),
+          ],
           if (incident.helperNames.isNotEmpty)
             Text('Helpers: ${incident.helperNames.join(', ')}'),
           if (request != null) ...[
@@ -1467,6 +1512,12 @@ class _AdminIncidentState extends State<_AdminIncident> {
                     .take(1))
               if (event['note'] case final String note) Text(note),
             correctiveGap(),
+            TextButton(
+              onPressed: disabled
+                  ? null
+                  : () => _withNote('decline_assistance', 'Decline assistance'),
+              child: const Text('Decline assistance'),
+            ),
             if (capacity == 0)
               const Text('No available helpers match this incident.')
             else
@@ -1508,7 +1559,7 @@ class _AdminIncidentState extends State<_AdminIncident> {
           final incident = detail?.incident;
           final panel =
               _panel ??
-              (incident?.status == 'submitted'
+              (widget.openEvidence || incident?.status == 'submitted'
                   ? _IncidentPanel.evidence
                   : _IncidentPanel.report);
           final disabled =
@@ -1577,7 +1628,6 @@ class _AdminIncidentState extends State<_AdminIncident> {
                     incident,
                     widget.repository,
                     showHeading: false,
-                    showVoiceTranscript: true,
                   ),
                   correctiveGap(),
                   Wrap(
@@ -1637,7 +1687,7 @@ class _AdminIncidentState extends State<_AdminIncident> {
                         'resolved',
                         'rejected',
                         'dismissed',
-                      }.contains(incident.status))
+                      }.contains(incident.status)) ...[
                     Align(
                       alignment: Alignment.centerLeft,
                       child: OutlinedButton.icon(
@@ -1659,6 +1709,8 @@ class _AdminIncidentState extends State<_AdminIncident> {
                         ),
                       ),
                     ),
+                    correctiveGap(),
+                  ],
                   if (options != null && incident.priorReportPhotos.isNotEmpty)
                     CorrectiveAttachmentHistory(incident, widget.repository),
                   if (options != null &&

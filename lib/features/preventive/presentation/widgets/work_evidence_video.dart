@@ -1,19 +1,25 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:url_launcher/link.dart';
 import 'package:video_player/video_player.dart';
 
 class WorkEvidenceVideo extends StatefulWidget {
-  const WorkEvidenceVideo({super.key, required this.url});
+  const WorkEvidenceVideo({
+    super.key,
+    required this.url,
+    this.autoplay = false,
+    this.audioOnly = false,
+  });
 
   final String url;
+  final bool autoplay;
+  final bool audioOnly;
 
   @override
   State<WorkEvidenceVideo> createState() => _WorkEvidenceVideoState();
 }
 
 class _WorkEvidenceVideoState extends State<WorkEvidenceVideo> {
-  final _usesExternalPlayer =
+  final _unsupportedPlatform =
       !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.windows ||
           defaultTargetPlatform == TargetPlatform.linux);
@@ -23,10 +29,22 @@ class _WorkEvidenceVideoState extends State<WorkEvidenceVideo> {
   @override
   void initState() {
     super.initState();
-    if (!_usesExternalPlayer) {
+    if (!_unsupportedPlatform) {
       final player = VideoPlayerController.networkUrl(Uri.parse(widget.url));
       _player = player;
-      _loading = player.initialize();
+      _loading = _initialize(player);
+    }
+  }
+
+  Future<void> _initialize(VideoPlayerController player) async {
+    await player.initialize();
+    if (!mounted || !widget.autoplay || (kIsWeb && widget.audioOnly)) return;
+    try {
+      if (kIsWeb) await player.setVolume(0);
+      if (!mounted) return;
+      await player.play();
+    } on Exception {
+      // Browser autoplay rules may require a press on the player controls.
     }
   }
 
@@ -36,36 +54,38 @@ class _WorkEvidenceVideoState extends State<WorkEvidenceVideo> {
     super.dispose();
   }
 
-  Widget _externalLink() => Center(
-    child: Link(
-      uri: Uri.parse(widget.url),
-      target: LinkTarget.blank,
-      builder: (context, open) => OutlinedButton.icon(
-        onPressed: open,
-        icon: const Icon(Icons.open_in_new),
-        label: const Text('Open video in browser'),
-      ),
+  Widget _message(String message) => Center(
+    child: Padding(
+      padding: const EdgeInsets.all(12),
+      child: Text(message, textAlign: TextAlign.center),
     ),
   );
 
   @override
   Widget build(BuildContext context) {
     final player = _player;
-    if (player == null) return _externalLink();
+    final media = widget.audioOnly ? 'voice message' : 'video';
+    if (player == null) {
+      return _message('In-app playback is unavailable on this platform.');
+    }
     return FutureBuilder<void>(
       future: _loading,
       builder: (context, snapshot) {
-        if (snapshot.hasError) return _externalLink();
+        if (snapshot.hasError) return _message('Could not play the $media.');
         if (snapshot.connectionState != ConnectionState.done) {
-          return const Center(
-            child: CircularProgressIndicator(semanticsLabel: 'Loading video'),
+          return Center(
+            child: CircularProgressIndicator(semanticsLabel: 'Loading $media'),
           );
         }
         return ValueListenableBuilder<VideoPlayerValue>(
           valueListenable: player,
           builder: (context, value, _) => value.hasError
-              ? _externalLink()
-              : WorkEvidenceVideoPlayback(player: player, value: value),
+              ? _message('Could not play the $media.')
+              : WorkEvidenceVideoPlayback(
+                  player: player,
+                  value: value,
+                  audioOnly: widget.audioOnly,
+                ),
         );
       },
     );
@@ -77,34 +97,47 @@ class WorkEvidenceVideoPlayback extends StatelessWidget {
     super.key,
     required this.player,
     required this.value,
+    this.audioOnly = false,
   });
 
   final VideoPlayerController player;
   final VideoPlayerValue value;
+  final bool audioOnly;
 
   @override
   Widget build(BuildContext context) {
     final duration = value.duration.inMilliseconds;
+    final media = audioOnly ? 'voice message' : 'video';
     return Column(
+      mainAxisSize: audioOnly ? MainAxisSize.min : MainAxisSize.max,
       children: [
-        Expanded(
-          child: ColoredBox(
-            color: const Color(0xFF101523),
-            child: Center(
-              child: AspectRatio(
-                aspectRatio: value.aspectRatio,
-                child: VideoPlayer(player),
+        if (!audioOnly)
+          Expanded(
+            child: ColoredBox(
+              color: const Color(0xFF101523),
+              child: Center(
+                child: AspectRatio(
+                  aspectRatio: value.aspectRatio,
+                  child: VideoPlayer(player),
+                ),
               ),
             ),
           ),
-        ),
         Row(
           children: [
             IconButton(
-              tooltip: value.isPlaying ? 'Pause video' : 'Play video',
+              tooltip: value.isPlaying ? 'Pause $media' : 'Play $media',
               icon: Icon(value.isPlaying ? Icons.pause : Icons.play_arrow),
               onPressed: value.isPlaying ? player.pause : player.play,
             ),
+            if (!audioOnly)
+              IconButton(
+                tooltip: value.volume == 0 ? 'Unmute video' : 'Mute video',
+                icon: Icon(
+                  value.volume == 0 ? Icons.volume_off : Icons.volume_up,
+                ),
+                onPressed: () => player.setVolume(value.volume == 0 ? 1 : 0),
+              ),
             Expanded(
               child: Slider(
                 value: duration == 0
@@ -113,7 +146,7 @@ class WorkEvidenceVideoPlayback extends StatelessWidget {
                           .clamp(0, 1)
                           .toDouble(),
                 semanticFormatterCallback: (fraction) =>
-                    '${(fraction * 100).round()}% of video',
+                    '${(fraction * 100).round()}% of $media',
                 onChanged: duration == 0
                     ? null
                     : (fraction) => player.seekTo(

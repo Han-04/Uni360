@@ -35,6 +35,7 @@ import AVFoundation
                 AVFormatIDKey: kAudioFormatMPEG4AAC,
                 AVSampleRateKey: 22050, AVNumberOfChannelsKey: 1
               ])
+              recorder.isMeteringEnabled = true
               self.repairRecorder = recorder
               if recorder.record() { result(nil) }
               else {
@@ -47,6 +48,19 @@ import AVFoundation
             }
           }
         }
+      case "pause":
+        self.repairRecorder?.pause()
+        result(nil)
+      case "resume":
+        if self.repairRecorder?.record() == true {
+          result(nil)
+        } else {
+          result(FlutterError(code: "recording", message: "Could not resume recording.", details: nil))
+        }
+      case "level":
+        self.repairRecorder?.updateMeters()
+        let decibels = Double(self.repairRecorder?.peakPower(forChannel: 0) ?? -160)
+        result(pow(10.0, decibels / 20.0))
       case "stop", "cancel":
         let data = self.finishRepairVoice()
         result(call.method == "stop" ? data.map { FlutterStandardTypedData(bytes: $0) } : nil)

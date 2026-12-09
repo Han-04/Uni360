@@ -3,7 +3,6 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -21,6 +20,9 @@ import 'corrective_facility_scanner.dart';
 import 'corrective_notifications.dart';
 import 'corrective_repository.dart';
 import 'corrective_widgets.dart';
+import 'corrective_voice_recorder.dart' show CorrectiveVoiceButton;
+import 'corrective_voice_stub.dart'
+    if (dart.library.js_interop) 'corrective_voice_web.dart';
 import 'incident_report_screen.dart';
 
 enum CorrectiveMobileTab {
@@ -669,7 +671,6 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
   late Future<CorrectiveDetail> _details = widget.repository.detail(widget.id);
   String? _error;
   bool _busy = false;
-  static const _voiceChannel = MethodChannel('uni360/repair_voice');
   int? _draftAttempt;
   int? _resumedAttempt;
 
@@ -809,20 +810,43 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
     return position;
   }
 
-  Future<void> _askDispatch({bool escalate = false}) async {
+  Future<void> _askDispatch({
+    bool escalate = false,
+    List<String> evidence = const [],
+  }) async {
     var message = '';
+    final form = GlobalKey<FormState>();
     final note = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(escalate ? 'Contact dispatch' : 'Request assistance'),
-        content: TextField(
-          maxLength: 2000,
-          minLines: 2,
-          maxLines: 5,
-          decoration: const InputDecoration(
-            labelText: 'How can the administrator help?',
+        title: Text(
+          escalate ? 'Escalate repair for review' : 'Request assistance',
+        ),
+        content: SingleChildScrollView(
+          child: Form(
+            key: form,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (escalate)
+                  Text(
+                    '${evidence.length} saved attachment(s) will be included in the review.',
+                  ),
+                TextFormField(
+                  maxLength: 2000,
+                  minLines: 2,
+                  maxLines: 5,
+                  decoration: const InputDecoration(
+                    labelText: 'How can the administrator help?',
+                  ),
+                  onChanged: (value) => message = value.trim(),
+                  validator: (value) => (value?.trim().length ?? 0) < 3
+                      ? 'Explain what help you need.'
+                      : null,
+                ),
+              ],
+            ),
           ),
-          onChanged: (value) => message = value.trim(),
         ),
         actions: [
           TextButton(
@@ -830,7 +854,11 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(context, message),
+            onPressed: () {
+              if (form.currentState!.validate()) {
+                Navigator.pop(context, message);
+              }
+            },
             child: Text(
               escalate ? 'Escalate with captured evidence' : 'Send in Uni360',
             ),
@@ -1079,54 +1107,8 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
   Future<void> _recordUpdate(int attempt) => _run(() async {
     await _syncEvidence(attempt);
     if (!mounted) return;
-    Timer? limit;
-    try {
-      await _voiceChannel.invokeMethod<void>('start');
-      if (!mounted) return;
-      final keep = await showDialog<bool>(
-        context: context,
-        barrierDismissible: false,
-        builder: (dialog) {
-          limit ??= Timer(const Duration(minutes: 1), () {
-            if (dialog.mounted && ModalRoute.of(dialog)?.isCurrent == true) {
-              Navigator.pop(dialog, true);
-            }
-          });
-          return AlertDialog(
-            title: const Text('Recording voice update'),
-            content: const Text(
-              'Say what you fixed or what still needs attention.',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialog, false),
-                child: const Text('Cancel'),
-              ),
-              FilledButton.icon(
-                onPressed: () => Navigator.pop(dialog, true),
-                icon: const Icon(Icons.stop),
-                label: const Text('Stop and save'),
-              ),
-            ],
-          );
-        },
-      );
-      if (keep == true) {
-        final bytes = await _voiceChannel.invokeMethod<Uint8List>('stop');
-        if (bytes != null) await _saveEvidence(attempt, 'voice', bytes);
-      }
-    } on PlatformException catch (error) {
-      throw CorrectiveException(
-        error.message ?? 'Could not record your voice.',
-      );
-    } finally {
-      limit?.cancel();
-      try {
-        await _voiceChannel.invokeMethod<void>('cancel');
-      } on PlatformException {
-        // The native recorder may already have stopped.
-      }
-    }
+    final voice = await recordCorrectiveVoice(context);
+    if (voice != null) await _saveEvidence(attempt, 'voice', voice.bytes);
   });
 
   Future<void> _removeEvidence(int attempt, String path) => _run(() async {
@@ -1180,6 +1162,7 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
               icon: const Icon(Icons.photo_camera_outlined),
               label: const Text('Take photo'),
             ),
+            correctiveGap(10),
             OutlinedButton.icon(
               onPressed: disabled || videos >= 1
                   ? null
@@ -1187,48 +1170,30 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
               icon: const Icon(Icons.videocam_outlined),
               label: const Text('Record video'),
             ),
-            OutlinedButton.icon(
+          ],
+          if (_nativeMobile && correctiveVoiceAvailable) ...[
+            correctiveGap(10),
+            CorrectiveVoiceButton(
               onPressed: disabled || voices >= 1
                   ? null
                   : () => _recordUpdate(attempt),
-              icon: const Icon(Icons.mic_outlined),
-              label: const Text('Record voice update'),
             ),
           ],
-          for (final (index, path) in paths.indexed)
-            Row(
-              key: ValueKey(path),
-              children: [
-                Expanded(
-                  child: correctiveIsVoice(path)
-                      ? CorrectiveVoiceMessage(
-                          widget.repository,
-                          widget.id,
-                          path,
-                          showTranscript: false,
-                        )
-                      : CorrectivePhoto(
-                          widget.repository,
-                          path,
-                          thumbnail: !correctiveIsVideo(path),
-                          label: correctiveIsVideo(path)
-                              ? 'Play repair video'
-                              : 'View repair photo ${index + 1}',
-                        ),
-                ),
-                IconButton(
-                  tooltip: 'Remove evidence',
-                  onPressed: disabled
-                      ? null
-                      : () => _removeEvidence(attempt, path),
-                  icon: const Icon(Icons.delete_outline),
-                ),
-              ],
+          if (paths.isNotEmpty) ...[
+            correctiveGap(12),
+            CorrectiveEvidenceGallery(
+              repository: widget.repository,
+              paths: paths,
+              onRemove: disabled
+                  ? null
+                  : (path) => _removeEvidence(attempt, path),
             ),
+          ],
           correctiveGap(),
           const Text(
             'Evidence saves automatically. Add a photo and voice update to submit.',
           ),
+          correctiveGap(12),
           OutlinedButton.icon(
             onPressed: disabled
                 ? null
@@ -1321,6 +1286,10 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
           }
           final detail = snapshot.data!;
           final incident = detail.incident;
+          final savedEvidence = [
+            for (final photo in detail.photos)
+              if (photo['attempt'] == incident.attempt) photo['path'] as String,
+          ];
           final assignedToMe = incident.workerId == widget.account.id;
           if (assignedToMe &&
               incident.status == 'checked_in' &&
@@ -1355,7 +1324,8 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
               ],
               if (incident.canEditReport(widget.account.id)) ...[
                 Wrap(
-                  spacing: 8,
+                  spacing: 12,
+                  runSpacing: 12,
                   children: [
                     OutlinedButton.icon(
                       onPressed: updating ? null : () => _editPending(incident),
@@ -1456,13 +1426,20 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
                 ],
                 if (incident.status == 'checked_in')
                   const CorrectiveMessage('Check-in verified. Starting work…'),
+                if (incident.status == 'escalated')
+                  const CorrectiveMessage(
+                    'Escalation review is pending. An administrator will decide what happens next.',
+                  ),
                 if (incident.status == 'in_progress') ...[
                   _work(detail, disabled: updating),
                   correctiveGap(),
                   OutlinedButton.icon(
-                    onPressed: updating
+                    onPressed: updating || savedEvidence.isEmpty
                         ? null
-                        : () => _askDispatch(escalate: true),
+                        : () => _askDispatch(
+                            escalate: true,
+                            evidence: savedEvidence,
+                          ),
                     icon: const Icon(Icons.flag_outlined),
                     label: const Text('Escalate repair with evidence'),
                   ),
@@ -1489,7 +1466,7 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
                     label: Text(
                       incident.assistanceRequestedAt == null
                           ? 'Request assistance'
-                          : 'Assistance requested',
+                          : 'Assistance awaiting admin review',
                     ),
                   ),
                   correctiveGap(14),

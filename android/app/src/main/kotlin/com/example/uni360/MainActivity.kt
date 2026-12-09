@@ -6,6 +6,7 @@ import android.content.Intent
 import android.Manifest
 import android.content.pm.PackageManager
 import android.media.MediaRecorder
+import android.os.Build
 import java.io.File
 import android.speech.RecognizerIntent
 import io.flutter.embedding.android.FlutterActivity
@@ -44,6 +45,16 @@ class MainActivity : FlutterActivity() {
                             recording.start()
                             result.success(null)
                         }
+                        "pause", "resume" -> {
+                            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+                                result.error("unsupported", "This device cannot pause voice recording.", null)
+                                return@setMethodCallHandler
+                            }
+                            val recording = checkNotNull(recorder)
+                            if (call.method == "pause") recording.pause() else recording.resume()
+                            result.success(null)
+                        }
+                        "level" -> result.success((recorder?.maxAmplitude ?: 0) / 32767.0)
                         "stop", "cancel" -> {
                             val file = voiceFile
                             try {

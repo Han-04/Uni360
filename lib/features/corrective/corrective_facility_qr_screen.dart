@@ -10,8 +10,7 @@ import 'corrective_widgets.dart';
 
 const _campusMapPdfUrl = String.fromEnvironment(
   'UNI360_CAMPUS_MAP_PDF_URL',
-  defaultValue:
-      'https://chatgpt.com/library?file_id=libfile_81f62da507e48191af0eefd8e889fe4f&account_id=personal',
+  defaultValue: 'https://chatgpt.com/library?file_id=libfile_81f62da507e48191af0eefd8e889fe4f&account_id=personal',
 );
 
 Future<void> configureFacilityQr(
@@ -65,16 +64,21 @@ class _CorrectiveFacilityQrScreenState
   bool _descending = false;
   bool _changing = false;
   bool _includeUnconfigured = false;
+  bool _excludeConfigured = false;
 
   Future<List<CorrectiveRow>> _loadSites() async {
-    final saved = await widget.repository.sites();
-    if (!_includeUnconfigured) return saved;
+    final (saved, catalog) = await (
+      widget.repository.sites(),
+      widget.repository.catalog(),
+    ).wait;
     final configured = saved.map((row) => row['facility_id']).toSet();
-    final catalog = await widget.repository.catalog();
     return [
-      ...saved,
+      ...saved.where((row) => row['active'] != false),
       for (final row in correctiveRows(catalog['facilities']))
-        if (row['can_manage'] == true && !configured.contains(row['id']))
+        if (row['can_manage'] == true &&
+            row['type'] != 'asset' &&
+            row['active'] != false &&
+            !configured.contains(row['id']))
           {'facility_id': row['id'], 'label': row['label']},
     ];
   }
@@ -164,7 +168,9 @@ class _CorrectiveFacilityQrScreenState
       final visible =
           sites.where((site) {
             final label = (site['label'] as String).toLowerCase();
-            return (building.isEmpty || _block(site) == building) &&
+            final hasQr = site['qr_token'] != null;
+            return (hasQr ? !_excludeConfigured : _includeUnconfigured) &&
+                (building.isEmpty || _block(site) == building) &&
                 (_query.isEmpty || matchesCampusLocation(label, _query));
           }).toList()..sort((a, b) {
             final order = (a['label'] as String).toLowerCase().compareTo(
@@ -213,7 +219,7 @@ class _CorrectiveFacilityQrScreenState
                     width: 300,
                     child: TextField(
                       decoration: const InputDecoration(
-                        labelText: 'Search saved facilities',
+                        labelText: 'Search facilities',
                         prefixIcon: Icon(Icons.search),
                       ),
                       onChanged: (query) =>
@@ -250,9 +256,19 @@ class _CorrectiveFacilityQrScreenState
                     label: const Text('Include facilities without a QR'),
                     selected: _includeUnconfigured,
                     onSelected: (value) {
-                      _includeUnconfigured = value;
-                      _reload();
+                      setState(() {
+                        _includeUnconfigured = value;
+                        if (!value) _excludeConfigured = false;
+                      });
                     },
+                  ),
+                  FilterChip(
+                    label: const Text('Exclude facilities with a QR'),
+                    selected: _excludeConfigured,
+                    onSelected: (value) => setState(() {
+                      _excludeConfigured = value;
+                      if (value) _includeUnconfigured = true;
+                    }),
                   ),
                 ],
               ),

@@ -141,7 +141,10 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
       ],
       builder: (context, child) => ValueListenableBuilder<bool>(
         valueListenable: _adminVisible,
-        child: Listener(onPointerDown: (_) => _accounts.touch(), child: child!),
+        child: MediaQuery(
+          data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: false),
+          child: Listener(onPointerDown: (_) => _accounts.touch(), child: child!),
+        ),
         builder: (context, visible, navigator) => PhoneViewport(
           fullWidth:
               visible || (_accounts.account?.role.isAdministrator ?? false),

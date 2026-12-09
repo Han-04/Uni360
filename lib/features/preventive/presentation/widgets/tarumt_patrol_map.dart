@@ -1403,7 +1403,7 @@ class _PatrolRouteReplayPlayerState extends State<PatrolRouteReplayPlayer>
 
   String _stamp(DateTime value) {
     final t = malaysiaTime(value);
-    return '${timeLabel(t)}:${t.second.toString().padLeft(2, '0')}';
+    return timeLabel(t, includeSeconds: true);
   }
 
   @override

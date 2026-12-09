@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart'
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/utils/formatters.dart';
 import '../../corrective/corrective_repository.dart';
 
 typedef AdminRow = Map<String, dynamic>;
@@ -305,6 +306,7 @@ class AdminData {
     );
     final candidates = [
       for (final row in adminRows(rawRows))
+        if (term.isEmpty || parentEffective)
         {
           ...row,
           'effective_active': row['is_active'] == true && parentEffective,
@@ -474,7 +476,7 @@ class AdminData {
       'schedule_template_options',
       params: {
         'schedule_kind': kind,
-        if (scheduleId != null) 'target_schedule': scheduleId,
+        'target_schedule': ?scheduleId,
       },
     ),
   );
@@ -1101,10 +1103,10 @@ DateTime adminDay(Object value) {
 
 String isoDate(DateTime date) => date.toIso8601String().substring(0, 10);
 String midnight(DateTime date) => '${isoDate(date)}T00:00:00+08:00';
-String malaysiaClock(Object value) =>
-    malaysiaDateTime(value).toIso8601String().substring(11, 16);
-String malaysiaStamp(Object value) =>
-    '${isoDate(adminDay(value))} · ${malaysiaClock(value)}';
+String malaysiaClock(Object value, {bool includeSeconds = false}) =>
+    timeLabel(malaysiaDateTime(value), includeSeconds: includeSeconds);
+String malaysiaStamp(Object value, {bool includeSeconds = false}) =>
+    '${isoDate(adminDay(value))} · ${malaysiaClock(value, includeSeconds: includeSeconds)}';
 String scheduleTime(
   AdminRow row, {
   String start = 'scheduled_for',

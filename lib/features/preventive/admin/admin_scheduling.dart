@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
+import '../../../core/utils/formatters.dart';
+
 import '../../../core/widgets/worker_calendar_dialog.dart';
 import 'admin_catalog.dart' show isToilet, namedOptions, taskCategory;
 import 'admin_data.dart';
@@ -22,8 +24,11 @@ List<String> _times(AdminRow values) {
   return times;
 }
 
-String _localTime(Object? value) =>
-    value == null ? 'Choose time' : '$value'.substring(0, 5);
+String _localTime(Object? value) {
+  if (value == null) return 'Choose time';
+  final parts = value.toString().split(':');
+  return clockLabel(int.parse(parts[0]), int.parse(parts[1]));
+}
 
 Widget _timeFields(
   BuildContext context,
@@ -47,7 +52,7 @@ Widget _timeFields(
       initialEntryMode: TimePickerEntryMode.input,
       helpText: 'Start time · Malaysia time',
       builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
+        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: false),
         child: Theme(
           data: Theme.of(context).copyWith(
             timePickerTheme: TimePickerThemeData(
@@ -821,7 +826,7 @@ class _AdminRangeScheduleState extends State<AdminRangeSchedule> {
     if (groupedPatrol) ...[
       const Text('Hourly · 60 minutes per round · 11 rounds per day'),
       const SizedBox(height: 8),
-      const Text('08:00–12:00 and 13:00–20:00 · Malaysia time'),
+      const Text('8:00 AM–12:00 PM and 1:00 PM–8:00 PM · Malaysia time'),
       const SizedBox(height: 16),
       _scheduleDateFields(_first, _last, (end) => _chooseDate(end: end)),
     ] else ...[

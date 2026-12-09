@@ -1972,7 +1972,7 @@ void main() {
       expect(find.text('91 / 100'), findsOneWidget);
       await tester.tap(edit);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Clock out · 17:00'));
+      await tester.tap(find.text('Clock out · 5:00 PM'));
       await tester.pumpAndSettle();
       final picker = find.byType(TimePickerDialog);
       final fields = find.descendant(
@@ -1986,9 +1986,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(data.editedWorker, 'EMP-CLEAN-11');
       expect(data.attendance['clock_in'], '${today}T08:00:21+08:00');
-      expect(malaysiaClock(data.attendance['clock_out']!), '17:15');
+      expect(malaysiaClock(data.attendance['clock_out']!), '5:15 PM');
       expect(
-        find.descendant(of: panel, matching: find.text('17:15')),
+        find.descendant(of: panel, matching: find.text('5:15 PM')),
         findsOneWidget,
       );
     },
@@ -2504,7 +2504,7 @@ void main() {
         await tester.tap(find.text('Close'));
         await tester.pumpAndSettle();
         await tester.tap(
-          find.widgetWithText(AdminCommandButton, 'Reporting QR'),
+          find.widgetWithText(AdminCommandButton, 'Reporting QR').last,
         );
         await tester.pumpAndSettle();
         expect(find.text('Facility reporting QR'), findsOneWidget);
@@ -2773,7 +2773,7 @@ void main() {
     expect(find.text('Clean the fixtures.'), findsOneWidget);
     expect(find.text('Location checks'), findsOneWidget);
     expect(find.text('Facility QR checks'), findsOneWidget);
-    expect(find.text('2026-11-17 11:42:16'), findsOneWidget);
+    expect(find.text('2026-11-17 · 11:42:16 AM'), findsOneWidget);
     expect(find.text('Task started'), findsOneWidget);
     expect(find.text('Submitted for approval'), findsOneWidget);
     final viewMap = find.widgetWithText(AdminCommandButton, 'View map').last;
@@ -3353,7 +3353,7 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.text('08:00–12:00 and 13:00–20:00 · Malaysia time'),
+        find.text('8:00 AM–12:00 PM and 1:00 PM–8:00 PM · Malaysia time'),
         findsOneWidget,
       );
       expect(find.text('Work time per location (minutes)'), findsNothing);
@@ -3515,11 +3515,14 @@ void main() {
       of: find.byType(TimePickerDialog),
       matching: find.byType(TextField),
     );
-    await tester.enterText(timeInputs.at(0), '16');
+    await tester.enterText(timeInputs.at(0), '4');
+    await tester.tap(
+      find.descendant(of: find.byType(TimePickerDialog), matching: find.text('PM')),
+    );
     await tester.enterText(timeInputs.at(1), '37');
     await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
-    expect(find.text('16:37'), findsOneWidget);
+    expect(find.text('4:37 PM'), findsOneWidget);
   });
 
   testWidgets('Review selects a task, date and assigned worker', (
@@ -3549,7 +3552,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(data.reviewDay, day);
     expect(find.text('Block D'), findsOneWidget);
-    expect(find.text('11:00–12:30'), findsOneWidget);
+    expect(find.text('11:00 AM–12:30 PM'), findsOneWidget);
     expect(find.text('Overdue'), findsOneWidget);
     final field = find.byType(TextField);
     await tester.ensureVisible(field);

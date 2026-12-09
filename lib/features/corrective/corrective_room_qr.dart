@@ -132,7 +132,12 @@ void showCorrectiveRoomQr(
   required String roomId,
   required String roomPath,
 }) {
-  final link = 'uni360-report:$roomId';
+  const backend = String.fromEnvironment('SUPABASE_URL');
+  final link = backend.startsWith('https://')
+      ? Uri.parse('$backend/functions/v1/uni360-reporting')
+            .replace(queryParameters: {'reportFacility': roomId})
+            .toString()
+      : 'uni360-report:$roomId';
   showDialog<void>(
     context: context,
     builder: (_) => _FacilityQrDialog(roomId, roomPath, link, reporting: true),

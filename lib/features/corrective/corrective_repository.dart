@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
@@ -23,12 +24,26 @@ bool correctiveHighPriority(String value) =>
     value == 'High' || value == 'Critical';
 bool correctiveIsVideo(String path) =>
     path.endsWith('.mp4') || path.endsWith('.mov');
-bool correctiveIsVoice(String path) => path.endsWith('.m4a');
+bool correctiveIsVoice(String path) =>
+    path.endsWith('.m4a') || path.endsWith('.webm');
 
-String? reportingQrFacility(String code) => RegExp(
-  r'^uni360-report:([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$',
-  caseSensitive: false,
-).firstMatch(code.trim())?.group(1);
+String? reportingQrFacility(String code) {
+  final uri = Uri.tryParse(code.trim());
+  final id = switch (uri) {
+    Uri(scheme: 'uni360-report', :final path) => path,
+    Uri(scheme: 'https', :final path, :final queryParameters)
+        when path.endsWith('/uni360-reporting') =>
+      queryParameters['reportFacility'],
+    _ => null,
+  };
+  return id != null &&
+          RegExp(
+            r'^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$',
+            caseSensitive: false,
+          ).hasMatch(id)
+      ? id
+      : null;
+}
 
 String? correctivePhotoAssessment(CorrectiveRow? triage) {
   final observation = triage?['observation'] as String?;
@@ -86,8 +101,11 @@ class CorrectiveIncident {
   String get urgency => data['urgency'] as String;
   String get status => data['status'] as String;
   bool get withdrawn => data['withdrawn_at'] != null;
-  String get statusLabel =>
-      !withdrawn ? correctiveStatuses[status] ?? status : 'Withdrawn';
+  String get statusLabel => withdrawn
+      ? 'Withdrawn'
+      : status == 'escalated' && workerId != null
+      ? 'Escalation review'
+      : correctiveStatuses[status] ?? status;
   bool get archived => data['archived_at'] != null;
   bool get closed => withdrawn || closedCorrectiveStatuses.contains(status);
   bool canEditReport(String? actorId) =>
@@ -477,6 +495,7 @@ class CorrectiveRepository {
       );
     }
     final (extension, mimeType) = switch (bytes) {
+      [0x1a, 0x45, 0xdf, 0xa3, ...] when voice => ('webm', 'audio/webm'),
       [_, _, _, _, 0x66, 0x74, 0x79, 0x70, 0x71, 0x74, 0x20, 0x20, ...]
           when video =>
         ('mov', 'video/quicktime'),
@@ -488,7 +507,9 @@ class CorrectiveRepository {
         'mp4',
         'video/mp4',
       ),
-      _ when voice => throw const CorrectiveException('Record your voice again.'),
+      _ when voice => throw const CorrectiveException(
+        'Record your voice again.',
+      ),
       _ when video => throw const CorrectiveException(
         'Choose an MP4 or MOV video.',
       ),
@@ -528,13 +549,16 @@ class CorrectiveRepository {
     if (bytes.isEmpty || bytes.length > 10485760) {
       throw const CorrectiveException('Record a voice message up to 10 MB.');
     }
-    final path = '$actor/$id/report/${newId()}.webm';
+    final extension = kIsWeb ? 'webm' : 'm4a';
+    final path = '$actor/$id/report/${newId()}.$extension';
     await client.storage
         .from(_bucket)
         .uploadBinary(
           path,
           bytes,
-          fileOptions: const FileOptions(contentType: 'audio/webm'),
+          fileOptions: FileOptions(
+            contentType: kIsWeb ? 'audio/webm' : 'audio/mp4',
+          ),
         );
     return path;
   }
@@ -553,7 +577,7 @@ String correctiveError(Object error) => switch (error) {
   PostgrestException(code: 'P0001', :final message) => message,
   PostgrestException(code: '23514' || '22P02' || '23502') =>
     'Check the required values and try again.',
-  StorageException() =>
-    'The photograph could not be saved or opened. Try again.',
+  StorageException(:final message) =>
+    'Could not save or open evidence. $message',
   _ => 'Could not connect to Uni360. Check your connection and try again.',
 };

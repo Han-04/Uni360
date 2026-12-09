@@ -169,7 +169,7 @@ class NotificationDetails extends StatelessWidget {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              '${dateLabel(date)} · ${timeLabel(date)} MYT',
+                              '${dateLabel(date)} · ${timeLabel(date)}',
                               textAlign: TextAlign.end,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,

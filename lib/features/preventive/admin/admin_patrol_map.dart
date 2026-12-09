@@ -120,7 +120,7 @@ class _AdminPatrolMapState extends State<AdminPatrolMap> {
 
 String _stamp(DateTime value) {
   final time = malaysiaTime(value);
-  return '${dateLabel(time)} ${timeLabel(time)}:${time.second.toString().padLeft(2, '0')}';
+  return '${dateLabel(time)} ${timeLabel(time, includeSeconds: true)}';
 }
 
 class _RoutePainter extends CustomPainter {
