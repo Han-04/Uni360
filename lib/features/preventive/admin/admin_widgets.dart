@@ -43,7 +43,15 @@ class AdminHeading extends StatelessWidget {
                   ?.copyWith(fontWeight: FontWeight.w800),
             ),
             if (subtitle case final text?)
-              Text(text, style: const TextStyle(color: AppColors.muted)),
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  text,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
           ],
         ),
         if (actions.isNotEmpty)
@@ -114,9 +122,10 @@ class AdminTable extends StatelessWidget {
             constraints: BoxConstraints(minWidth: size.maxWidth),
             child: DataTable(
               showCheckboxColumn: false,
-              headingRowColor: WidgetStatePropertyAll(
-                darkHeading ? Colors.black : AppColors.background,
-              ),
+              headingRowColor: darkHeading
+                  ? const WidgetStatePropertyAll(Colors.black)
+                  : DataTableTheme.of(context).headingRowColor ??
+                        const WidgetStatePropertyAll(AppColors.background),
               headingTextStyle: darkHeading
                   ? Theme.of(context).textTheme.titleSmall
                         ?.copyWith(color: Colors.white)

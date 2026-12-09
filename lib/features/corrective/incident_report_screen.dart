@@ -8,6 +8,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/theme/neomorphic_theme.dart';
 import '../../core/widgets/curved_back_button.dart';
 import '../preventive/admin/admin_widgets.dart';
+import '../preventive/admin/modern_admin_theme.dart';
 import 'corrective_facility_scanner.dart';
 import 'corrective_photo_diagnostics.dart';
 import 'corrective_report_location.dart';
@@ -77,7 +78,6 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
   late bool _fixedReportingLocation = widget.fromReportingQr;
   CorrectiveVoice? _voice;
   String? _voicePath;
-  CorrectiveRow? _position;
   int _facilitySearchVersion = 0;
   _FaultStarter? _starter;
   String? _suggestedLocation;
@@ -314,22 +314,38 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
     _voice = null;
   }
 
-  Future<void> _capturePosition() async {
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
+  Future<CorrectiveRow?> _confirmLocationSharing() async {
+    final share = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Share your current location?'),
+        content: const Text(
+          'Do you want to share your current location with the admin? This sends a one-time map pin.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('No, continue'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Yes, share'),
+          ),
+        ],
+      ),
+    );
+    if (share != true || !mounted) return null;
     try {
-      final position = await captureCorrectiveReportLocation();
-      if (mounted) setState(() => _position = position);
+      return await captureCorrectiveReportLocation();
     } catch (_) {
       if (mounted) {
-        setState(
-          () => _error = 'Location is unavailable. Check device permissions or continue with the selected facility.',
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('GPS was unavailable. Submitting without a map pin.'),
+          ),
         );
       }
-    } finally {
-      if (mounted) setState(() => _busy = false);
+      return null;
     }
   }
 
@@ -522,6 +538,11 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
       if (_voice case final voice?) {
         _voicePath ??= await widget.repository.uploadVoice(_id, voice.bytes);
       }
+      if (!mounted) return;
+      final position = widget.pending == null
+          ? await _confirmLocationSharing()
+          : null;
+      if (!mounted) return;
       final report = {
         'id': _id,
         'facility_id': _facility,
@@ -529,7 +550,7 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
         'title': _title.text.trim(),
         'description': _description.text.trim(),
         'location_detail': _location.text.trim(),
-        if (_position != null) 'position': _position,
+        'position': ?position,
         if (_voicePath != null) 'voice_path': _voicePath,
         'voice_transcript': ?_voice?.transcript,
         if (paths.isNotEmpty) 'attachments': paths,
@@ -719,7 +740,9 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
               return Form(
                 key: _form,
                 child: ListView(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+                  padding: widget.administrator
+                      ? modernAdminPagePadding(context)
+                      : const EdgeInsets.fromLTRB(20, 8, 20, 28),
                   children: [
                     if (widget.administrator)
                       const AdminHeading('Report a facility fault')
@@ -846,6 +869,7 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
                             : null,
                       ),
                       if (correctiveVoiceAvailable) ...[
+                        correctiveGap(14),
                         OutlinedButton.icon(
                           onPressed: _busy ? null : _recordVoice,
                           icon: const Icon(Icons.mic),
@@ -873,20 +897,6 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
                             ),
                           ),
                       ],
-                      if (widget.pending == null)
-                        OutlinedButton.icon(
-                          onPressed: _busy ? null : _capturePosition,
-                          icon: const Icon(Icons.my_location),
-                          label: Text(
-                            _position == null
-                                ? 'Share GPS with admin'
-                                : 'Refresh shared GPS',
-                          ),
-                        ),
-                      if (widget.pending == null)
-                        const Text(
-                          'Optional. Shares a one-time map pin so campus operations can find the fault.',
-                        ),
                       correctiveGap(16),
                       if (widget.pending?.reportAttachments.isNotEmpty == true)
                         const CorrectiveHeading('Current attachment'),

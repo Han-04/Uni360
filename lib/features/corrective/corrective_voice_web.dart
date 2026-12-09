@@ -13,9 +13,10 @@ bool get correctiveVoiceAvailable =>
     web.MediaRecorder.isTypeSupported('audio/webm');
 
 Future<CorrectiveVoice?> recordCorrectiveVoice(BuildContext context) =>
-    showDialog<CorrectiveVoice>(
+    showModalBottomSheet<CorrectiveVoice>(
       context: context,
-      barrierDismissible: false,
+      isDismissible: false,
+      enableDrag: false,
       builder: (_) => const _VoiceRecorder(),
     );
 
@@ -76,6 +77,10 @@ class _VoiceRecorderState extends State<_VoiceRecorder> {
   web.MediaRecorder? _recorder;
   web.MediaStream? _stream;
   web.HTMLAudioElement? _player;
+  web.AudioContext? _audioContext;
+  web.AnalyserNode? _analyser;
+  final _samples = Uint8List(256);
+  final _levels = List<double>.filled(24, 0, growable: true);
   JSObject? _speech;
   Completer<void>? _speechEnded;
   Timer? _timer;
@@ -165,11 +170,33 @@ class _VoiceRecorderState extends State<_VoiceRecorder> {
       );
       recorder.start();
       _elapsed.start();
+      try {
+        final audio = web.AudioContext();
+        _audioContext = audio;
+        final analyser = audio.createAnalyser()..fftSize = _samples.length;
+        audio.createMediaStreamSource(stream).connect(analyser);
+        _analyser = analyser;
+      } catch (_) {
+        // The audio recording remains available without the level display.
+      }
       _startSpeech(stream.getAudioTracks().toDart.first);
-      _timer = Timer.periodic(const Duration(milliseconds: 250), (_) {
+      _timer = Timer.periodic(const Duration(milliseconds: 100), (_) {
         if (!mounted) return;
         if (_elapsed.elapsed.inSeconds >= 60) _stop();
-        setState(() {});
+        if (recorder.state != 'recording') return;
+        final analyser = _analyser;
+        var level = 0.0;
+        if (analyser != null) {
+          analyser.getByteTimeDomainData(_samples.toJS);
+          for (final sample in _samples) {
+            final amplitude = (sample - 128).abs() / 128;
+            if (amplitude > level) level = amplitude;
+          }
+        }
+        setState(() {
+          _levels.removeAt(0);
+          _levels.add(level);
+        });
       });
     } catch (_) {
       if (mounted) {
@@ -237,6 +264,7 @@ class _VoiceRecorderState extends State<_VoiceRecorder> {
       track.stop();
     }
     _player?.pause();
+    if (_audioContext case final audio?) unawaited(audio.close().toDart);
     if (_url case final url?) web.URL.revokeObjectURL(url);
     super.dispose();
   }
@@ -245,58 +273,139 @@ class _VoiceRecorderState extends State<_VoiceRecorder> {
   Widget build(BuildContext context) {
     final state = _recorder?.state;
     final active = state == 'recording' || state == 'paused';
-    return AlertDialog(
-      icon: Icon(Icons.mic, color: Theme.of(context).colorScheme.primary),
-      title: const Text('Voice message'),
-      content: Text(
-        _error ??
-            (_draft != null
-                ? 'Listen back before attaching your message.'
-                : active
-                ? '${state == 'paused' ? 'Paused' : 'Recording'} · ${_elapsed.elapsed.inSeconds}s'
-                : 'Record up to 60 seconds. Campus operations can listen to your message.'),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
+    final colors = Theme.of(context).colorScheme;
+    final elapsed = _elapsed.elapsed.inSeconds;
+    final time =
+        '${elapsed ~/ 60}:${(elapsed % 60).toString().padLeft(2, '0')}';
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 22, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Voice message',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 14),
+            if (_error case final error?) Text(error),
+            Semantics(
+              label: active
+                  ? (state == 'paused' ? 'Recording paused' : 'Recording')
+                  : 'Voice message duration',
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                decoration: BoxDecoration(
+                  color: colors.primaryContainer,
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                child: Row(
+                  children: [
+                    if (active)
+                      IconButton(
+                        tooltip: 'Stop recording',
+                        onPressed: _stop,
+                        icon: const Icon(Icons.stop_rounded),
+                      )
+                    else if (_draft != null)
+                      IconButton(
+                        tooltip: 'Play recorded message',
+                        onPressed: () {
+                          _player?.pause();
+                          _player = web.HTMLAudioElement()..src = _url!;
+                          unawaited(_player!.play().toDart);
+                        },
+                        icon: const Icon(Icons.play_arrow_rounded),
+                      )
+                    else
+                      IconButton(
+                        tooltip: 'Start recording',
+                        onPressed: _starting || _saving ? null : _start,
+                        icon: const Icon(Icons.mic),
+                      ),
+                    Expanded(
+                      child: ExcludeSemantics(
+                        child: SizedBox(
+                          height: 34,
+                          child: Row(
+                            children: [
+                              for (final level in _levels)
+                                Expanded(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 1.2,
+                                    ),
+                                    child: Center(
+                                      child: Container(
+                                        width: 3,
+                                        height:
+                                            4 +
+                                            (level * 48)
+                                                .clamp(0, 30)
+                                                .toDouble(),
+                                        decoration: BoxDecoration(
+                                          color: colors.onPrimaryContainer,
+                                          borderRadius: BorderRadius.circular(
+                                            2,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      time,
+                      style: TextStyle(color: colors.onPrimaryContainer),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                TextButton.icon(
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.delete_outline),
+                  label: const Text('Discard'),
+                ),
+                if (active)
+                  OutlinedButton.icon(
+                    icon: Icon(
+                      state == 'paused' ? Icons.play_arrow : Icons.pause,
+                    ),
+                    label: Text(state == 'paused' ? 'Resume' : 'Pause'),
+                    onPressed: () => setState(() {
+                      if (state == 'paused') {
+                        _elapsed.start();
+                        _recorder!.resume();
+                      } else {
+                        _elapsed.stop();
+                        _recorder!.pause();
+                      }
+                    }),
+                  ),
+                if (_saving) const CircularProgressIndicator(),
+                if (_draft != null && !_saving)
+                  FilledButton.icon(
+                    onPressed: () => Navigator.pop(context, _draft),
+                    icon: const Icon(Icons.send_outlined),
+                    label: const Text('Attach'),
+                  ),
+              ],
+            ),
+          ],
         ),
-        if (active)
-          IconButton(
-            tooltip: state == 'paused' ? 'Resume' : 'Pause',
-            icon: Icon(state == 'paused' ? Icons.play_arrow : Icons.pause),
-            onPressed: () => setState(() {
-              if (state == 'paused') {
-                _elapsed.start();
-                _recorder!.resume();
-              } else {
-                _elapsed.stop();
-                _recorder!.pause();
-              }
-            }),
-          ),
-        if (active) FilledButton(onPressed: _stop, child: const Text('Finish')),
-        if (state == null)
-          FilledButton(
-            onPressed: _starting ? null : _start,
-            child: const Text('Record'),
-          ),
-        if (_draft != null && !_saving) ...[
-          IconButton(
-            tooltip: 'Play recorded message',
-            icon: const Icon(Icons.play_circle_outline),
-            onPressed: () {
-              _player?.pause();
-              _player = web.HTMLAudioElement()..src = _url!;
-              unawaited(_player!.play().toDart);
-            },
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, _draft),
-            child: const Text('Send'),
-          ),
-        ],
-      ],
+      ),
     );
   }
 }

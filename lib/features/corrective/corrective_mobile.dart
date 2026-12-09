@@ -491,7 +491,7 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
           ),
         ),
       ],
-      SectionHeading(assigned ? 'Assigned incidents' : 'Report history'),
+      SectionHeading(assigned ? 'Assigned incidents' : 'Your reports'),
       if (_loading && _items == null) const LinearProgressIndicator(),
       if (_error != null) ...[
         CorrectiveMessage(
@@ -586,126 +586,6 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
       ],
     ),
   );
-}
-
-class _ReportProgress extends StatelessWidget {
-  const _ReportProgress({required this.detail, required this.actor});
-
-  final CorrectiveDetail detail;
-  final String actor;
-
-  @override
-  Widget build(BuildContext context) {
-    final incident = detail.incident;
-    final assigned = incident.workerId == actor;
-    final (stage, next) = switch (incident.status) {
-      _ when incident.withdrawn => (null, 'The reporter withdrew this report.'),
-      'reported' => (1, 'Campus operations will review the report.'),
-      'needs_info' when incident.reporterId == actor => (
-        1,
-        'Use Send requested information below to help the reviewer.',
-      ),
-      'needs_info' => (1, 'The reviewer is waiting for more information.'),
-      'inspection' => (1, 'Campus operations requested an inspection.'),
-      'approved' => (2, 'Campus operations will arrange a worker.'),
-      'escalated' ||
-      'external' => (2, 'Campus operations is arranging further help.'),
-      'assigned' when assigned => (
-        2,
-        'Acknowledge the assignment to get started.',
-      ),
-      'assigned' => (2, 'The assigned worker will acknowledge the job.'),
-      'acknowledged' when assigned => (
-        2,
-        'Check in at the facility when you arrive.',
-      ),
-      'checked_in' when assigned => (2, 'Start the work timer when you begin.'),
-      'in_progress' || 'rework' when assigned => (
-        2,
-        'Complete the checklist and submit your repair evidence.',
-      ),
-      'acknowledged' ||
-      'checked_in' ||
-      'in_progress' ||
-      'rework' => (2, 'The worker is handling the repair.'),
-      'submitted' => (3, 'An administrator will check the completed work.'),
-      'resolved' => (3, 'Campus operations verified the completed work.'),
-      'merged' => (null, 'Follow the linked case for further updates.'),
-      'dismissed' || 'rejected' => (
-        null,
-        'Campus operations closed this case. See Incident history for the decision.',
-      ),
-      _ => (null, 'See Incident history for the latest changes.'),
-    };
-    final note = incident.status == 'resolved'
-        ? (detail.events
-                  .where((event) => event['event'] == 'Work approved')
-                  .firstOrNull?['note']
-              as String?)
-        : null;
-    final color = Theme.of(context).colorScheme.primary;
-    return CorrectivePanel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          CorrectiveHeading(incident.closed ? 'Outcome' : 'What happens next'),
-          const SizedBox(height: 6),
-          Text(next),
-          if (note != null && note.trim().isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text(note),
-          ],
-          if (stage != null) ...[
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final (index, label) in const [
-                  'Reported',
-                  'Review',
-                  'Repair',
-                  'Outcome',
-                ].indexed)
-                  Semantics(
-                    label:
-                        '$label, ${index == stage
-                            ? 'current step'
-                            : index < stage
-                            ? 'completed'
-                            : 'upcoming'}',
-                    excludeSemantics: true,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: index == stage
-                            ? color.withValues(alpha: .12)
-                            : Colors.transparent,
-                        border: Border.all(
-                          color: color.withValues(
-                            alpha: index == stage ? .5 : .22,
-                          ),
-                        ),
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 5,
-                        ),
-                        child: Text(
-                          index < stage ? '✓ $label' : label,
-                          style: Theme.of(context).textTheme.labelSmall,
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ],
-        ],
-      ),
-    );
-  }
 }
 
 class _IncidentOverview extends StatelessWidget {
@@ -1338,7 +1218,7 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
             children: [
               IncidentSummary(incident, widget.repository),
               correctiveGap(),
-              _ReportProgress(detail: detail, actor: widget.account.id),
+              CorrectiveStage(incident),
               if (incident.reporterId == widget.account.id &&
                   incident.priorReportPhotos.isNotEmpty) ...[
                 correctiveGap(),
@@ -1516,6 +1396,7 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
                           : 'Assistance requested',
                     ),
                   ),
+                  correctiveGap(14),
                   OutlinedButton.icon(
                     onPressed: updating
                         ? null
@@ -1535,7 +1416,6 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
                   correctiveGap(),
                 ],
               ],
-              CorrectiveHistory(detail.events),
             ],
           );
         },

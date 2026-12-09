@@ -157,15 +157,23 @@ class CorrectivePanel extends StatelessWidget {
   final EdgeInsets padding;
 
   @override
-  Widget build(BuildContext context) => Material(
-    color: Theme.of(context).colorScheme.surface,
-    clipBehavior: Clip.antiAlias,
-    shape: RoundedRectangleBorder(
-      side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
-      borderRadius: BorderRadius.circular(16),
-    ),
-    child: Padding(padding: padding, child: child),
-  );
+  Widget build(BuildContext context) {
+    final card = CardTheme.of(context);
+    final colors = Theme.of(context).colorScheme;
+    return Material(
+      color: card.color ?? colors.surface,
+      elevation: card.elevation ?? 0,
+      shadowColor: card.shadowColor,
+      clipBehavior: Clip.antiAlias,
+      shape:
+          card.shape ??
+          RoundedRectangleBorder(
+            side: BorderSide(color: colors.outlineVariant),
+            borderRadius: BorderRadius.circular(16),
+          ),
+      child: Padding(padding: padding, child: child),
+    );
+  }
 }
 
 class CorrectiveBadge extends StatelessWidget {
@@ -823,4 +831,28 @@ bool matchesCampusLocation(String path, String query) {
           (word) => term.length == 1 ? word == term : word.startsWith(term),
         ),
       );
+}
+
+class CorrectiveStage extends StatelessWidget {
+  const CorrectiveStage(this.incident, {super.key});
+
+  final CorrectiveIncident incident;
+
+  @override
+  Widget build(BuildContext context) {
+    final stage = switch (incident.status) {
+      _ when incident.closed || incident.archived => 'Outcome',
+      'reported' || 'needs_info' || 'inspection' => 'Review',
+      'submitted' => 'Verification',
+      _ => 'Repair',
+    };
+    return Semantics(
+      label: 'Current stage: $stage',
+      excludeSemantics: true,
+      child: Chip(
+        avatar: const Icon(Icons.timeline_outlined, size: 18),
+        label: Text('Current stage: $stage'),
+      ),
+    );
+  }
 }

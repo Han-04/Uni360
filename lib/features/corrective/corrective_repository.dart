@@ -155,8 +155,8 @@ String correctiveStatusExplanation(CorrectiveIncident incident) {
     'resolved' => 'Campus operations verified the completed repair.',
     'escalated' || 'external' => 'Campus operations is arranging further help.',
     'merged' => 'This report was linked to another case for tracking.',
-    'rejected' || 'dismissed' => 'Campus operations closed the case. See the incident history for the decision.',
-    _ => 'See the incident history for more information.',
+    'rejected' || 'dismissed' => 'Campus operations closed the case.',
+    _ => 'Current status: ${incident.statusLabel}.',
   };
 }
 
@@ -390,6 +390,13 @@ class CorrectiveRepository {
       .select()
       .eq('facility_id', id)
       .maybeSingle();
+
+  Future<List<CorrectiveRow>> sites() async =>
+      correctiveRows(await client.rpc('corrective_list_sites'));
+
+  Future<void> deleteSite(String id) async {
+    await client.rpc('corrective_delete_site', params: {'target': id});
+  }
 
   Future<CorrectiveRow> saveSite(String id, CorrectiveRow payload) async =>
       await client.rpc(

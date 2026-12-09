@@ -6,6 +6,8 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../preventive/admin/admin_widgets.dart';
+import '../preventive/admin/admin_location_picker.dart' show ModernAdminPalette;
+import '../preventive/admin/modern_admin_theme.dart';
 import 'corrective_case_pdf.dart';
 import 'corrective_pdf_download_stub.dart'
     if (dart.library.js_interop) 'corrective_pdf_download_web.dart';
@@ -185,7 +187,7 @@ class _CorrectiveAnalyticsState extends State<CorrectiveAnalyticsScreen> {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 1280),
         child: ListView(
-          padding: const EdgeInsets.all(20),
+          padding: modernAdminPagePadding(context),
           children: [
             AdminHeading(
               'Corrective analytics',
@@ -312,16 +314,16 @@ class _CorrectiveAnalyticsState extends State<CorrectiveAnalyticsScreen> {
   }
 }
 
-const _teal = Color(0xFF007F79);
-const _navy = Color(0xFF162A45);
-const _blue = Color(0xFF305CA5);
-const _green = Color(0xFF23744D);
-const _orange = Color(0xFFBD570C);
-const _red = Color(0xFFBE3934);
-const _track = Color(0xFFE8EEF4);
+const _indigo = ModernAdminPalette.indigo;
+const _navy = ModernAdminPalette.ink;
+const _blue = ModernAdminPalette.indigoDark;
+const _green = ModernAdminPalette.emeraldDark;
+const _orange = ModernAdminPalette.amberDark;
+const _red = ModernAdminPalette.rose;
+const _track = ModernAdminPalette.border;
 
 const _priorityColors = {
-  'Low': _teal,
+  'Low': _indigo,
   'Medium': _orange,
   'High': _red,
   'Critical': Color(0xFF823C76),
@@ -334,7 +336,7 @@ Color _statusColor(String status) => switch (status) {
   'Inspection requested' => _orange,
   'Evidence submitted' => _blue,
   'Escalated' || 'Withdrawn' || 'Rejected' => _red,
-  _ => _teal,
+  _ => _indigo,
 };
 
 typedef _Metric = ({String label, String value, IconData icon, Color color});
@@ -467,7 +469,7 @@ class _MonthlyChart extends StatelessWidget {
     final start = localizations.formatMonthYear(months.first.month);
     final end = localizations.formatMonthYear(months.last.month);
     final labelStyle = Theme.of(context).textTheme.labelSmall
-        ?.copyWith(color: const Color(0xFF52647B));
+        ?.copyWith(color: ModernAdminPalette.inkMuted);
     return CorrectivePanel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -533,8 +535,8 @@ class _MonthlyChart extends StatelessWidget {
                                           begin: Alignment.topCenter,
                                           end: Alignment.bottomCenter,
                                           colors: [
-                                            _teal,
-                                            _teal.withValues(alpha: .75),
+                                            _indigo,
+                                            _indigo.withValues(alpha: .75),
                                           ],
                                         ),
                                       ),
@@ -752,7 +754,7 @@ class _RankedChart extends StatelessWidget {
                   height: 8,
                   child: DecoratedBox(
                     decoration: BoxDecoration(
-                      color: color?.call(entry.key) ?? _teal,
+                      color: color?.call(entry.key) ?? _indigo,
                       borderRadius: BorderRadius.circular(4),
                     ),
                   ),
@@ -825,7 +827,7 @@ class _Analytics {
             ? '—'
             : '${(resolved.length * 100 / incidents.length).round()}%',
         icon: Icons.donut_small_outlined,
-        color: _teal,
+        color: _indigo,
       ),
       (
         label: 'Mean resolution time',

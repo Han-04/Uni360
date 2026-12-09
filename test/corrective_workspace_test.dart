@@ -51,6 +51,15 @@ class _CorrectiveFixture extends CorrectiveRepository {
   final actions = <String>[];
   final candidates = <CorrectiveRow>[];
   String? assistanceRequestedAt;
+  CorrectiveRow? submittedReport;
+
+  @override
+  Future<void> report(CorrectiveRow report, {String? photo}) async {
+    submittedReport = report;
+  }
+
+  @override
+  Future<String> reportReceipt(String id) async => 'CM-0001 · Burst pipe';
   final updates = <CorrectiveRow>[];
   final events = <CorrectiveRow>[];
   final helpQuestions = <String>[];
@@ -105,12 +114,28 @@ class _CorrectiveFixture extends CorrectiveRepository {
   }) async => [incident, ...extraIncidents];
 
   @override
-  Future<CorrectiveRow?> site(String id) async => null;
+  Future<CorrectiveRow?> site(String id) async => configuredSite;
+
+  @override
+  Future<List<CorrectiveRow>> sites() async => [
+    ?configuredSite,
+  ];
+
+  @override
+  Future<void> deleteSite(String id) async {
+    expect(id, 'facility');
+    configuredSite = null;
+  }
 
   @override
   Future<CorrectiveRow> saveSite(String id, CorrectiveRow payload) async {
     expect(id, 'facility');
-    return configuredSite = {...payload, 'qr_token': 'test-token'};
+    return configuredSite = {
+      ...payload,
+      'facility_id': id,
+      'label': 'Library',
+      'qr_token': 'test-token',
+    };
   }
 
   @override
@@ -343,7 +368,7 @@ void main() {
     expect(find.text('Reports overview'), findsOneWidget);
     await _tapVisible(tester, find.text('Burst pipe'));
     expect(
-      find.text('Campus operations verified the completed work.'),
+      find.text('Current stage: Outcome'),
       findsOneWidget,
     );
     expect(find.text('The pipe passed the leak check.'), findsWidgets);
@@ -673,7 +698,7 @@ void main() {
     expect(tester.getSize(find.byType(AdminDashboard)).width, 1280);
     expect(find.text('Administrator sign-in'), findsOneWidget);
 
-    await tester.pageBack();
+    Navigator.of(tester.element(find.byType(AdminDashboard))).pop();
     await tester.pumpAndSettle();
     expect(find.text('Welcome Back'), findsOneWidget);
     expect(
@@ -694,23 +719,38 @@ void main() {
     await tester.pumpAndSettle();
     await _tapVisible(
       tester,
-      find.widgetWithText(ListTile, 'Account management'),
+      find.byKey(const ValueKey(('admin-nav', 'Account management'))),
     );
-    expect(find.text('Worker accounts'), findsOneWidget);
-    final dashboardFont = Theme.of(tester.element(find.text('Worker accounts')))
+    expect(find.text('Worker Accounts'), findsOneWidget);
+    final dashboardFont = Theme.of(tester.element(find.text('Worker Accounts')))
         .textTheme
         .bodyMedium
         ?.fontFamily;
 
-    await _tapVisible(tester, find.widgetWithText(ListTile, 'Review Incident'));
-    expect(tester.getSize(find.byType(CorrectiveAdmin)).width, 1034);
+    await _tapVisible(
+      tester,
+      find.byKey(
+        const ValueKey(('corrective-nav', CorrectiveAdminPage.incidents)),
+      ),
+    );
+    expect(tester.getSize(find.byType(CorrectiveAdmin)).width, 1024);
     expect(find.text('Reports to review'), findsOneWidget);
     final adminDock = find.byKey(const ValueKey('corrective-admin-footer'));
     expect(adminDock, findsNothing);
-    await _tapVisible(tester, find.widgetWithText(ListTile, 'Assign work'));
+    await _tapVisible(
+      tester,
+      find.byKey(
+        const ValueKey(('corrective-nav', CorrectiveAdminPage.dispatch)),
+      ),
+    );
     expect(find.textContaining('No repairs need assignment'), findsOneWidget);
-    await _tapVisible(tester, find.widgetWithText(ListTile, 'Review Incident'));
-    expect(find.text('Corrective Maintenance'), findsOneWidget);
+    await _tapVisible(
+      tester,
+      find.byKey(
+        const ValueKey(('corrective-nav', CorrectiveAdminPage.incidents)),
+      ),
+    );
+    expect(find.text('CORRECTIVE MAINTENANCE'), findsOneWidget);
     expect(find.text('Sign out'), findsOneWidget);
     final correctiveFont = Theme.of(
       tester.element(find.byType(CorrectiveAdmin)),
@@ -728,17 +768,37 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Burst pipe'), findsOneWidget);
 
-    await _tapVisible(tester, find.widgetWithText(ListTile, 'Assign work'));
+    await _tapVisible(
+      tester,
+      find.byKey(
+        const ValueKey(('corrective-nav', CorrectiveAdminPage.dispatch)),
+      ),
+    );
     expect(find.textContaining('No repairs need assignment'), findsOneWidget);
     expect(find.text('Burst pipe'), findsNothing);
-    await _tapVisible(tester, find.widgetWithText(ListTile, 'Review Incident'));
+    await _tapVisible(
+      tester,
+      find.byKey(
+        const ValueKey(('corrective-nav', CorrectiveAdminPage.incidents)),
+      ),
+    );
     expect(find.text('Burst pipe'), findsOneWidget);
-    await _tapVisible(tester, find.widgetWithText(ListTile, 'Analytics'));
+    await _tapVisible(
+      tester,
+      find.byKey(
+        const ValueKey(('corrective-nav', CorrectiveAdminPage.analytics)),
+      ),
+    );
     expect(find.text('Corrective analytics'), findsOneWidget);
     expect(find.text('Sign out'), findsOneWidget);
-    await _tapVisible(tester, find.widgetWithText(ListTile, 'Settings'));
-    expect(find.text('Facility check-in settings'), findsOneWidget);
-    expect(find.text('Maintenance categories'), findsOneWidget);
+    await _tapVisible(
+      tester,
+      find.byKey(
+        const ValueKey(('corrective-nav', CorrectiveAdminPage.settings)),
+      ),
+    );
+    expect(find.text('Set up facility QR'), findsOneWidget);
+    expect(find.text('Maintenance categories'), findsNothing);
     expect(find.text('Sign out'), findsOneWidget);
     repository.extraFacilities = [
       for (var i = 0; i < 2000; i++)
@@ -749,7 +809,7 @@ void main() {
         'can_manage': false,
       },
     ];
-    await tester.tap(find.text('Facility check-in settings'));
+    await tester.tap(find.text('Set up facility QR'));
     await tester.pumpAndSettle();
     expect(find.text('Block A / Room 0'), findsNothing);
     final facilitySearch = find.widgetWithText(
@@ -777,9 +837,38 @@ void main() {
     expect(repository.configuredSite?['latitude'], 3.215);
     expect(repository.configuredSite?['longitude'], 101.728);
     expect(repository.configuredSite?['radius_m'], 60);
+    expect(find.text('Facility check-in settings'), findsNothing);
+    expect(find.text('Library'), findsOneWidget);
+    expect(find.byTooltip('Download QR for reprinting'), findsOneWidget);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Search saved facilities'),
+      'no match',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Library'), findsNothing);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Search saved facilities'),
+      '',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Edit facility QR'));
+    await tester.pumpAndSettle();
+    expect(find.text('Saved check-in location'), findsOneWidget);
+    expect(find.text('Replace QR code when saving'), findsOneWidget);
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
-    await _tapVisible(tester, find.widgetWithText(ListTile, 'Review Incident'));
+    await tester.tap(find.byTooltip('Delete facility QR'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete QR'));
+    await tester.pumpAndSettle();
+    expect(repository.configuredSite, isNull);
+    expect(find.text('No facility QRs have been set up yet.'), findsOneWidget);
+    await _tapVisible(
+      tester,
+      find.byKey(
+        const ValueKey(('corrective-nav', CorrectiveAdminPage.incidents)),
+      ),
+    );
     await tester.tap(find.text('Report an incident'));
     await tester.pumpAndSettle();
     expect(find.text('Sign out'), findsOneWidget);
@@ -791,20 +880,20 @@ void main() {
     await tester.pumpAndSettle();
     await _tapVisible(
       tester,
-      find.widgetWithText(ListTile, 'Account management'),
+      find.byKey(const ValueKey(('admin-nav', 'Account management'))),
     );
-    expect(find.text('Worker accounts'), findsOneWidget);
+    expect(find.text('Worker Accounts'), findsOneWidget);
     await tester.tap(find.text('Sign out'));
     await tester.pumpAndSettle();
     expect(find.text('Sign out of Uni360?'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
-    expect(find.text('Worker accounts'), findsOneWidget);
+    expect(find.text('Worker Accounts'), findsOneWidget);
     await tester.tap(find.text('Sign out'));
     await tester.pumpAndSettle();
     await tester.tap(
       find.descendant(
-        of: find.byType(AlertDialog),
+        of: find.byType(Dialog),
         matching: find.widgetWithText(FilledButton, 'Sign out'),
       ),
     );
@@ -1006,6 +1095,43 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets(
+    'Declining GPS still submits the incident without a location pin',
+    (tester) async {
+      final reporter = _CorrectiveFixture('reporter', status: 'reported');
+      await tester.pumpWidget(
+        MaterialApp(
+          home: IncidentReportScreen(
+            reporter,
+            initialFacility: 'facility',
+            administrator: true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Share GPS with admin'), findsNothing);
+      for (final (label, value) in [
+        ('Exact location', 'First floor'),
+        ('Short title', 'Broken light'),
+        ('What happened?', 'The light has stopped working.'),
+      ]) {
+        final field = find.widgetWithText(TextFormField, label);
+        await tester.ensureVisible(field);
+        await tester.enterText(field, value);
+      }
+      await _tapVisible(tester, find.text('Review and submit'));
+      await tester.tap(find.text('Submit report'));
+      await tester.pumpAndSettle();
+      expect(find.text('Share your current location?'), findsOneWidget);
+      expect(reporter.submittedReport, isNull);
+      await tester.tap(find.text('No, continue'));
+      await tester.pumpAndSettle();
+      expect(reporter.submittedReport!.containsKey('position'), isFalse);
+      expect(find.text('Report received'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('Facility search matches the requested block', (tester) async {
     final reporter = _CorrectiveFixture('reporter', status: 'reported')
       ..extraFacilities = [
@@ -1127,6 +1253,7 @@ void main() {
     await _tapVisible(tester, find.text('Corrective Maintenance'));
     await _tapVisible(tester, find.text('Burst pipe'));
     await _tapVisible(tester, find.text('Edit pending report'));
+    expect(find.byType(CorrectiveHistory), findsNothing);
     expect(find.text('Edit report CM-0001?'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
@@ -1296,13 +1423,13 @@ void main() {
 
       await tester.tap(find.text('My reports'));
       await tester.pumpAndSettle();
-      expect(find.text('Report history'), findsOneWidget);
+      expect(find.text('Your reports'), findsOneWidget);
       expect(find.byTooltip('Report an incident'), findsOneWidget);
 
       await tester.tap(find.text('Updates'));
       await tester.pumpAndSettle();
       expect(find.text('Assigned to you'), findsOneWidget);
-      expect(find.text('Report history'), findsNothing);
+      expect(find.text('Your reports'), findsNothing);
       expect(tester.getTopLeft(footer).dy, footerTop);
 
       await tester.tap(find.text('Profile'));
@@ -1380,6 +1507,8 @@ void main() {
       expect(Theme.of(tester.element(workspace)).brightness, Brightness.dark);
       await _tapVisible(tester, find.text('Corrective Maintenance'));
       await _tapVisible(tester, find.text('Burst pipe'));
+      expect(find.text('Current stage: Repair'), findsOneWidget);
+      expect(find.text('What happens next'), findsNothing);
       await _tapVisible(tester, find.text('Acknowledge assignment'));
       expect(repository.actions, ['acknowledge']);
       expect(find.text('Scan facility QR and check in'), findsOneWidget);

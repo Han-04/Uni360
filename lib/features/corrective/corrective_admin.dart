@@ -2,20 +2,19 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../core/widgets/facility_qr_painter.dart';
 import '../../core/widgets/worker_bottom_navigation.dart';
 import '../preventive/admin/admin_widgets.dart';
+import '../preventive/admin/modern_admin_theme.dart';
 import '../preventive/data/campus_position.dart';
 import '../preventive/presentation/widgets/campus_map.dart';
 import 'corrective_analytics.dart';
 import 'corrective_assistant.dart';
 import 'corrective_assistant_avatar.dart';
 import 'corrective_case_pdf.dart';
-import 'corrective_categories_screen.dart';
+import 'corrective_facility_qr_screen.dart';
 import 'corrective_notifications.dart';
 import 'corrective_repository.dart';
 import 'corrective_widgets.dart';
@@ -27,7 +26,7 @@ enum CorrectiveAdminPage {
   assigned('Assigned staff', Icons.groups_outlined),
   evidence('Check completed work', Icons.verified_outlined),
   analytics('Analytics', Icons.bar_chart_outlined),
-  settings('Settings', Icons.tune_outlined);
+  settings('Facility QR', Icons.qr_code_2_outlined);
 
   const CorrectiveAdminPage(this.label, this.icon);
   final String label;
@@ -271,21 +270,33 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
                       horizontal: 12,
                       vertical: 12,
                     ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    backgroundColor: Colors.white,
+                    minimumSize: const Size(0, 64),
+                    backgroundColor: Theme.of(context).colorScheme.surface,
                   ),
                   onPressed: open,
                   child: Row(
                     children: [
-                      Icon(icon, size: 19),
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.primaryContainer,
+                          borderRadius: BorderRadius.circular(9),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(8),
+                          child: Icon(
+                            icon,
+                            size: 18,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                        ),
+                      ),
                       const SizedBox(width: 8),
                       Expanded(child: Text(label)),
                       const SizedBox(width: 8),
                       Text(
                         '$count',
-                        style: const TextStyle(fontWeight: FontWeight.w800),
+                        style: Theme.of(context).textTheme.titleLarge
+                            ?.copyWith(fontWeight: FontWeight.w800),
                       ),
                     ],
                   ),
@@ -482,7 +493,7 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
             onChanged: (value) => setState(() => _scope = value ?? 'all'),
           )
         : null;
-    final filters = FilledButton.icon(
+    final filters = FilledButton.tonalIcon(
       onPressed: () => setState(() => _filtersOpen = !_filtersOpen),
       icon: Icon(_filtersOpen ? Icons.expand_less : Icons.filter_list),
       label: Text(filterCount == 0 ? 'Filters' : 'Filters ($filterCount)'),
@@ -490,7 +501,7 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
     return LayoutBuilder(
       builder: (context, size) => ListView(
         key: PageStorageKey(('corrective-queue', page)),
-        padding: EdgeInsets.all(size.maxWidth >= 820 ? 28 : 16),
+        padding: modernAdminPagePadding(context),
         children: [
           AdminHeading(
             page.label,
@@ -526,7 +537,7 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
             correctiveGap(),
           ],
           CorrectivePanel(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(18),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -771,13 +782,7 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
         );
       }
       if (widget.page == CorrectiveAdminPage.settings) {
-        return CorrectiveCategoriesScreen(
-          widget.repository,
-          onConfigureSite: () => showDialog<void>(
-            context: context,
-            builder: (_) => _SiteDialog(widget.repository),
-          ),
-        );
+        return CorrectiveFacilityQrScreen(widget.repository);
       }
       if (snapshot.hasError) {
         return Padding(
@@ -1286,10 +1291,13 @@ class _AdminIncidentState extends State<_AdminIncident> {
         children: [
           const CorrectiveHeading('Assign approved work'),
           TextButton.icon(
-            onPressed: () => showDialog<void>(
-              context: context,
-              builder: (_) => _SiteDialog(widget.repository),
-            ),
+            onPressed: disabled
+                ? null
+                : () => configureFacilityQr(
+                    context,
+                    widget.repository,
+                    onSaved: _refresh,
+                  ),
             icon: const Icon(Icons.qr_code),
             label: const Text('Set up facility check-in'),
           ),
@@ -1506,7 +1514,7 @@ class _AdminIncidentState extends State<_AdminIncident> {
           final disabled =
               _busy || snapshot.connectionState != ConnectionState.done;
           return ListView(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+            padding: modernAdminPagePadding(context),
             children: [
               Align(
                 alignment: Alignment.centerLeft,
@@ -1576,10 +1584,34 @@ class _AdminIncidentState extends State<_AdminIncident> {
                     spacing: 12,
                     runSpacing: 8,
                     children: [
+                      CorrectiveStage(incident),
+                      if (options != null)
+                        Chip(
+                          avatar: Icon(
+                            options['gps_tracked'] == true
+                                ? Icons.location_on_outlined
+                                : Icons.location_off_outlined,
+                            size: 18,
+                          ),
+                          label: Text(
+                            options['gps_tracked'] == true
+                                ? 'GPS Tracked'
+                                : 'No GPS detected',
+                          ),
+                        ),
+                    ],
+                  ),
+                  correctiveGap(8),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 8,
+                    children: [
                       OutlinedButton.icon(
                         icon: const Icon(Icons.map_outlined),
                         label: const Text('View reporter location'),
-                        onPressed: () => _reporterMap(incident),
+                        onPressed: options?['gps_tracked'] == true
+                            ? () => _reporterMap(incident)
+                            : null,
                       ),
                       TextButton.icon(
                         icon: const Icon(Icons.link),
@@ -2160,338 +2192,4 @@ class _RequirementsDialogState extends State<_RequirementsDialog> {
       ),
     ],
   );
-}
-
-class _SiteDialog extends StatefulWidget {
-  const _SiteDialog(this.repository);
-  final CorrectiveRepository repository;
-
-  @override
-  State<_SiteDialog> createState() => _SiteDialogState();
-}
-
-typedef _CheckInFacility = ({String id, String label, String searchText});
-
-class _SiteDialogState extends State<_SiteDialog> {
-  late final Future<List<_CheckInFacility>> _facilities = widget.repository
-      .catalog()
-      .then(
-        (catalog) => [
-          for (final row in correctiveRows(catalog['facilities']))
-            if (row['can_manage'] == true && row['type'] != 'asset')
-              (
-                id: row['id'] as String,
-                label: row['label'] as String,
-                searchText: (row['label'] as String).toLowerCase(),
-              ),
-        ],
-      );
-  final _form = GlobalKey<FormState>();
-  final _mapPin = TextEditingController();
-  final _radius = TextEditingController(text: '60');
-  _CheckInFacility? _facility;
-  String? _error, _qr, _locationSource;
-  ({double latitude, double longitude})? _point;
-  bool _busy = false;
-  bool _rotate = false;
-
-  @override
-  void dispose() {
-    _mapPin.dispose();
-    _radius.dispose();
-    super.dispose();
-  }
-
-  Future<void> _select(_CheckInFacility facility) async {
-    if (_busy || _facility?.id == facility.id) return;
-    FocusScope.of(context).unfocus();
-    setState(() {
-      _facility = facility;
-      _busy = true;
-      _error = null;
-      _qr = null;
-      _rotate = false;
-      _mapPin.clear();
-      _point = null;
-      _locationSource = null;
-      _radius.text = '60';
-    });
-    try {
-      final site = await widget.repository.site(facility.id);
-      if (mounted && site != null) _setSite(site);
-    } on Exception catch (error) {
-      if (mounted) setState(() => _error = correctiveError(error));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  void _setSite(CorrectiveRow site) => setState(() {
-    _point = (
-      latitude: (site['latitude'] as num).toDouble(),
-      longitude: (site['longitude'] as num).toDouble(),
-    );
-    _mapPin.clear();
-    _locationSource = 'Saved check-in location';
-    _radius.text = '${site['radius_m']}';
-    _qr = 'uni360:${site['qr_token']}';
-    _rotate = false;
-  });
-
-  Future<void> _useCurrentLocation() async {
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      final position = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 15),
-        ),
-      );
-      if (!mounted) return;
-      if (position.isMocked || position.accuracy > 100) {
-        throw const FormatException(
-          'This location reading is too imprecise. Try outdoors or use a map pin.',
-        );
-      }
-      setState(() {
-        _point = (latitude: position.latitude, longitude: position.longitude);
-        _mapPin.clear();
-        _locationSource =
-            'Current location captured (accuracy ±${position.accuracy.round()} m)';
-      });
-    } on FormatException catch (error) {
-      if (mounted) setState(() => _error = error.message);
-    } on Exception {
-      if (mounted) {
-        setState(
-          () => _error = 'Location is unavailable. Allow location access in your browser, or use a map pin.',
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _openMap(String facilityName) async {
-    final url = Uri.https('www.google.com', '/maps/search/', {
-      'api': '1',
-      'query': 'TAR UMT $facilityName',
-    });
-    if (!await launchUrl(url, mode: LaunchMode.externalApplication) &&
-        mounted) {
-      setState(
-        () => _error = 'Open Google Maps and find the selected facility.',
-      );
-    }
-  }
-
-  Future<void> _save() async {
-    if (_facility == null || !(_form.currentState?.validate() ?? false)) return;
-    final input = _mapPin.text.trim();
-    final point = input.isEmpty ? _point : _parseMapPin(input);
-    if (point == null) {
-      setState(
-        () => _error =
-            'Use your current location or paste a map pin to continue.',
-      );
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      final site = await widget.repository.saveSite(_facility!.id, {
-        'latitude': point.latitude,
-        'longitude': point.longitude,
-        'radius_m': int.parse(_radius.text),
-        'rotate': _rotate,
-      });
-      if (mounted) _setSite(site);
-    } on Exception catch (error) {
-      if (mounted) setState(() => _error = correctiveError(error));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Widget _radiusField() => TextFormField(
-    controller: _radius,
-    enabled: !_busy,
-    keyboardType: TextInputType.number,
-    decoration: const InputDecoration(
-      labelText: 'Allowed check-in distance (metres)',
-      helperText: 'How far a worker can be from the pin. Start with 60 m.',
-    ),
-    validator: (value) {
-      final parsed = int.tryParse(value ?? '');
-      return parsed != null && parsed >= 15 && parsed <= 500
-          ? null
-          : 'Enter a distance from 15 to 500 metres.';
-    },
-  );
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Facility check-in settings'),
-    content: SizedBox(
-      width: 490,
-      child: FutureBuilder(
-        future: _facilities,
-        builder: (context, snapshot) {
-          if (snapshot.hasError) return Text(correctiveError(snapshot.error!));
-          if (!snapshot.hasData) return const LinearProgressIndicator();
-          final sites = snapshot.data!;
-          if (sites.isEmpty) {
-            return const Text(
-              'No active facilities are available for check-in.',
-            );
-          }
-          return SingleChildScrollView(
-            child: Form(
-              key: _form,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Autocomplete<_CheckInFacility>(
-                    displayStringForOption: (facility) => facility.label,
-                    optionsMaxHeight: 240,
-                    optionsViewOpenDirection:
-                        OptionsViewOpenDirection.mostSpace,
-                    optionsBuilder: (input) {
-                      final query = input.text.trim().toLowerCase();
-                      if (query.isEmpty) return const [];
-                      return sites
-                          .where(
-                            (site) =>
-                                matchesCampusLocation(site.searchText, query),
-                          )
-                          .take(20)
-                          .toList();
-                    },
-                    fieldViewBuilder: (context, controller, focus, submit) =>
-                        TextField(
-                          controller: controller,
-                          focusNode: focus,
-                          enabled: !_busy,
-                          onSubmitted: (_) => submit(),
-                          decoration: const InputDecoration(
-                            labelText: 'Search for a facility',
-                            prefixIcon: Icon(Icons.search),
-                            helperText: 'Type a building, floor, or room name.',
-                          ),
-                        ),
-                    onSelected: _select,
-                  ),
-                  if (_facility case final facility?) ...[
-                    correctiveGap(),
-                    Text('Selected facility: ${facility.label}'),
-                    correctiveGap(8),
-                    const Text(
-                      'Set the check-in point from the facility or drop a pin on the map.',
-                    ),
-                    correctiveGap(8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        OutlinedButton.icon(
-                          onPressed: _busy ? null : _useCurrentLocation,
-                          icon: const Icon(Icons.my_location),
-                          label: const Text('Use current location'),
-                        ),
-                        TextButton.icon(
-                          onPressed: _busy
-                              ? null
-                              : () => _openMap(facility.label),
-                          icon: const Icon(Icons.open_in_new),
-                          label: const Text('Open Google Maps'),
-                        ),
-                      ],
-                    ),
-                    if (_locationSource case final source?) ...[
-                      correctiveGap(8),
-                      Text(source),
-                    ],
-                    correctiveGap(),
-                    TextFormField(
-                      controller: _mapPin,
-                      enabled: !_busy,
-                      decoration: const InputDecoration(
-                        labelText: 'Paste a map pin',
-                        helperText: 'In Google Maps, right-click the check-in spot, click the coordinate pair to copy it, then paste here.',
-                        helperMaxLines: 3,
-                      ),
-                      validator: (value) {
-                        final pin = value?.trim() ?? '';
-                        return pin.isEmpty || _parseMapPin(pin) != null
-                            ? null
-                            : 'Paste the coordinate pair copied from the map.';
-                      },
-                    ),
-                    correctiveGap(),
-                    _radiusField(),
-                  ],
-                  if (_busy) const LinearProgressIndicator(),
-                  if (_error case final error?) ...[
-                    correctiveGap(),
-                    Text(
-                      error,
-                      style: const TextStyle(color: correctiveAccent),
-                    ),
-                  ],
-                  if (_qr case final qr?) ...[
-                    correctiveGap(),
-                    Center(
-                      child: CustomPaint(
-                        size: const Size.square(192),
-                        painter: FacilityQrPainter(qr),
-                      ),
-                    ),
-                    const Text(
-                      'Display this QR code at the selected facility.',
-                    ),
-                    CheckboxListTile(
-                      value: _rotate,
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Replace QR code when saving'),
-                      subtitle: const Text(
-                        'Print or display the new code after replacing the previous one.',
-                      ),
-                      onChanged: _busy
-                          ? null
-                          : (value) => setState(() => _rotate = value!),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Close'),
-      ),
-      FilledButton(
-        onPressed: _busy || _facility == null ? null : _save,
-        child: const Text('Save site'),
-      ),
-    ],
-  );
-}
-
-({double latitude, double longitude})? _parseMapPin(String text) {
-  final match = RegExp(r'^([+-]?\d+(?:\.\d+)?),\s*([+-]?\d+(?:\.\d+)?)$')
-      .firstMatch(text);
-  if (match == null) return null;
-  final latitude = double.parse(match[1]!);
-  final longitude = double.parse(match[2]!);
-  if (latitude.abs() > 90 || longitude.abs() > 180) return null;
-  return (latitude: latitude, longitude: longitude);
 }

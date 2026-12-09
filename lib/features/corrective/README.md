@@ -6,7 +6,7 @@ Uni360 opens **Campus operations** after sign-in. A Reporter can submit faults a
 
 1. For a new database, apply the migrations in order and deploy `corrective-intake` to validate attachments. The Corrective app reads the `maintenance_api` views, the public incident table and RPCs, and the shared notification Realtime feed.
 2. Sign in as a Super Administrator or as an Administrator assigned to the facility's campus zone. Use the existing Preventive portal to manage shared campus locations, workforce profiles and shifts.
-3. Under **Corrective Maintenance**, select **Settings**, then open **Facility check-in settings**. Search for the facility and select **Use current location** while on site, or copy a map pin from Google Maps and paste it into the form. Set the allowed check-in distance and display the generated QR code at the site. Reporter QR scans and technician check-ins resolve to the same location.
+3. Under **Corrective Maintenance**, select **Facility QR**, then **Set up facility QR**. Search for the facility and select **Use current location** while on site, or copy a map pin from Google Maps and paste it into the form. Set the allowed check-in distance and save. Print the downloaded PDF and display it at the facility. The Facility QR list lets you edit, replace, delete, or download existing codes again.
 4. For Reporter self-registration, enable email confirmation and use a TAR UMT campus address. For recovery, allow the app's exact redirect in Supabase Auth. On mobile the callback is `com.example.uni360://auth/callback?uni360_recovery=1`. On web it is the exact address of the running app with `?uni360_recovery=1` appended. Open a recovery link on the same device and browser or app that requested it.
 
 ## Supervisor walkthrough

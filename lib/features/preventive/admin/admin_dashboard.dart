@@ -20,6 +20,7 @@ import 'admin_overview.dart';
 import 'admin_overdue_tasks.dart';
 import 'admin_scheduling.dart';
 import 'admin_workforce.dart';
+import 'modern_admin_theme.dart';
 
 class AdminDashboard extends StatelessWidget {
   const AdminDashboard({
@@ -799,27 +800,6 @@ class _WorkspaceState extends State<_Workspace> {
     });
   }
 
-  Future<void> _confirmSignOut() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        title: const Text('Sign out of Uni360?'),
-        content: const Text('You will return to the sign-in page.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialog, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialog, true),
-            child: const Text('Sign out'),
-          ),
-        ],
-      ),
-    );
-    if (mounted && confirmed == true) widget.signOut();
-  }
-
   int overdueCount = 0;
   int patrolGapCount = 0;
   bool patrolFromAlert = false;
@@ -1119,6 +1099,7 @@ class _WorkspaceState extends State<_Workspace> {
                   ),
                   for (final section in _AdminSection.values)
                     _SidebarNavItem(
+                      key: ValueKey(('admin-nav', section.label)),
                       label: section.label,
                       icon: section.icon,
                       selected: correctivePage == null && section == selected,
@@ -1126,7 +1107,7 @@ class _WorkspaceState extends State<_Workspace> {
                           ? overdueCount
                           : 0,
                       onTap: () {
-                        _openCorrective(page);
+                        select(section);
                         if (compact) Navigator.of(context).pop();
                       },
                     ),
@@ -1158,10 +1139,7 @@ class _WorkspaceState extends State<_Workspace> {
                         selected: correctivePage == page,
                         compact: true,
                         onTap: () {
-                          setState(() {
-                            if (correctivePage == page) _correctiveSelection++;
-                            correctivePage = page;
-                          });
+                          _openCorrective(page);
                           if (compact) Navigator.of(context).pop();
                         },
                       ),
@@ -1260,16 +1238,7 @@ class _WorkspaceState extends State<_Workspace> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
-                FilledButton(
-                  onPressed: _confirmSignOut,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: Colors.white,
-                    foregroundColor: AppColors.navy,
-                  ),
-                  child: const Text('Sign out'),
-                ),
-              ],
+              ),
             ),
           ],
         ),
@@ -1339,8 +1308,7 @@ class _WorkspaceState extends State<_Workspace> {
             embedded: true,
           ),
         };
-        final activeSectionLabel =
-            corrective != null && correctivePage != null
+        final activeSectionLabel = corrective != null && correctivePage != null
             ? correctivePage!.label
             : selected.label;
         return Scaffold(
@@ -1463,7 +1431,6 @@ class _WorkspaceState extends State<_Workspace> {
                         fontSize: 12.5,
                         fontWeight: FontWeight.w700,
                       ),
-                      ),
                     ),
                   ),
                 ),
@@ -1526,12 +1493,15 @@ class _WorkspaceState extends State<_Workspace> {
                   SizedBox(width: 256, child: sidebar(compact: false)),
                 Expanded(
                   child: corrective != null && correctivePage != null
-                      ? CorrectiveAdmin(
-                          key: ValueKey(_correctiveSelection),
-                          repository: corrective,
-                          administratorId: widget.account.id,
-                          page: correctivePage!,
-                          onNavigate: _openCorrective,
+                      ? Theme(
+                          data: buildModernAdminTheme(Theme.of(context)),
+                          child: CorrectiveAdmin(
+                            key: ValueKey(_correctiveSelection),
+                            repository: corrective,
+                            administratorId: widget.account.id,
+                            page: correctivePage!,
+                            onNavigate: _openCorrective,
+                          ),
                         )
                       : selected == _AdminSection.facilities
                       ? section

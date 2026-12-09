@@ -8,6 +8,125 @@ import '../../core/widgets/facility_qr_painter.dart';
 import 'corrective_pdf_download_stub.dart'
     if (dart.library.js_interop) 'corrective_pdf_download_web.dart';
 
+Future<void> downloadFacilityCheckInQr({
+  required String facilityId,
+  required String facilityPath,
+  required String code,
+}) async {
+  const navy = PdfColor.fromInt(0xFF0F172A);
+  const indigo = PdfColor.fromInt(0xFF4F46E5);
+  const softIndigo = PdfColor.fromInt(0xFFEEF2FF);
+  final pdf = pw.Document(title: 'Uni360 Facility Check-In — $facilityPath');
+  pdf.addPage(
+    pw.Page(
+      pageFormat: PdfPageFormat.a5,
+      margin: const pw.EdgeInsets.all(24),
+      build: (_) => pw.Container(
+        decoration: pw.BoxDecoration(
+          border: pw.Border.all(color: navy, width: 1.5),
+        ),
+        child: pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+          children: [
+            pw.Container(
+              color: navy,
+              padding: const pw.EdgeInsets.fromLTRB(22, 18, 22, 18),
+              child: pw.Row(
+                children: [
+                  pw.Container(width: 6, height: 26, color: indigo),
+                  pw.SizedBox(width: 12),
+                  pw.Text(
+                    'Uni360',
+                    style: pw.TextStyle(
+                      color: PdfColors.white,
+                      fontSize: 24,
+                      fontWeight: pw.FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            pw.Container(
+              color: softIndigo,
+              padding: const pw.EdgeInsets.symmetric(
+                horizontal: 20,
+                vertical: 16,
+              ),
+              child: pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text(
+                    'Facility check-in',
+                    style: pw.TextStyle(
+                      color: indigo,
+                      fontSize: 13,
+                      fontWeight: pw.FontWeight.bold,
+                    ),
+                  ),
+                  pw.SizedBox(height: 5),
+                  pw.Text(
+                    facilityPath,
+                    maxLines: 3,
+                    style: pw.TextStyle(
+                      color: navy,
+                      fontSize: 18,
+                      fontWeight: pw.FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            pw.Expanded(
+              child: pw.Center(
+                child: pw.Padding(
+                  padding: const pw.EdgeInsets.all(24),
+                  child: pw.BarcodeWidget(
+                    barcode: pw.Barcode.qrCode(),
+                    data: code,
+                    width: 208,
+                    height: 208,
+                    color: PdfColors.black,
+                  ),
+                ),
+              ),
+            ),
+            pw.Container(
+              padding: const pw.EdgeInsets.fromLTRB(22, 15, 22, 19),
+              decoration: const pw.BoxDecoration(
+                border: pw.Border(top: pw.BorderSide(color: indigo, width: 2)),
+              ),
+              child: pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text(
+                    'Scan with the Uni360 worker app',
+                    style: pw.TextStyle(
+                      color: navy,
+                      fontSize: 14,
+                      fontWeight: pw.FontWeight.bold,
+                    ),
+                  ),
+                  pw.SizedBox(height: 5),
+                  pw.Text(
+                    'Open your assigned incident and tap Scan facility QR and check in.',
+                    style: const pw.TextStyle(color: navy, fontSize: 11),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+  final label = facilityPath.toLowerCase().replaceAll(
+    RegExp(r'[^a-z0-9]+'),
+    '-',
+  );
+  final suffix = facilityId.split('-').first;
+  downloadCorrectivePdf('uni360-$label-$suffix-check-in.pdf', await pdf.save());
+}
+
 void showCorrectiveRoomQr(
   BuildContext context, {
   required String roomId,
@@ -233,11 +352,7 @@ class _FacilityQrDialogState extends State<_FacilityQrDialog> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(
-                      Icons.place_outlined,
-                      size: 16,
-                      color: accent,
-                    ),
+                    Icon(Icons.place_outlined, size: 16, color: accent),
                     const SizedBox(width: 8),
                     Flexible(
                       child: Text(
@@ -306,10 +421,7 @@ class _FacilityQrDialogState extends State<_FacilityQrDialog> {
                 const Text(
                   'Workers scan this code inside their assigned work order.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: Color(0xFF64748B),
-                  ),
+                  style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
                 ),
               if (isLocalhost) ...[
                 const SizedBox(height: 12),
