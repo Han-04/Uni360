@@ -142,6 +142,50 @@ class AdminData {
     ),
   );
 
+  Future<String> nextWorkerEmployeeId() async {
+    final pattern = RegExp(r'^EMP-(\d+)$', caseSensitive: false);
+    var maxNumber = 0;
+    var minWidth = 4;
+    const batchSize = 5;
+
+    for (var startPage = 0; startPage < 200; startPage += batchSize) {
+      final results = await Future.wait([
+        for (var offset = 0; offset < batchSize; offset++)
+          client.rpc<AdminRow>(
+            'list_managed_accounts',
+            params: {
+              'search_text': 'EMP-',
+              'page_number': startPage + offset,
+              'active_filter': null,
+              'role_filter': 'worker',
+            },
+          ),
+      ]);
+      var reachedEnd = false;
+      for (final pageResult in results) {
+        for (final row in adminRows(pageResult['rows'])) {
+          final raw = (row['employee_id'] ?? '').toString().trim();
+          final match = pattern.firstMatch(raw);
+          if (match == null) continue;
+          final digits = match.group(1)!;
+          final number = int.tryParse(digits);
+          if (number != null && number > maxNumber) {
+            maxNumber = number;
+            if (digits.length > minWidth) minWidth = digits.length;
+          }
+        }
+        if (pageResult['hasNext'] != true) {
+          reachedEnd = true;
+          break;
+        }
+      }
+      if (reachedEnd) break;
+    }
+
+    final next = (maxNumber + 1).toString().padLeft(minWidth, '0');
+    return 'EMP-$next';
+  }
+
   Future<AdminRow> accounts(String action, AdminRow values) async {
     if (action == 'list') {
       final result = await client.rpc<AdminRow>(
@@ -154,6 +198,8 @@ class AdminData {
             'inactive' => false,
             _ => null,
           },
+          if (values['targetRole'] case final String targetRole)
+            'role_filter': targetRole,
         },
       );
       return {
@@ -884,8 +930,12 @@ class AdminData {
   Future<List<AdminRow>> overdueOrders(
     int page, {
     List<String>? workerIds,
-  }) => withCatalogWorkOrders((query) async {
-    var filtered = _overdue(query);
+  }) async {
+    var filtered = _overdue(
+      table('preventive_work_order')
+          .select(orderFields)
+          .isFilter('cancelled_at', null),
+    );
     if (workerIds != null) {
       filtered = filtered.inFilter('worker_id', workerIds);
     }
@@ -893,7 +943,7 @@ class AdminData {
         .order('scheduled_for', ascending: false)
         .order('id')
         .range(page * 25, (page + 1) * 25);
-  });
+  }
 
   List<String> matchingWorkerIds(
     Map<String, AdminRow> workers,

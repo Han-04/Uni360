@@ -27,7 +27,7 @@ class _AdminOverdueTasksState extends State<AdminOverdueTasks> {
   @override
   void initState() {
     super.initState();
-    _fetchPage(0);
+    _fetchPage(0, fromInit: true);
   }
 
   @override
@@ -36,13 +36,19 @@ class _AdminOverdueTasksState extends State<AdminOverdueTasks> {
     super.dispose();
   }
 
-  Future<void> _fetchPage(int targetPage, {bool scrollToTop = false}) async {
+  Future<void> _fetchPage(
+    int targetPage, {
+    bool scrollToTop = false,
+    bool fromInit = false,
+  }) async {
     final requestId = ++_requestId;
-    setState(() {
-      page = targetPage;
-      _loading = true;
-      _error = null;
-    });
+    if (!fromInit) {
+      setState(() {
+        page = targetPage;
+        _loading = true;
+        _error = null;
+      });
+    }
     if (scrollToTop) {
       final scrollable = Scrollable.maybeOf(context);
       if (scrollable != null && scrollable.position.hasPixels) {
@@ -79,6 +85,7 @@ class _AdminOverdueTasksState extends State<AdminOverdueTasks> {
         _loading = false;
       });
     } catch (failure) {
+      debugPrint('Overdue tasks load failed (page $targetPage): $failure');
       if (!mounted || requestId != _requestId) return;
       setState(() {
         _error = adminError(failure);

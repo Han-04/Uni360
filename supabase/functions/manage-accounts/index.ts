@@ -39,15 +39,32 @@ Deno.serve(async (request) => {
     const { data: actor, error: actorError } = await client.from('account')
       .select('full_name,role,is_active').eq('user_id', identity.user.id).maybeSingle();
     if (actorError) throw actorError;
-    const targetRole = actor?.is_active && actor.role === 'super_administrator' ? 'administrator'
-      : actor?.is_active && actor.role === 'administrator' ? 'worker' : null;
-    if (!targetRole) return fail('An active administrator account is required.', 403);
+    if (!actor?.is_active || (actor.role !== 'super_administrator' && actor.role !== 'administrator')) {
+      return fail('An active administrator account is required.', 403);
+    }
 
     const multipart = request.headers.get('Content-Type')?.startsWith('multipart/form-data');
     const input = await (multipart
       ? request.formData().then((form) => Object.fromEntries(form.entries()))
       : request.json()).catch(() => null);
     if (!input || typeof input !== 'object' || Array.isArray(input)) return fail('Invalid request.', 400);
+
+    const requestedRole = typeof input.targetRole === 'string' ? input.targetRole.trim().toLowerCase() : '';
+    let targetRole: 'administrator' | 'worker';
+    if (actor.role === 'super_administrator') {
+      if (requestedRole === 'worker') {
+        targetRole = 'worker';
+      } else if (!requestedRole || requestedRole === 'administrator') {
+        targetRole = 'administrator';
+      } else {
+        return fail('Invalid target role.', 400);
+      }
+    } else {
+      if (requestedRole && requestedRole !== 'worker') {
+        return fail('Only super administrators can manage administrator accounts.', 403);
+      }
+      targetRole = 'worker';
+    }
     if (multipart && (input.action !== 'edit' || !(input.avatar instanceof File))) {
       return fail('Choose a profile avatar to upload.', 400);
     }

@@ -26,11 +26,13 @@ class AdminAccounts extends StatefulWidget {
 
 class _AdminAccountsState extends State<AdminAccounts> {
   final _searchController = TextEditingController();
+  late String _targetRole = widget.superAdmin ? 'administrator' : 'worker';
   int page = 0;
   String search = '';
   String status = 'all';
   late Future<AdminRow> listing = load();
-  String get role => widget.superAdmin ? 'Administrator' : 'Worker';
+  bool get _managingAdmins => _targetRole == 'administrator';
+  String get role => _managingAdmins ? 'Administrator' : 'Worker';
   AdminData get data => widget.data;
 
   @override
@@ -39,8 +41,22 @@ class _AdminAccountsState extends State<AdminAccounts> {
     super.dispose();
   }
 
-  Future<AdminRow> load() =>
-      data.accounts('list', {'search': search, 'page': page, 'status': status});
+  Future<AdminRow> load() => data.accounts('list', {
+    'search': search,
+    'page': page,
+    'status': status,
+    'targetRole': _targetRole,
+  });
+
+  void _switchTargetRole(String nextRole) {
+    if (_targetRole == nextRole) return;
+    _targetRole = nextRole;
+    page = 0;
+    search = '';
+    _searchController.clear();
+    status = 'all';
+    reload();
+  }
 
   void reload() {
     final next = load();
@@ -63,7 +79,8 @@ class _AdminAccountsState extends State<AdminAccounts> {
       builder: (_) => _AccountEditorDialog(
         data: data,
         role: role,
-        superAdmin: widget.superAdmin,
+        superAdmin: _managingAdmins,
+        targetRole: _targetRole,
         existing: row,
       ),
     );
@@ -85,8 +102,11 @@ class _AdminAccountsState extends State<AdminAccounts> {
       barrierDismissible: false,
       builder: (_) => _DeactivateAccountDialog(
         row: row,
-        superAdmin: widget.superAdmin,
-        onConfirm: () => data.accounts('deactivate', {'id': row['user_id']}),
+        superAdmin: _managingAdmins,
+        onConfirm: () => data.accounts('deactivate', {
+          'id': row['user_id'],
+          'targetRole': _targetRole,
+        }),
       ),
     );
     if (saved == true && mounted) {
@@ -155,6 +175,72 @@ class _AdminAccountsState extends State<AdminAccounts> {
             ),
           ],
         ),
+        if (widget.superAdmin) ...[
+          const SizedBox(height: 18),
+          Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: ModernAdminPalette.surface,
+              borderRadius: BorderRadius.circular(13),
+              border: Border.all(color: ModernAdminPalette.border),
+              boxShadow: ModernAdminPalette.cardShadow,
+            ),
+            child: Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              children: [
+                for (final (value, label, icon) in const [
+                  (
+                    'administrator',
+                    'Administrators',
+                    Icons.admin_panel_settings_outlined,
+                  ),
+                  ('worker', 'Workers', Icons.engineering_outlined),
+                ])
+                  InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => _switchTargetRole(value),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 140),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _targetRole == value
+                            ? ModernAdminPalette.indigo
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            icon,
+                            size: 17,
+                            color: _targetRole == value
+                                ? Colors.white
+                                : ModernAdminPalette.inkMuted,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            label,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: _targetRole == value
+                                  ? Colors.white
+                                  : ModernAdminPalette.inkSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 22),
 
         // Main Elevated Directory Card
@@ -487,7 +573,7 @@ class _AdminAccountsState extends State<AdminAccounts> {
                   ProfileAvatar(
                     name: name,
                     dimension: 38,
-                    photoUrl: widget.superAdmin
+                    photoUrl: _managingAdmins
                         ? null
                         : row['profile_photo_url'] as String?,
                   ),
@@ -658,12 +744,14 @@ class _AccountEditorDialog extends StatefulWidget {
     required this.data,
     required this.role,
     required this.superAdmin,
+    required this.targetRole,
     this.existing,
   });
 
   final AdminData data;
   final String role;
   final bool superAdmin;
+  final String targetRole;
   final AdminRow? existing;
 
   @override
@@ -695,10 +783,41 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
   String? _avatarError;
 
   bool _saving = false;
+  bool _loadingEmployeeId = false;
   String? _error;
 
   bool get _isCreate => widget.existing == null;
+  bool get _autoEmployeeId => _isCreate && !widget.superAdmin;
   bool get _canEditAvatar => !_isCreate && !widget.superAdmin;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_autoEmployeeId) {
+      _loadNextEmployeeId();
+    }
+  }
+
+  Future<void> _loadNextEmployeeId() async {
+    setState(() {
+      _loadingEmployeeId = true;
+      _error = null;
+    });
+    try {
+      final nextId = await widget.data.nextWorkerEmployeeId();
+      if (!mounted) return;
+      setState(() {
+        _employeeId.text = nextId;
+        _loadingEmployeeId = false;
+      });
+    } catch (failure) {
+      if (!mounted) return;
+      setState(() {
+        _loadingEmployeeId = false;
+        _error = adminError(failure);
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -805,6 +924,7 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
     });
     try {
       await widget.data.accounts(_isCreate ? 'create' : 'edit', {
+        'targetRole': widget.targetRole,
         'name': _name.text.trim(),
         'employeeId': _employeeId.text.trim(),
         'phone': _phone.text.trim(),
@@ -1078,11 +1198,57 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
                           Expanded(
                             child: TextFormField(
                               controller: _employeeId,
-                              enabled: !_saving,
-                              maxLength: 40,
+                              enabled: !_saving && !_loadingEmployeeId,
+                              readOnly: _autoEmployeeId,
+                              canRequestFocus: !_autoEmployeeId,
+                              enableInteractiveSelection: !_autoEmployeeId,
+                              maxLength: _autoEmployeeId ? null : 40,
+                              style: _autoEmployeeId
+                                  ? const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      color: ModernAdminPalette.ink,
+                                    )
+                                  : null,
                               decoration: _inputDecoration(
                                 label: 'Employee ID',
+                                hint: _loadingEmployeeId
+                                    ? 'Generating…'
+                                    : null,
                                 icon: Icons.badge_outlined,
+                                suffixIcon: _autoEmployeeId
+                                    ? (_loadingEmployeeId
+                                          ? const Padding(
+                                              padding: EdgeInsets.all(13),
+                                              child: SizedBox(
+                                                width: 16,
+                                                height: 16,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                      color: ModernAdminPalette
+                                                          .indigo,
+                                                    ),
+                                              ),
+                                            )
+                                          : const Tooltip(
+                                              message:
+                                                  'Auto-generated employee ID',
+                                              child: Icon(
+                                                Icons.lock_outline_rounded,
+                                                size: 17,
+                                                color: ModernAdminPalette
+                                                    .inkFaint,
+                                              ),
+                                            ))
+                                    : null,
+                              ).copyWith(
+                                helperText: _autoEmployeeId
+                                    ? 'Auto-generated sequence'
+                                    : null,
+                                helperStyle: const TextStyle(
+                                  fontSize: 11.5,
+                                  color: ModernAdminPalette.inkMuted,
+                                ),
                               ),
                               validator: (value) =>
                                   (value ?? '').trim().isEmpty
@@ -1438,7 +1604,7 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
                         borderRadius: BorderRadius.circular(11),
                       ),
                     ),
-                    onPressed: _saving ? null : _submit,
+                    onPressed: _saving || _loadingEmployeeId ? null : _submit,
                     icon: _saving
                         ? const SizedBox(
                             width: 16,
