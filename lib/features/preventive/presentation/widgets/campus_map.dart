@@ -163,6 +163,134 @@ class CampusProjection {
         (_top - _bottom) *
         size.height,
   );
+
+  ({double latitude, double longitude}) unproject(Offset point) {
+    final y = _top - point.dy / size.height * (_top - _bottom);
+    return (
+      latitude: (2 * math.atan(math.exp(y)) - math.pi / 2) * 180 / math.pi,
+      longitude: _left + point.dx / size.width * (_right - _left),
+    );
+  }
+}
+
+class CampusPinPicker extends StatelessWidget {
+  const CampusPinPicker({
+    super.key,
+    required this.pin,
+    required this.radius,
+    required this.onPick,
+  });
+
+  final ({double latitude, double longitude})? pin;
+  final double? radius;
+  final void Function(({double latitude, double longitude}) point)? onPick;
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<List<_CampusFeature>>(
+    future: DefaultAssetBundle.of(context)
+        .loadStructuredData('assets/tasks/tar-umt-campus.geojson', _readCampus),
+    builder: (context, snapshot) {
+      final geometry = snapshot.data;
+      return SizedBox(
+        height: 250,
+        child: geometry == null
+            ? Center(
+                child: Text(
+                  snapshot.hasError
+                      ? 'Could not load campus map.'
+                      : 'Loading campus map…',
+                ),
+              )
+            : ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: InteractiveViewer(
+                  boundaryMargin: const EdgeInsets.all(180),
+                  minScale: 0.6,
+                  maxScale: 8,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final projection = CampusProjection(
+                        constraints.biggest,
+                        preserveAspectRatio: true,
+                      );
+                      return GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTapUp: onPick == null
+                            ? null
+                            : (details) => onPick!(
+                                projection.unproject(details.localPosition),
+                              ),
+                        child: CustomPaint(
+                          painter: _CampusPainter(
+                            geometry,
+                            position: null,
+                            fitPosition: false,
+                            showVerificationBoundary: false,
+                            dark: false,
+                            preserveAspectRatio: true,
+                          ),
+                          foregroundPainter: _PinRadiusPainter(
+                            projection,
+                            pin,
+                            radius,
+                          ),
+                          child: const SizedBox.expand(),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+      );
+    },
+  );
+}
+
+class _PinRadiusPainter extends CustomPainter {
+  const _PinRadiusPainter(this.projection, this.pin, this.radius);
+  final CampusProjection projection;
+  final ({double latitude, double longitude})? pin;
+  final double? radius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final point = pin;
+    if (point == null) return;
+    const color = Color(0xFF4F46E5);
+    final center = projection.project(point.latitude, point.longitude);
+    if (radius case final metres?) {
+      final north = projection.project(
+        point.latitude + metres / 111195,
+        point.longitude,
+      );
+      final east = projection.project(
+        point.latitude,
+        point.longitude +
+            metres / (111195 * math.cos(point.latitude * math.pi / 180)),
+      );
+      final area = Rect.fromCenter(
+        center: center,
+        width: 2 * (east.dx - center.dx).abs(),
+        height: 2 * (center.dy - north.dy).abs(),
+      );
+      canvas.drawOval(area, Paint()..color = color.withValues(alpha: .18));
+      canvas.drawOval(
+        area,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5,
+      );
+    }
+    canvas.drawCircle(center, 6, Paint()..color = Colors.white);
+    canvas.drawCircle(center, 4, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(_PinRadiusPainter oldDelegate) =>
+      oldDelegate.pin != pin ||
+      oldDelegate.radius != radius ||
+      oldDelegate.projection.size != projection.size;
 }
 
 class _CampusPainter extends CustomPainter {
@@ -172,11 +300,13 @@ class _CampusPainter extends CustomPainter {
     required this.fitPosition,
     required this.showVerificationBoundary,
     required this.dark,
+    this.preserveAspectRatio = false,
   });
 
   final List<_CampusFeature> geometry;
   final CampusPosition? position;
   final bool fitPosition, showVerificationBoundary, dark;
+  final bool preserveAspectRatio;
 
   static const _layers = {
     'campus': Color(0xFFF1F8E8),
@@ -206,7 +336,7 @@ class _CampusPainter extends CustomPainter {
     final projection = CampusProjection(
       size,
       include: fitPosition ? position : null,
-      preserveAspectRatio: showVerificationBoundary,
+      preserveAspectRatio: showVerificationBoundary || preserveAspectRatio,
     );
     final bounds = Offset.zero & size;
     final layers = dark ? _darkLayers : _layers;

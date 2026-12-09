@@ -1515,9 +1515,9 @@ void main() {
       repository.status = 'checked_in';
       await tester.tap(find.byTooltip('Refresh incident'));
       await tester.pumpAndSettle();
-      await _tapVisible(tester, find.text('Start work timer'));
+      expect(find.text('Start work timer'), findsNothing);
       expect(repository.actions, ['acknowledge', 'start']);
-      expect(find.text('Complete the site visit'), findsOneWidget);
+      expect(find.text('Repair evidence'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },

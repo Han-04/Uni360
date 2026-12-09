@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart'
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../corrective/corrective_repository.dart';
+
 typedef AdminRow = Map<String, dynamic>;
 typedef FacilityPage = ({
   List<AdminRow> trail,
@@ -85,6 +87,7 @@ class AdminData {
   const AdminData(this.client);
 
   final SupabaseClient client;
+  CorrectiveRepository get facilityQrRepository => CorrectiveRepository(client);
 
   SupabaseQueryBuilder table(String name) =>
       client.schema('maintenance_api').from(name);
@@ -521,11 +524,10 @@ class AdminData {
     ),
   );
 
-  Future<AdminRow?> publishedEventSchedule(String id) =>
-      client.rpc<AdminRow?>(
-        'get_published_event_schedule',
-        params: {'target_event': id},
-      );
+  Future<AdminRow?> publishedEventSchedule(String id) => client.rpc<AdminRow?>(
+    'get_published_event_schedule',
+    params: {'target_event': id},
+  );
 
   Future<List<AdminRow>> routineDrafts(int page) async => adminRows(
     await client.rpc('list_routine_drafts', params: {'page_number': page}),
@@ -797,11 +799,6 @@ class AdminData {
           params: {'target_order': id},
         ),
       );
-
-  Future<String?> facilityWorkQr(String id) => client.rpc<String?>(
-    'admin_facility_work_qr',
-    params: {'target_facility': id},
-  );
 
   Future<int> overdueCount() => withCatalogWorkOrders(
     (query) async => (await _overdue(query).limit(1).count()).count,

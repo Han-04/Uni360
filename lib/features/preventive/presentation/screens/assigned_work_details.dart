@@ -496,8 +496,13 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
                     icon: const Icon(Icons.delete_outline_rounded, size: 18),
                     color: Theme.of(context).colorScheme.error,
                     onPressed: _editing
-                        ? () =>
-                              _removeEvidence(context, palette, path, kind, number)
+                        ? () => _removeEvidence(
+                            context,
+                            palette,
+                            path,
+                            kind,
+                            number,
+                          )
                         : null,
                   ),
                 Icon(
@@ -696,6 +701,7 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
             openScanner: widget.openFacilityScanner,
           ),
           WorkOrderFacilityChecks(
+            readPosition: widget.readPosition,
             order: _order,
             actions: actions,
             palette: palette,
@@ -1292,9 +1298,7 @@ class _WorkOrderChecklist extends StatelessWidget {
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Icon(
-                  allDone
-                      ? Icons.task_alt_rounded
-                      : Icons.checklist_rounded,
+                  allDone ? Icons.task_alt_rounded : Icons.checklist_rounded,
                   size: 20,
                   color: progressColor,
                 ),

@@ -124,7 +124,8 @@ Future<Uint8List> createCorrectiveCasePdf(CorrectiveDetail detail) async {
           if (visit['notes'] case final String notes) pw.Paragraph(text: notes),
         ],
         pw.Text(
-          'Evidence on file  ${caseFile.reportPhoto == null ? 0 : 1} report photo, ${detail.photos.length} completion photos',
+          'Evidence on file  ${caseFile.reportPhoto == null ? 0 : 1} report photo, '
+          '${detail.photos.length} repair attachments (photos, video or voice)',
         ),
         pw.Header(level: 1, text: 'Case history'),
         for (final event in detail.events.reversed) ...[

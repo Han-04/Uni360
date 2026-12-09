@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -328,7 +330,6 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
   Widget build(BuildContext context) {
     final showingUpdates = _tab == CorrectiveMobileTab.updates;
     final showingProfile = _tab == CorrectiveMobileTab.profile;
-    final compact = MediaQuery.sizeOf(context).width < 375;
     if (showingProfile) {
       return _display(
         NeomorphicPage(
@@ -346,12 +347,19 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
         ),
       );
     }
-    final title = showingUpdates
-        ? (compact ? 'Updates' : 'Corrective updates')
-        : (compact ? 'Corrective' : 'Corrective Maintenance');
+    final title = switch (_tab) {
+      CorrectiveMobileTab.assigned => 'Task Assigned',
+      CorrectiveMobileTab.reports => 'My Reports',
+      CorrectiveMobileTab.updates => 'Updates',
+      _ => 'Corrective Maintenance',
+    };
     return _display(
       NeomorphicPage(
         title: title,
+        titleStyle: TextStyle(
+          fontSize: MediaQuery.sizeOf(context).width < 390 ? 15 : 18,
+          fontWeight: FontWeight.w800,
+        ),
         darkAppearance: widget.darkAppearance,
         actions: [
           IconButton(
@@ -661,8 +669,9 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
   late Future<CorrectiveDetail> _details = widget.repository.detail(widget.id);
   String? _error;
   bool _busy = false;
-  bool _confirmed = false;
+  static const _voiceChannel = MethodChannel('uni360/repair_voice');
   int? _draftAttempt;
+  int? _resumedAttempt;
 
   bool get _nativeMobile =>
       !kIsWeb &&
@@ -973,170 +982,272 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
     );
   }
 
-  Future<void> _capture() => _run(() async {
-    final XFile? photo;
-    try {
-      photo = await ImagePicker().pickImage(
-        source: ImageSource.camera,
-        maxWidth: 1600,
-        imageQuality: 82,
-      );
-    } on Exception {
-      throw const CorrectiveException(
-        'The camera could not open. Check the camera permission and try again.',
-      );
+  String _evidenceDraftKey(int attempt) =>
+      'corrective.evidence.${widget.account.id}.${widget.id}.$attempt';
+
+  Future<void> _syncEvidence(int attempt) async {
+    final preferences = await SharedPreferences.getInstance();
+    final key = _evidenceDraftKey(attempt);
+    final saved = preferences.getString(key);
+    if (saved == null) return;
+    final draft = jsonDecode(saved) as Map<String, dynamic>;
+    final path =
+        draft['path'] as String? ??
+        await widget.repository.upload(
+          widget.id,
+          base64Decode(draft['bytes'] as String),
+          report: false,
+          video: draft['kind'] == 'video',
+          voice: draft['kind'] == 'voice',
+        );
+    if (draft['path'] == null) {
+      await preferences.setString(key, jsonEncode({...draft, 'path': path}));
     }
-    if (photo == null) return;
-    final path = await widget.repository.upload(
+    await widget.repository.action(
       widget.id,
-      await photo.readAsBytes(),
-      report: false,
+      'add_evidence',
+      payload: {'path': path, 'attempt': attempt},
     );
-    try {
-      await widget.repository.action(
-        widget.id,
-        'photo',
-        payload: {'photo': path},
-      );
-    } on Exception {
-      await widget.repository.discardDraft(path);
-      rethrow;
+    await preferences.remove(key);
+  }
+
+  Future<void> _saveEvidence(int attempt, String kind, Uint8List bytes) async {
+    if (bytes.isEmpty || bytes.length > 10485760) {
+      throw const CorrectiveException('Capture a file up to 10 MB.');
     }
+    final preferences = await SharedPreferences.getInstance();
+    final key = _evidenceDraftKey(attempt);
+    await _syncEvidence(attempt);
+    final stored = await preferences.setString(
+      key,
+      jsonEncode({'kind': kind, 'bytes': base64Encode(bytes)}),
+    );
+    if (!stored) {
+      throw const CorrectiveException('Could not save the evidence draft.');
+    }
+    await _syncEvidence(attempt);
+  }
+
+  Future<void> _capture(int attempt, {bool video = false}) => _run(() async {
+    await _syncEvidence(attempt);
+    if (!mounted) return;
+    final picker = ImagePicker();
+    while (mounted) {
+      final file = video
+          ? await picker.pickVideo(
+              source: ImageSource.camera,
+              maxDuration: const Duration(seconds: 30),
+            )
+          : await picker.pickImage(
+              source: ImageSource.camera,
+              maxWidth: 1600,
+              imageQuality: 82,
+            );
+      if (file == null || !mounted) return;
+      final bytes = await file.readAsBytes();
+      if (!mounted) return;
+      if (!video) {
+        final choice = await showDialog<String>(
+          context: context,
+          builder: (dialog) => AlertDialog(
+            title: const Text('Check your photo'),
+            content: Image.memory(bytes, fit: BoxFit.contain),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog),
+                child: const Text('Discard'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(dialog, 'retake'),
+                child: const Text('Retake'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialog, 'keep'),
+                child: const Text('Keep photo'),
+              ),
+            ],
+          ),
+        );
+        if (choice == 'retake') continue;
+        if (choice != 'keep') return;
+      }
+      await _saveEvidence(attempt, video ? 'video' : 'photo', bytes);
+      return;
+    }
+  });
+
+  Future<void> _recordUpdate(int attempt) => _run(() async {
+    await _syncEvidence(attempt);
+    if (!mounted) return;
+    Timer? limit;
+    try {
+      await _voiceChannel.invokeMethod<void>('start');
+      if (!mounted) return;
+      final keep = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialog) {
+          limit ??= Timer(const Duration(minutes: 1), () {
+            if (dialog.mounted && ModalRoute.of(dialog)?.isCurrent == true) {
+              Navigator.pop(dialog, true);
+            }
+          });
+          return AlertDialog(
+            title: const Text('Recording voice update'),
+            content: const Text(
+              'Say what you fixed or what still needs attention.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton.icon(
+                onPressed: () => Navigator.pop(dialog, true),
+                icon: const Icon(Icons.stop),
+                label: const Text('Stop and save'),
+              ),
+            ],
+          );
+        },
+      );
+      if (keep == true) {
+        final bytes = await _voiceChannel.invokeMethod<Uint8List>('stop');
+        if (bytes != null) await _saveEvidence(attempt, 'voice', bytes);
+      }
+    } on PlatformException catch (error) {
+      throw CorrectiveException(
+        error.message ?? 'Could not record your voice.',
+      );
+    } finally {
+      limit?.cancel();
+      try {
+        await _voiceChannel.invokeMethod<void>('cancel');
+      } on PlatformException {
+        // The native recorder may already have stopped.
+      }
+    }
+  });
+
+  Future<void> _removeEvidence(int attempt, String path) => _run(() async {
+    await widget.repository.action(
+      widget.id,
+      'remove_evidence',
+      payload: {'path': path, 'attempt': attempt},
+    );
+    await widget.repository.discardDraft(path);
   });
 
   Widget _work(CorrectiveDetail detail, {required bool disabled}) {
     final incident = detail.incident;
+    final attempt = incident.attempt;
     final visit = detail.visit;
-    if (_draftAttempt != incident.attempt) {
-      _draftAttempt = incident.attempt;
-      _notes.text = visit?['notes'] as String? ?? '';
-      _confirmed = false;
+    if (_draftAttempt != attempt) {
+      _draftAttempt = attempt;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        final preferences = await SharedPreferences.getInstance();
+        if (mounted && preferences.containsKey(_evidenceDraftKey(attempt))) {
+          await _run(() => _syncEvidence(attempt));
+        }
+      });
     }
-    final checked = (visit?['checklist_checked'] as List? ?? const [])
-        .cast<int>()
-        .toSet();
-    final photos = detail.photos
-        .where((photo) => photo['attempt'] == incident.attempt)
-        .toList();
+    final paths = [
+      for (final item in detail.photos)
+        if (item['attempt'] == attempt) item['path'] as String,
+    ];
+    final videos = paths.where(correctiveIsVideo).length;
+    final voices = paths.where(correctiveIsVoice).length;
+    final photos = paths.length - videos - voices;
     return CorrectivePanel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const CorrectiveHeading('Complete the site visit'),
+          const CorrectiveHeading('Repair evidence'),
           if (visit?['started_at'] case final String started) ...[
             correctiveGap(6),
             _WorkTimer(DateTime.parse(started)),
           ],
-          correctiveGap(8),
-          for (final (index, label) in incident.checklist.indexed)
-            CheckboxListTile(
-              value: checked.contains(index),
-              contentPadding: EdgeInsets.zero,
-              controlAffinity: ListTileControlAffinity.leading,
-              title: Text(label),
-              onChanged: disabled
-                  ? null
-                  : (value) {
-                      final next = {...checked};
-                      if (value == true) {
-                        next.add(index);
-                      } else {
-                        next.remove(index);
-                      }
-                      _run(
-                        () => widget.repository.action(
-                          widget.id,
-                          'checklist',
-                          payload: {'checked': next.toList()},
-                        ),
-                      );
-                    },
-            ),
           correctiveGap(),
-          Text('Completion photographs · ${photos.length}/5'),
-          if (photos.isNotEmpty) ...[
+          Text(
+            'Photos $photos/5  •  Video $videos/1  •  Voice update $voices/1',
+          ),
+          if (_nativeMobile) ...[
             correctiveGap(8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final (index, photo) in photos.indexed)
-                  CorrectivePhoto(
-                    key: ValueKey(photo['path']),
-                    widget.repository,
-                    photo['path'] as String,
-                    label: 'View photograph ${index + 1}',
-                    thumbnail: true,
-                  ),
-              ],
+            OutlinedButton.icon(
+              onPressed: disabled || photos >= 5
+                  ? null
+                  : () => _capture(attempt),
+              icon: const Icon(Icons.photo_camera_outlined),
+              label: const Text('Take photo'),
+            ),
+            OutlinedButton.icon(
+              onPressed: disabled || videos >= 1
+                  ? null
+                  : () => _capture(attempt, video: true),
+              icon: const Icon(Icons.videocam_outlined),
+              label: const Text('Record video'),
+            ),
+            OutlinedButton.icon(
+              onPressed: disabled || voices >= 1
+                  ? null
+                  : () => _recordUpdate(attempt),
+              icon: const Icon(Icons.mic_outlined),
+              label: const Text('Record voice update'),
             ),
           ],
-          correctiveGap(),
-          if (_nativeMobile)
-            OutlinedButton.icon(
-              onPressed: disabled || photos.length >= 5 ? null : _capture,
-              icon: const Icon(Icons.photo_camera_outlined),
-              label: const Text('Capture completion photo'),
-            )
-          else
-            const Text(
-              'Use the Android or iOS app to capture completion evidence.',
+          for (final (index, path) in paths.indexed)
+            Row(
+              key: ValueKey(path),
+              children: [
+                Expanded(
+                  child: correctiveIsVoice(path)
+                      ? CorrectiveVoiceMessage(
+                          widget.repository,
+                          widget.id,
+                          path,
+                          showTranscript: false,
+                        )
+                      : CorrectivePhoto(
+                          widget.repository,
+                          path,
+                          thumbnail: !correctiveIsVideo(path),
+                          label: correctiveIsVideo(path)
+                              ? 'Play repair video'
+                              : 'View repair photo ${index + 1}',
+                        ),
+                ),
+                IconButton(
+                  tooltip: 'Remove evidence',
+                  onPressed: disabled
+                      ? null
+                      : () => _removeEvidence(attempt, path),
+                  icon: const Icon(Icons.delete_outline),
+                ),
+              ],
             ),
           correctiveGap(),
-          TextField(
-            controller: _notes,
-            enabled: !disabled,
-            maxLength: 2000,
-            minLines: 2,
-            maxLines: 5,
-            decoration: const InputDecoration(
-              labelText: 'Completion notes',
-              alignLabelWithHint: true,
-            ),
+          const Text(
+            'Evidence saves automatically. Add a photo and voice update to submit.',
           ),
           OutlinedButton.icon(
             onPressed: disabled
                 ? null
-                : () => _run(
-                    () => widget.repository.action(
-                      widget.id,
-                      'draft',
-                      payload: {'notes': _notes.text.trim()},
-                    ),
-                  ),
+                : () => _run(() => _syncEvidence(attempt)),
             icon: const Icon(Icons.save_outlined),
             label: const Text('Save draft'),
           ),
-          CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
-            controlAffinity: ListTileControlAffinity.leading,
-            value: _confirmed,
-            title: const Text(
-              'I confirm all checklist items were completed correctly.',
-            ),
-            onChanged: disabled
-                ? null
-                : (value) => setState(() => _confirmed = value ?? false),
-          ),
+          correctiveGap(8),
           FilledButton.icon(
-            onPressed:
-                disabled ||
-                    !_confirmed ||
-                    checked.length != incident.checklist.length ||
-                    photos.isEmpty
+            onPressed: disabled || photos == 0 || voices == 0
                 ? null
-                : () {
-                    _run(
-                      () => widget.repository.action(
-                        widget.id,
-                        'submit',
-                        payload: {
-                          'notes': _notes.text.trim(),
-                          'confirmed': _confirmed,
-                        },
-                      ),
+                : () => _run(() async {
+                    await _syncEvidence(attempt);
+                    await widget.repository.action(
+                      widget.id,
+                      'submit_evidence',
+                      payload: {'attempt': attempt},
                     );
-                  },
+                  }),
             icon: const Icon(Icons.fact_check_outlined),
             label: const Text('Submit for review'),
           ),
@@ -1211,6 +1322,18 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
           final detail = snapshot.data!;
           final incident = detail.incident;
           final assignedToMe = incident.workerId == widget.account.id;
+          if (assignedToMe &&
+              incident.status == 'checked_in' &&
+              _resumedAttempt != incident.attempt) {
+            _resumedAttempt = incident.attempt;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) {
+                unawaited(
+                  _run(() => widget.repository.action(widget.id, 'start')),
+                );
+              }
+            });
+          }
           final updating =
               _busy || snapshot.connectionState != ConnectionState.done;
           return ListView(
@@ -1331,38 +1454,11 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
                   ),
                   correctiveGap(),
                 ],
-                if (incident.status == 'checked_in') ...[
-                  CorrectivePanel(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const CorrectiveHeading('Check-in verified'),
-                        correctiveGap(8),
-                        for (final item in incident.checklist)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 5),
-                            child: Text('• $item'),
-                          ),
-                        correctiveGap(10),
-                        FilledButton.icon(
-                          onPressed: updating
-                              ? null
-                              : () => _run(
-                                  () => widget.repository.action(
-                                    widget.id,
-                                    'start',
-                                  ),
-                                ),
-                          icon: const Icon(Icons.timer_outlined),
-                          label: const Text('Start work timer'),
-                        ),
-                      ],
-                    ),
-                  ),
-                  correctiveGap(),
-                ],
+                if (incident.status == 'checked_in')
+                  const CorrectiveMessage('Check-in verified. Starting work…'),
                 if (incident.status == 'in_progress') ...[
                   _work(detail, disabled: updating),
+                  correctiveGap(),
                   OutlinedButton.icon(
                     onPressed: updating
                         ? null

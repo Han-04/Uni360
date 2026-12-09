@@ -108,7 +108,7 @@ Future<void> downloadFacilityCheckInQr({
                   ),
                   pw.SizedBox(height: 5),
                   pw.Text(
-                    'Open your assigned incident and tap Scan facility QR and check in.',
+                    'Open your assigned repair or scheduled task and scan this QR at the facility.',
                     style: const pw.TextStyle(color: navy, fontSize: 11),
                   ),
                 ],
@@ -132,37 +132,12 @@ void showCorrectiveRoomQr(
   required String roomId,
   required String roomPath,
 }) {
-  final configured = Uri.tryParse(
-    const String.fromEnvironment('UNI360_PUBLIC_REPORT_URL'),
-  );
-  final base =
-      configured != null &&
-          (configured.scheme == 'https' || configured.scheme == 'http') &&
-          configured.host.isNotEmpty
-      ? configured
-      : Uri.base;
-  final link = Uri(
-    scheme: base.scheme,
-    host: base.host,
-    port: base.hasPort ? base.port : null,
-    path: base.path,
-    queryParameters: {'reportFacility': roomId},
-  ).toString();
+  final link = 'uni360-report:$roomId';
   showDialog<void>(
     context: context,
     builder: (_) => _FacilityQrDialog(roomId, roomPath, link, reporting: true),
   );
 }
-
-void showFacilityWorkQr(
-  BuildContext context, {
-  required String facilityId,
-  required String facilityPath,
-  required String code,
-}) => showDialog<void>(
-  context: context,
-  builder: (_) => _FacilityQrDialog(facilityId, facilityPath, code),
-);
 
 class _FacilityQrDialog extends StatefulWidget {
   const _FacilityQrDialog(
@@ -185,10 +160,12 @@ class _FacilityQrDialogState extends State<_FacilityQrDialog> {
   Future<void> _copy() async {
     try {
       await Clipboard.setData(ClipboardData(text: widget.link));
-      if (mounted) setState(() => _message = 'Reporting link copied.');
+      if (mounted) setState(() => _message = 'Reporting QR code copied.');
     } on PlatformException {
       if (mounted) {
-        setState(() => _message = 'Select the link to copy it manually.');
+        setState(
+          () => _message = 'Select the QR code text to copy it manually.',
+        );
       }
     }
   }
@@ -223,7 +200,7 @@ class _FacilityQrDialogState extends State<_FacilityQrDialog> {
               ),
               pw.Text(
                 widget.reporting
-                    ? 'Scan with your phone camera to open the report form.'
+                    ? 'In Uni360, tap Report an incident and scan this code.'
                     : 'Open your Uni360 work order and tap Scan facility QR.',
               ),
             ],
@@ -246,14 +223,6 @@ class _FacilityQrDialogState extends State<_FacilityQrDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final isLocalhost =
-        widget.reporting &&
-        const {
-          'localhost',
-          '127.0.0.1',
-          '::1',
-          '',
-        }.contains(Uri.parse(widget.link).host);
     final accent = widget.reporting
         ? const Color(0xFF059669)
         : const Color(0xFF4F46E5);
@@ -304,7 +273,7 @@ class _FacilityQrDialogState extends State<_FacilityQrDialog> {
                       children: [
                         Text(
                           widget.reporting
-                              ? 'Room reporting QR'
+                              ? 'Facility reporting QR'
                               : 'Facility work QR',
                           style: const TextStyle(
                             fontSize: 19,
@@ -316,7 +285,7 @@ class _FacilityQrDialogState extends State<_FacilityQrDialog> {
                         const SizedBox(height: 3),
                         Text(
                           widget.reporting
-                              ? 'Scan with any phone camera to submit a fault report.'
+                              ? 'Open Uni360 and tap Report an incident to scan this code.'
                               : 'Scan from a Uni360 work order to verify this location.',
                           style: const TextStyle(
                             fontSize: 13,
@@ -423,38 +392,6 @@ class _FacilityQrDialogState extends State<_FacilityQrDialog> {
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
                 ),
-              if (isLocalhost) ...[
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFFFBEB),
-                    borderRadius: BorderRadius.circular(11),
-                    border: Border.all(color: const Color(0xFFFDE68A)),
-                  ),
-                  child: const Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(
-                        Icons.info_outline_rounded,
-                        size: 17,
-                        color: Color(0xFFD97706),
-                      ),
-                      SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Use the deployed Uni360 address before printing QR codes for phones.',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            color: Color(0xFF92400E),
-                            height: 1.4,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
               if (_message case final message?) ...[
                 const SizedBox(height: 12),
                 Container(
@@ -529,7 +466,7 @@ class _FacilityQrDialogState extends State<_FacilityQrDialog> {
                       onPressed: _copy,
                       icon: const Icon(Icons.copy_rounded, size: 17),
                       label: const Text(
-                        'Copy link',
+                        'Copy QR code',
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
                           fontSize: 13.5,

@@ -113,7 +113,11 @@ enum AssignedWorkStatus {
 abstract interface class AssignedWorkActions {
   Future<AssignedWork> loadOrder(String workerId, String orderId);
   Future<List<FacilityCheck>> facilityChecks(String orderId);
-  Future<List<FacilityCheck>> scanFacility(String orderId, String code);
+  Future<List<FacilityCheck>> scanFacility(
+    String orderId,
+    String code,
+    CampusPosition position,
+  );
   Future<void> start(String orderId, CampusPosition position);
   Future<void> checkItem(String orderId, int index, bool checked);
   Future<void> attachPhoto(
@@ -288,13 +292,20 @@ class AssignedWorkRepository
   );
 
   @override
-  Future<List<FacilityCheck>> scanFacility(String orderId, String code) async =>
-      facilityChecksFromRows(
-        await _client.rpc<List<dynamic>>(
-          'scan_work_order_qr',
-          params: {'target_order': orderId, 'scanned_code': code},
-        ),
-      );
+  Future<List<FacilityCheck>> scanFacility(
+    String orderId,
+    String code,
+    CampusPosition position,
+  ) async => facilityChecksFromRows(
+    await _client.rpc<List<dynamic>>(
+      'scan_work_order_qr',
+      params: {
+        'target_order': orderId,
+        'scanned_code': code,
+        'gps_fix': position.toParams(),
+      },
+    ),
+  );
 
   @override
   Future<void> start(String orderId, CampusPosition position) =>

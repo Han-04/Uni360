@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/theme/neomorphic_theme.dart';
+import 'corrective_access.dart';
+import 'corrective_facility_scanner.dart';
 import 'corrective_report_location.dart';
 import 'corrective_repository.dart';
 import 'corrective_widgets.dart';
@@ -9,13 +12,13 @@ class CorrectivePublicReport extends StatefulWidget {
   const CorrectivePublicReport({
     super.key,
     required this.repository,
-    required this.facility,
     this.darkAppearance,
+    this.onRegister,
   });
 
   final CorrectiveRepository repository;
-  final String facility;
   final ValueNotifier<bool>? darkAppearance;
+  final ValueChanged<String>? onRegister;
 
   @override
   State<CorrectivePublicReport> createState() => _CorrectivePublicReportState();
@@ -27,13 +30,70 @@ class _CorrectivePublicReportState extends State<CorrectivePublicReport> {
   final _description = TextEditingController();
   final _place = TextEditingController();
   late final _id = widget.repository.newId();
-  late final _facility = widget.repository.client.rpc<String?>(
-    'corrective_public_location',
-    params: {'facility': widget.facility},
-  );
+  Future<CorrectiveRow?>? _facility;
+  String? _facilityId, _guestEmail;
   bool _busy = false, _shareLocation = false;
   String? _error;
   CorrectiveRow? _receipt;
+
+  Future<void> _scan() async {
+    final code = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => const CorrectiveFacilityScanner()),
+    );
+    if (!mounted || code == null) return;
+    final id = reportingQrFacility(code);
+    setState(() {
+      _error = id == null ? 'Scan a Uni360 Reporting QR.' : null;
+      if (id == null) return;
+      _facilityId = id;
+      _facility = widget.repository.client.rpc<CorrectiveRow?>(
+        'corrective_reporting_qr_location',
+        params: {'facility': id},
+      );
+    });
+  }
+
+  Future<String?> _askEmail() async {
+    final form = GlobalKey<FormState>();
+    var email = _guestEmail ?? '';
+    return showDialog<String>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Enter your TAR UMT email'),
+        content: Form(
+          key: form,
+          child: TextFormField(
+            initialValue: email,
+            keyboardType: TextInputType.emailAddress,
+            decoration: const InputDecoration(
+              labelText: 'Email address',
+              helperText: 'Use this email to find your report in My Reports.',
+              helperMaxLines: 2,
+              errorMaxLines: 3,
+            ),
+            onChanged: (value) => email = value.trim().toLowerCase(),
+            validator: (_) => email.isEmpty
+                ? 'An email address is needed to track your report.'
+                : isCorrectiveCampusEmail(email)
+                ? null
+                : 'Enter your TAR UMT student or staff email.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (form.currentState!.validate()) Navigator.pop(dialog, email);
+            },
+            child: const Text('Confirm and submit'),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   void dispose() {
@@ -45,6 +105,9 @@ class _CorrectivePublicReportState extends State<CorrectivePublicReport> {
 
   Future<void> _submit() async {
     if (_busy || !_form.currentState!.validate()) return;
+    final email = await _askEmail();
+    if (!mounted || email == null) return;
+    _guestEmail = email;
     setState(() {
       _busy = true;
       _error = null;
@@ -59,7 +122,8 @@ class _CorrectivePublicReportState extends State<CorrectivePublicReport> {
         params: {
           'payload': {
             'id': _id,
-            'facility_id': widget.facility,
+            'facility_id': _facilityId,
+            'email': email,
             'title': _title.text.trim(),
             'description': _description.text.trim(),
             'location_detail': _place.text.trim(),
@@ -68,6 +132,8 @@ class _CorrectivePublicReportState extends State<CorrectivePublicReport> {
         },
       );
       if (mounted) setState(() => _receipt = receipt);
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setString(correctiveGuestEmailKey, email);
     } catch (_) {
       if (mounted) {
         setState(
@@ -106,22 +172,40 @@ class _CorrectivePublicReportState extends State<CorrectivePublicReport> {
   Widget build(BuildContext context) => NeomorphicPage(
     darkAppearance: widget.darkAppearance,
     title: 'Public incident report',
-    builder: (_, _) => FutureBuilder<String?>(
+    builder: (_, _) => FutureBuilder<CorrectiveRow?>(
       future: _facility,
       builder: (context, snapshot) {
-        if (snapshot.connectionState != ConnectionState.done) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
           return const Center(child: CircularProgressIndicator());
         }
         final facility = snapshot.data;
         return ListView(
           padding: const EdgeInsets.all(20),
           children: [
-            if (facility == null)
-              const CorrectiveMessage('Scan an active Uni360 facility QR code.')
-            else if (_receipt case final receipt?) ...[
+            if (facility == null) ...[
+              CorrectiveMessage(
+                _error ??
+                    (snapshot.hasError
+                        ? 'Could not read the location. Scan the Reporting QR again.'
+                        : _facilityId == null
+                        ? 'Scan the Reporting QR at the affected block, level, or room.'
+                        : 'This Reporting QR no longer points to an active location.'),
+              ),
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                onPressed: _scan,
+                icon: const Icon(Icons.qr_code_scanner),
+                label: const Text('Scan Reporting QR'),
+              ),
+            ] else if (_receipt case final receipt?) ...[
               CorrectiveMessage(
                 'Report CM-${receipt['reference'].toString().padLeft(4, '0')} received.',
               ),
+              if (widget.onRegister != null)
+                OutlinedButton(
+                  onPressed: () => widget.onRegister!(_guestEmail!),
+                  child: const Text('Create an account to track this report'),
+                ),
               const SizedBox(height: 12),
               CorrectivePanel(
                 child: Column(
@@ -144,12 +228,20 @@ class _CorrectivePublicReportState extends State<CorrectivePublicReport> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    InputDecorator(
-                      decoration: const InputDecoration(
-                        labelText: 'Campus location',
+                    for (final label in const ['Block', 'Level', 'Room'])
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: InputDecorator(
+                          decoration: InputDecoration(
+                            labelText: label,
+                            suffixIcon: const Icon(Icons.lock_outline),
+                          ),
+                          child: Text(
+                            facility[label.toLowerCase()] as String? ??
+                                'Not specified by this QR',
+                          ),
+                        ),
                       ),
-                      child: Text(facility),
-                    ),
                     const SizedBox(height: 16),
                     _field(_place, 'Exact location within this area', 3, 160),
                     _field(_title, 'Short title', 5, 100),

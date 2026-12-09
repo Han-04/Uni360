@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../corrective/corrective_facility_qr_screen.dart';
 import '../../corrective/corrective_room_qr.dart';
 import 'admin_data.dart';
 import 'admin_location_picker.dart' show ModernAdminPalette;
@@ -254,28 +255,15 @@ class _FacilityPageState extends State<_FacilityPage> {
     }
   }
 
-  Future<void> _openWorkQr(
-    AdminRow facility,
-    Map<dynamic, AdminRow> byId,
-  ) async {
-    final id = facility['id'] as String;
-    try {
-      final code = await data.facilityWorkQr(id);
-      if (!mounted) return;
-      if (code == null) {
-        adminMessage(context, 'This facility has no work QR code.');
-        return;
-      }
-      showFacilityWorkQr(
+  Future<void> _openWorkQr(AdminRow facility, Map<dynamic, AdminRow> byId) =>
+      configureFacilityQr(
         context,
-        facilityId: id,
-        facilityPath: pathFor(facility, byId),
-        code: code,
+    data.facilityQrRepository,
+        facility: (
+          id: facility['id'] as String,
+          label: pathFor(facility, byId),
+        ),
       );
-    } catch (error) {
-      if (mounted) adminMessage(context, adminError(error));
-    }
-  }
 
   Widget _workQrButton(
     AdminRow facility,
@@ -299,7 +287,7 @@ class _FacilityPageState extends State<_FacilityPage> {
       color: ModernAdminPalette.indigo,
     ),
     label: const Text(
-      'Work QR',
+      'Set up / view QR',
       style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
     ),
   );
@@ -716,7 +704,7 @@ class _FacilityPageState extends State<_FacilityPage> {
                 children: [
                   if (parent != null && currentType != 'asset')
                     _workQrButton(parent, byId, header: true),
-                  if (parent != null && currentType == 'room')
+                  if (parent != null && const {'building','floor','room'}.contains(currentType))
                     _roomQrButton(parent, byId, header: true),
                   if (parent != null && currentType != 'asset')
                     _editButton(
@@ -1139,7 +1127,9 @@ class _FacilityPageState extends State<_FacilityPage> {
     AdminRow? parent,
     Map<dynamic, AdminRow> byId,
   ) {
-    final hasRoom = rows.any((r) => r['facility_type'] == 'room');
+    final hasReportingQr = rows.any(
+      (r) => const {'building', 'floor', 'room'}.contains(r['facility_type']),
+    );
     final hasNonAsset = rows.any((r) => r['facility_type'] != 'asset');
     final hasDelete = rows.any(
       (r) => const {'floor', 'room', 'asset'}.contains(r['facility_type']),
@@ -1150,7 +1140,7 @@ class _FacilityPageState extends State<_FacilityPage> {
 
     const typeWidth = 118.0;
     final statusWidth = hasParentInactive ? 128.0 : 94.0;
-    final qrWidth = hasRoom
+    final qrWidth = hasReportingQr
         ? 290.0
         : hasNonAsset
         ? 136.0
@@ -1248,7 +1238,7 @@ class _FacilityPageState extends State<_FacilityPage> {
     final toilet = isToilet(row);
     final canDelete = const {'floor', 'room', 'asset'}.contains(rowType);
     final hasWorkQr = rowType != 'asset';
-    final hasRoomQr = rowType == 'room';
+    final hasRoomQr = const {'building','floor','room'}.contains(rowType);
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -1329,7 +1319,7 @@ class _FacilityPageState extends State<_FacilityPage> {
               ),
             ),
           ),
-          // QR Code Column (Work QR + Reporting QR)
+          // Facility check-in and public reporting.
           SizedBox(
             width: qrWidth,
             child: Padding(

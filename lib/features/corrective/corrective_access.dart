@@ -9,6 +9,8 @@ final _campusEmail = RegExp(
   r'^[^@\s]+@(student\.)?tarc\.edu\.my$',
   caseSensitive: false,
 );
+bool isCorrectiveCampusEmail(String email) => _campusEmail.hasMatch(email);
+const correctiveGuestEmailKey = 'uni360.corrective.guest_email';
 final _email = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
 final _campusId = RegExp(r'^[A-Z0-9-]{3,40}$');
 const _recoveryFlag = 'uni360_recovery';
@@ -38,10 +40,12 @@ class CorrectiveAccessScreen extends StatefulWidget {
     required this.client,
     required this.register,
     required this.darkAppearance,
+    this.initialEmail,
   });
   final SupabaseClient client;
   final bool register;
   final ValueNotifier<bool> darkAppearance;
+  final String? initialEmail;
 
   @override
   State<CorrectiveAccessScreen> createState() => _CorrectiveAccessScreenState();
@@ -49,7 +53,7 @@ class CorrectiveAccessScreen extends StatefulWidget {
 
 class _CorrectiveAccessScreenState extends State<CorrectiveAccessScreen> {
   final _form = GlobalKey<FormState>();
-  final _emailField = TextEditingController();
+  late final _emailField = TextEditingController(text: widget.initialEmail);
   final _name = TextEditingController();
   final _id = TextEditingController();
   final _password = TextEditingController();

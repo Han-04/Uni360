@@ -23,6 +23,12 @@ bool correctiveHighPriority(String value) =>
     value == 'High' || value == 'Critical';
 bool correctiveIsVideo(String path) =>
     path.endsWith('.mp4') || path.endsWith('.mov');
+bool correctiveIsVoice(String path) => path.endsWith('.m4a');
+
+String? reportingQrFacility(String code) => RegExp(
+  r'^uni360-report:([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$',
+  caseSensitive: false,
+).firstMatch(code.trim())?.group(1);
 
 String? correctivePhotoAssessment(CorrectiveRow? triage) {
   final observation = triage?['observation'] as String?;
@@ -242,6 +248,7 @@ class CorrectiveRepository {
     bool admin = false,
   }) async {
     final reports = <CorrectiveRow>[];
+    if (!admin) await client.rpc<void>('corrective_claim_guest_reports');
     int? before;
     const pageSize = 500;
     while (true) {
@@ -460,6 +467,7 @@ class CorrectiveRepository {
     Uint8List bytes, {
     required bool report,
     bool video = false,
+    bool voice = false,
   }) async {
     final actor = actorId;
     if (actor == null) throw const CorrectiveException('Sign in to continue.');
@@ -470,12 +478,17 @@ class CorrectiveRepository {
     }
     final (extension, mimeType) = switch (bytes) {
       [_, _, _, _, 0x66, 0x74, 0x79, 0x70, 0x71, 0x74, 0x20, 0x20, ...]
-          when video && report =>
+          when video =>
         ('mov', 'video/quicktime'),
-      [_, _, _, _, 0x66, 0x74, 0x79, 0x70, ...] when video && report => (
+      [_, _, _, _, 0x66, 0x74, 0x79, 0x70, ...] when voice => (
+        'm4a',
+        'audio/mp4',
+      ),
+      [_, _, _, _, 0x66, 0x74, 0x79, 0x70, ...] when video => (
         'mp4',
         'video/mp4',
       ),
+      _ when voice => throw const CorrectiveException('Record your voice again.'),
       _ when video => throw const CorrectiveException(
         'Choose an MP4 or MOV video.',
       ),

@@ -138,7 +138,11 @@ class _DemoWorkActions implements AssignedWorkActions {
   ];
 
   @override
-  Future<List<FacilityCheck>> scanFacility(String orderId, String code) async {
+  Future<List<FacilityCheck>> scanFacility(
+    String orderId,
+    String code,
+    CampusPosition position,
+  ) async {
     _scannedAt = DateTime.now();
     return facilityChecks(orderId);
   }

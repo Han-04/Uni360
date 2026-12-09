@@ -3,20 +3,29 @@ import 'package:geolocator/geolocator.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/widgets/facility_qr_painter.dart';
+import '../preventive/presentation/widgets/campus_map.dart';
 import 'corrective_repository.dart';
 import 'corrective_room_qr.dart';
 import 'corrective_widgets.dart';
+
+const _campusMapPdfUrl = String.fromEnvironment(
+  'UNI360_CAMPUS_MAP_PDF_URL',
+  defaultValue:
+      'https://chatgpt.com/library?file_id=libfile_81f62da507e48191af0eefd8e889fe4f&account_id=personal',
+);
 
 Future<void> configureFacilityQr(
   BuildContext context,
   CorrectiveRepository repository, {
   CorrectiveRow? existing,
+  ({String id, String label})? facility,
   VoidCallback? onSaved,
 }) async {
   final saved = await showDialog<CorrectiveRow>(
     context: context,
     barrierDismissible: false,
-    builder: (_) => _SiteDialog(repository, existing: existing),
+    builder: (_) =>
+        _SiteDialog(repository, existing: existing, facility: facility),
   );
   if (saved == null || !context.mounted) return;
   onSaved?.call();
@@ -50,13 +59,27 @@ class CorrectiveFacilityQrScreen extends StatefulWidget {
 
 class _CorrectiveFacilityQrScreenState
     extends State<CorrectiveFacilityQrScreen> {
-  late Future<List<CorrectiveRow>> _sites = widget.repository.sites();
+  late Future<List<CorrectiveRow>> _sites = _loadSites();
   String _query = '';
   String _building = '';
   bool _descending = false;
   bool _changing = false;
+  bool _includeUnconfigured = false;
 
-  void _reload() => setState(() => _sites = widget.repository.sites());
+  Future<List<CorrectiveRow>> _loadSites() async {
+    final saved = await widget.repository.sites();
+    if (!_includeUnconfigured) return saved;
+    final configured = saved.map((row) => row['facility_id']).toSet();
+    final catalog = await widget.repository.catalog();
+    return [
+      ...saved,
+      for (final row in correctiveRows(catalog['facilities']))
+        if (row['can_manage'] == true && !configured.contains(row['id']))
+          {'facility_id': row['id'], 'label': row['label']},
+    ];
+  }
+
+  void _reload() => setState(() => _sites = _loadSites());
 
   void _notify(String message) {
     if (mounted) {
@@ -79,7 +102,13 @@ class _CorrectiveFacilityQrScreenState
       await configureFacilityQr(
         context,
         widget.repository,
-        existing: existing,
+        existing: existing?['qr_token'] == null ? null : existing,
+        facility: existing != null && existing['qr_token'] == null
+            ? (
+                id: existing['facility_id'] as String,
+                label: existing['label'] as String,
+              )
+            : null,
         onSaved: _reload,
       );
     } finally {
@@ -162,7 +191,9 @@ class _CorrectiveFacilityQrScreenState
                         'Facility QR',
                         style: Theme.of(context).textTheme.headlineSmall,
                       ),
-                      const Text('Manage and print worker check-in codes.'),
+                      const Text(
+                        'Saved check-in pins and printable codes. Set up a pin to add a facility.',
+                      ),
                     ],
                   ),
                   FilledButton.icon(
@@ -215,6 +246,14 @@ class _CorrectiveFacilityQrScreenState
                     ],
                     onChanged: (value) => setState(() => _descending = value!),
                   ),
+                  FilterChip(
+                    label: const Text('Include facilities without a QR'),
+                    selected: _includeUnconfigured,
+                    onSelected: (value) {
+                      _includeUnconfigured = value;
+                      _reload();
+                    },
+                  ),
                 ],
               ),
               const SizedBox(height: 16),
@@ -238,31 +277,44 @@ class _CorrectiveFacilityQrScreenState
                       leading: const Icon(Icons.qr_code_2),
                       title: Text(site['label'] as String),
                       subtitle: Text(
-                        site['active'] == false
+                        site['qr_token'] == null
+                            ? 'Set a pin and radius to create the QR'
+                            : site['active'] == false
                             ? 'Inactive facility'
                             : "${site['radius_m']} m check-in radius",
                       ),
                       onTap: _changing ? null : () => _edit(site),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            tooltip: 'Download QR for reprinting',
-                            onPressed: _changing ? null : () => _download(site),
-                            icon: const Icon(Icons.download_outlined),
-                          ),
-                          IconButton(
-                            tooltip: 'Edit facility QR',
-                            onPressed: _changing ? null : () => _edit(site),
-                            icon: const Icon(Icons.edit_outlined),
-                          ),
-                          IconButton(
-                            tooltip: 'Delete facility QR',
-                            onPressed: _changing ? null : () => _delete(site),
-                            icon: const Icon(Icons.delete_outline),
-                          ),
-                        ],
-                      ),
+                      trailing: site['qr_token'] == null
+                          ? TextButton(
+                              onPressed: _changing ? null : () => _edit(site),
+                              child: const Text('Set up QR'),
+                            )
+                          : Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  tooltip: 'Download QR for reprinting',
+                                  onPressed: _changing
+                                      ? null
+                                      : () => _download(site),
+                                  icon: const Icon(Icons.download_outlined),
+                                ),
+                                IconButton(
+                                  tooltip: 'Edit facility QR',
+                                  onPressed: _changing
+                                      ? null
+                                      : () => _edit(site),
+                                  icon: const Icon(Icons.edit_outlined),
+                                ),
+                                IconButton(
+                                  tooltip: 'Delete facility QR',
+                                  onPressed: _changing
+                                      ? null
+                                      : () => _delete(site),
+                                  icon: const Icon(Icons.delete_outline),
+                                ),
+                              ],
+                            ),
                     ),
                   ),
             ],
@@ -274,9 +326,10 @@ class _CorrectiveFacilityQrScreenState
 }
 
 class _SiteDialog extends StatefulWidget {
-  const _SiteDialog(this.repository, {this.existing});
+  const _SiteDialog(this.repository, {this.existing, this.facility});
   final CorrectiveRepository repository;
   final CorrectiveRow? existing;
+  final ({String id, String label})? facility;
 
   @override
   State<_SiteDialog> createState() => _SiteDialogState();
@@ -306,6 +359,8 @@ class _SiteDialogState extends State<_SiteDialog> {
   ({double latitude, double longitude})? _point;
   bool _busy = false;
   bool _rotate = false;
+  bool get _chooseFacility =>
+      widget.existing == null && widget.facility == null;
 
   @override
   void initState() {
@@ -318,6 +373,16 @@ class _SiteDialogState extends State<_SiteDialog> {
         searchText: label.toLowerCase(),
       );
       _setSite(site);
+    } else if (widget.facility case final facility?) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _select((
+            id: facility.id,
+            label: facility.label,
+            searchText: facility.label.toLowerCase(),
+          ));
+        }
+      });
     }
   }
 
@@ -401,19 +466,6 @@ class _SiteDialogState extends State<_SiteDialog> {
     }
   }
 
-  Future<void> _openMap(String facilityName) async {
-    final url = Uri.https('www.google.com', '/maps/search/', {
-      'api': '1',
-      'query': 'TAR UMT $facilityName',
-    });
-    if (!await launchUrl(url, mode: LaunchMode.externalApplication) &&
-        mounted) {
-      setState(
-        () => _error = 'Open Google Maps and find the selected facility.',
-      );
-    }
-  }
-
   Future<void> _save() async {
     if (_facility == null || !(_form.currentState?.validate() ?? false)) return;
     final facility = _facility!;
@@ -422,7 +474,7 @@ class _SiteDialogState extends State<_SiteDialog> {
     if (point == null) {
       setState(
         () => _error =
-            'Use your current location or paste a map pin to continue.',
+            'Click the map to place a pin or use your current location.',
       );
       return;
     }
@@ -454,6 +506,7 @@ class _SiteDialogState extends State<_SiteDialog> {
   Widget _radiusField() => TextFormField(
     controller: _radius,
     enabled: !_busy,
+    onChanged: (_) => setState(() {}),
     keyboardType: TextInputType.number,
     decoration: const InputDecoration(
       labelText: 'Allowed check-in distance (metres)',
@@ -475,16 +528,16 @@ class _SiteDialogState extends State<_SiteDialog> {
       content: SizedBox(
         width: 490,
         child: FutureBuilder(
-          future: widget.existing == null ? _facilities : null,
+          future: _chooseFacility ? _facilities : null,
           builder: (context, snapshot) {
             if (snapshot.hasError) {
               return Text(correctiveError(snapshot.error!));
             }
-            if (widget.existing == null && !snapshot.hasData) {
+            if (_chooseFacility && !snapshot.hasData) {
               return const LinearProgressIndicator();
             }
             final sites = snapshot.data ?? const <_CheckInFacility>[];
-            if (widget.existing == null && sites.isEmpty) {
+            if (_chooseFacility && sites.isEmpty) {
               return const Text(
                 'No active facilities are available for check-in.',
               );
@@ -495,7 +548,7 @@ class _SiteDialogState extends State<_SiteDialog> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (widget.existing == null)
+                    if (_chooseFacility)
                       Autocomplete<_CheckInFacility>(
                         displayStringForOption: (facility) => facility.label,
                         optionsMaxHeight: 240,
@@ -546,12 +599,13 @@ class _SiteDialogState extends State<_SiteDialog> {
                             icon: const Icon(Icons.my_location),
                             label: const Text('Use current location'),
                           ),
-                          TextButton.icon(
-                            onPressed: _busy
-                                ? null
-                                : () => _openMap(facility.label),
-                            icon: const Icon(Icons.open_in_new),
-                            label: const Text('Open Google Maps'),
+                          OutlinedButton.icon(
+                            onPressed: () => launchUrl(
+                              Uri.parse(_campusMapPdfUrl),
+                              webOnlyWindowName: '_blank',
+                            ),
+                            icon: const Icon(Icons.picture_as_pdf_outlined),
+                            label: const Text('Campus map PDF'),
                           ),
                         ],
                       ),
@@ -560,23 +614,61 @@ class _SiteDialogState extends State<_SiteDialog> {
                         Text(source),
                       ],
                       correctiveGap(),
+                      CampusPinPicker(
+                        key: ValueKey(facility.id),
+                        pin: _mapPin.text.trim().isEmpty
+                            ? _point
+                            : _parseMapPin(_mapPin.text.trim()),
+                        radius: double.tryParse(_radius.text)
+                            ?.clamp(15, 500)
+                            .toDouble(),
+                        onPick: _busy
+                            ? null
+                            : (point) => setState(() {
+                                _point = point;
+                                _mapPin.clear();
+                                _locationSource = 'Map pin selected';
+                              }),
+                      ),
+                      const Text(
+                        'Drag to pan, scroll to zoom, then click to place or move the pin.',
+                      ),
+                      correctiveGap(8),
                       TextFormField(
                         controller: _mapPin,
+                        onChanged: (_) => setState(() {}),
                         enabled: !_busy,
                         decoration: const InputDecoration(
                           labelText: 'Paste a map pin',
-                          helperText: 'In Google Maps, right-click the check-in spot, click the coordinate pair to copy it, then paste here.',
+                          helperText: 'Optional. Enter latitude and longitude for an exact pin.',
                           helperMaxLines: 3,
                         ),
                         validator: (value) {
                           final pin = value?.trim() ?? '';
                           return pin.isEmpty || _parseMapPin(pin) != null
                               ? null
-                              : 'Paste the coordinate pair copied from the map.';
+                              : 'Enter a valid latitude and longitude.';
                         },
                       ),
                       correctiveGap(),
                       _radiusField(),
+                      Slider(
+                        min: 15,
+                        max: 500,
+                        divisions: 485,
+                        value: (int.tryParse(_radius.text) ?? 60)
+                            .clamp(15, 500)
+                            .toDouble(),
+                        semanticFormatterCallback: (value) =>
+                            '${value.round()} metres',
+                        onChanged: _busy
+                            ? null
+                            : (value) {
+                                setState(
+                                  () => _radius.text = '${value.round()}',
+                                );
+                              },
+                      ),
                     ],
                     if (_busy) const LinearProgressIndicator(),
                     if (_error case final error?) ...[
@@ -596,6 +688,29 @@ class _SiteDialogState extends State<_SiteDialog> {
                       ),
                       const Text(
                         'Display this QR code at the selected facility.',
+                      ),
+                      TextButton.icon(
+                        onPressed: _busy
+                            ? null
+                            : () async {
+                                final facility = _facility!;
+                                try {
+                                  await downloadFacilityCheckInQr(
+                                    facilityId: facility.id,
+                                    facilityPath: facility.label,
+                                    code: qr,
+                                  );
+                                } catch (_) {
+                                  if (mounted) {
+                                    setState(
+                                      () =>
+                                          _error = 'Could not download the QR.',
+                                    );
+                                  }
+                                }
+                              },
+                        icon: const Icon(Icons.download_outlined),
+                        label: const Text('Download facility QR'),
                       ),
                       CheckboxListTile(
                         value: _rotate,

@@ -4,14 +4,13 @@ import '../shared/account/presentation/admin_portal_button.dart'
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../core/theme/app_theme.dart';
-import '../core/theme/neomorphic_theme.dart';
 import '../core/widgets/phone_viewport.dart';
 import '../features/corrective/corrective_access.dart';
 import '../features/corrective/corrective_public_report.dart';
-import '../features/corrective/incident_report_screen.dart';
 import '../features/corrective/corrective_repository.dart';
 import '../features/corrective/corrective_widgets.dart';
 import '../features/preventive/admin/admin_dashboard.dart';
@@ -79,20 +78,6 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
   Timer? _sessionTimer;
   StreamSubscription<AuthState>? _recoverySubscription;
   late bool _recovering = widget.initialRecovery;
-  late String? _qrFacility = _readQrFacility();
-  bool _signInForFacility = false;
-
-  String? _readQrFacility() {
-    final facility = Uri.base.queryParameters['reportFacility'];
-    return facility != null &&
-            RegExp(
-              r'^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$',
-              caseSensitive: false,
-            ).hasMatch(facility)
-        ? facility
-        : null;
-  }
-
   @override
   void initState() {
     super.initState();
@@ -189,6 +174,53 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
     ),
   );
 
+  void _openAccess(
+    BuildContext context,
+    CorrectiveRepository repository, {
+    required bool register,
+    String? email,
+  }) {
+    Navigator.of(context).push(
+      correctivePage<void>(
+        context,
+        theme: buildWorkerTheme(Theme.of(context)),
+        builder: (_) => CorrectiveAccessScreen(
+          client: repository.client,
+          register: register,
+          darkAppearance: _darkAppearance,
+          initialEmail: email,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _offerGuestSignup(
+    BuildContext context,
+    CorrectiveRepository repository,
+    String email,
+  ) async {
+    final create = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Create an account?'),
+        content: Text('Verify $email to track your previous campus reports.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Later'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Sign up'),
+          ),
+        ],
+      ),
+    );
+    if (create == true && context.mounted) {
+      _openAccess(context, repository, register: true, email: email);
+    }
+  }
+
   Widget _home() {
     final account = _accounts.account;
     final corrective = widget.corrective;
@@ -198,67 +230,45 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
         onDone: () => setState(() => _recovering = false),
       );
     }
-    if (_qrFacility case final facility? when corrective != null) {
-      if (account != null) {
-        return Theme(
-          data: buildWorkerTheme(buildAppTheme()),
-          child: IncidentReportScreen(
-            corrective,
-            initialFacility: facility,
-            fromReportingQr: true,
-            darkAppearance: _darkAppearance,
-            onExit: (_) => setState(() => _qrFacility = null),
-          ),
-        );
-      }
-      if (!_signInForFacility) {
-        return NeomorphicPage(
-          title: 'Report a campus fault',
-          darkAppearance: _darkAppearance,
-          builder: (context, _) => ListView(
-            padding: const EdgeInsets.all(20),
-            children: [
-              FilledButton(
-                onPressed: () => setState(() => _signInForFacility = true),
-                child: const Text('Sign in to report'),
-              ),
-              const SizedBox(height: 12),
-              OutlinedButton(
-                onPressed: () => Navigator.of(context).push(
-                  correctivePage<void>(
-                    context,
-                    builder: (_) => CorrectivePublicReport(
-                      darkAppearance: _darkAppearance,
-                      repository: corrective,
-                      facility: facility,
-                    ),
-                  ),
-                ),
-                child: const Text('Report without an account'),
-              ),
-            ],
-          ),
-        );
-      }
-    }
     if (account == null) {
       return LoginScreen(
         controller: _accounts,
         darkAppearance: _darkAppearance,
         openAccess: corrective == null
             ? null
-            : (context, register) {
+            : (context, register) async {
+                final preferences = await SharedPreferences.getInstance();
+                if (!context.mounted) return;
+                _openAccess(
+                  context,
+                  corrective,
+                  register: register,
+                  email: register
+                      ? preferences.getString(correctiveGuestEmailKey)
+                      : null,
+                );
+              },
+        openGuestReport: corrective == null
+            ? null
+            : (context) {
                 Navigator.of(context).push(
                   correctivePage<void>(
                     context,
-                    theme: buildWorkerTheme(Theme.of(context)),
-                    builder: (_) => CorrectiveAccessScreen(
-                      client: corrective.client,
-                      register: register,
+                    builder: (_) => CorrectivePublicReport(
+                      repository: corrective,
                       darkAppearance: _darkAppearance,
+                      onRegister: (email) =>
+                          _offerGuestSignup(context, corrective, email),
                     ),
                   ),
                 );
+              },
+        onFailedLogin: corrective == null
+            ? null
+            : (context, email) async {
+                if (isCorrectiveCampusEmail(email)) {
+                  await _offerGuestSignup(context, corrective, email);
+                }
               },
       );
     }

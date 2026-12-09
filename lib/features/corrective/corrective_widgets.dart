@@ -453,7 +453,7 @@ class _CorrectivePhotoState extends State<CorrectivePhoto> {
     showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(_video ? 'Report video' : widget.label),
+        title: Text(widget.label),
         content: SizedBox(
           width: 540,
           child: FutureBuilder(
@@ -782,11 +782,16 @@ class CorrectiveVisits extends StatelessWidget {
                       'Time spent · ${correctiveDuration(DateTime.parse(submitted).difference(DateTime.parse(started)))}',
                     ),
                   correctiveGap(),
-                  for (final (index, label)
-                      in detail.incident.checklist.indexed)
-                    Text(
-                      '${(visit['checklist_checked'] as List).contains(index) ? '✓' : '○'}  $label',
-                    ),
+                  if (!detail.photos.any(
+                    (photo) =>
+                        photo['attempt'] == visit['attempt'] &&
+                        correctiveIsVoice(photo['path'] as String),
+                  ))
+                    for (final (index, label)
+                        in detail.incident.checklist.indexed)
+                      Text(
+                        '${(visit['checklist_checked'] as List).contains(index) ? '✓' : '○'}  $label',
+                      ),
                 ],
                 if (visit['notes'] case final String notes) ...[
                   correctiveGap(8),
@@ -798,11 +803,20 @@ class CorrectiveVisits extends StatelessWidget {
                         .indexed)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
-                    child: CorrectivePhoto(
-                      repository,
-                      photo['path'] as String,
-                      label: 'Completion photo ${index + 1}',
-                    ),
+                    child: correctiveIsVoice(photo['path'] as String)
+                        ? CorrectiveVoiceMessage(
+                            repository,
+                            detail.incident.id,
+                            photo['path'] as String,
+                            showTranscript: false,
+                          )
+                        : CorrectivePhoto(
+                            repository,
+                            photo['path'] as String,
+                            label: correctiveIsVideo(photo['path'] as String)
+                                ? 'Repair video'
+                                : 'Completion photo ${index + 1}',
+                          ),
                   ),
               ],
             ),

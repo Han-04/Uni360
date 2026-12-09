@@ -103,7 +103,11 @@ class TestWorkActions implements AssignedWorkActions {
   Future<List<FacilityCheck>> facilityChecks(String orderId) async => qrChecks;
 
   @override
-  Future<List<FacilityCheck>> scanFacility(String orderId, String code) async {
+  Future<List<FacilityCheck>> scanFacility(
+    String orderId,
+    String code,
+    CampusPosition position,
+  ) async {
     expect(orderId, initial.id);
     scannedCode = code;
     qrChecks = [

@@ -261,8 +261,7 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
       _error = null;
     });
     try {
-      final linkFacility = Uri.tryParse(code)
-          ?.queryParameters['reportFacility'];
+      final linkFacility = reportingQrFacility(code);
       final facility =
           linkFacility ?? await widget.repository.lookupFacility(code);
       final locations = correctiveRows((await _catalog)['facilities']);
