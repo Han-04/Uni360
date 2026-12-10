@@ -9,7 +9,6 @@ import '../presentation/widgets/tarumt_patrol_map.dart';
 import '../presentation/widgets/work_evidence_video.dart';
 import 'admin_data.dart';
 import 'admin_location_picker.dart' show ModernAdminPalette;
-import 'admin_patrol_map.dart';
 import 'admin_widgets.dart';
 
 typedef _Evidence = ({String path, String? url, int? checklistIndex});
@@ -56,34 +55,38 @@ class _AdminApprovalsState extends State<AdminApprovals> {
       }
     }
     final rows = showingHistory
-        ? await data.withCatalogWorkOrders(
-            (query) async {
-              var filtered = query
-                  .or('status.eq.completed,review_note.not.is.null')
-                  .neq('status', 'submitted');
-              if (filteredWorkerIds != null) {
-                filtered = filtered.inFilter('worker_id', filteredWorkerIds);
-              }
-              return filtered
+        ? await (() async {
+            var filtered = data
+                .table('preventive_work_order')
+                .select('$orderFields,submitted_at,review_note')
+                .isFilter('cancelled_at', null)
+                .eq('status', 'completed');
+            if (filteredWorkerIds != null) {
+              filtered = filtered.inFilter('worker_id', filteredWorkerIds);
+            }
+            return adminRows(
+              await filtered
                   .order('scheduled_for', ascending: false)
                   .order('id')
-                  .range(page * 25, (page + 1) * 25);
-            },
-            fields: '$orderFields,submitted_at,completed_at,review_note',
-          )
-        : await data.withCatalogWorkOrders(
-            (query) async {
-              var filtered = query.eq('status', 'submitted');
-              if (filteredWorkerIds != null) {
-                filtered = filtered.inFilter('worker_id', filteredWorkerIds);
-              }
-              return filtered
+                  .range(page * 25, (page + 1) * 25),
+            );
+          })()
+        : await (() async {
+            var filtered = data
+                .table('preventive_work_order')
+                .select('$orderFields,submitted_at')
+                .isFilter('cancelled_at', null)
+                .eq('status', 'submitted');
+            if (filteredWorkerIds != null) {
+              filtered = filtered.inFilter('worker_id', filteredWorkerIds);
+            }
+            return adminRows(
+              await filtered
                   .order('submitted_at', ascending: true)
                   .order('id')
-                  .range(page * 25, (page + 1) * 25);
-            },
-            fields: '$orderFields,submitted_at',
-          );
+                  .range(page * 25, (page + 1) * 25),
+            );
+          })();
     if (rows.isNotEmpty && workers.isEmpty) {
       workers = await data.workerDirectory();
     }
@@ -126,15 +129,17 @@ class _AdminApprovalsState extends State<AdminApprovals> {
 
   Future<(AdminRow, List<_Evidence>, PatrolRoute?, List<PatrolCheckpoint>)>
   loadSubmission(String id, {bool readOnly = false}) async {
-    final row = await data.withCatalogWorkOrders(
-      (query) async {
-        final filtered = query.eq('id', id);
-        return (readOnly ? filtered : filtered.eq('status', 'submitted'))
-            .maybeSingle();
-      },
-      fields:
-          '$orderFields,submitted_at,completed_at,review_note,instructions,checklist,checked_items,worker_notes,location_verified_at,requires_patrol_route,preventive_work_evidence(path,checklist_item_index)',
-    );
+    var query = data
+        .table('preventive_work_order')
+        .select(
+          '$orderFields,submitted_at,review_note,instructions,checklist,checked_items,worker_notes,location_verified_at,requires_patrol_route,preventive_work_evidence(path,checklist_item_index)',
+        )
+        .isFilter('cancelled_at', null)
+        .eq('id', id);
+    if (!readOnly) {
+      query = query.eq('status', 'submitted');
+    }
+    final row = await query.maybeSingle();
     if (row == null) {
       throw FormatException(
         readOnly
@@ -159,11 +164,15 @@ class _AdminApprovalsState extends State<AdminApprovals> {
         }
       }),
     );
-    final route = row['requires_patrol_route'] == true
-        ? await PatrolRouteRepository(
-            data.client,
-          ).load(id, row['worker_id'] as String)
-        : null;
+    PatrolRoute? route;
+    final workerId = row['worker_id'] as String?;
+    if (row['requires_patrol_route'] == true && workerId != null) {
+      try {
+        route = await PatrolRouteRepository(data.client).load(id, workerId);
+      } catch (_) {
+        route = null;
+      }
+    }
     List<PatrolCheckpoint> patrolCheckpoints = const [];
     try {
       patrolCheckpoints = parsePatrolCheckpoints(
@@ -1353,10 +1362,11 @@ class _AdminApprovalsState extends State<AdminApprovals> {
                       Icons.schedule_rounded,
                       'Scheduled · ${malaysiaStamp(row['scheduled_for'])}',
                     ),
-                    _metaChip(
-                      Icons.upload_file_rounded,
-                      'Submitted · ${malaysiaStamp(row['submitted_at'])} (Malaysia time)',
-                    ),
+                    if (row['submitted_at'] case final String submitted)
+                      _metaChip(
+                        Icons.upload_file_rounded,
+                        'Submitted · ${malaysiaStamp(submitted)} (Malaysia time)',
+                      ),
                     if (row['location_verified_at'] case final String verified)
                       _metaChip(
                         Icons.verified_outlined,
@@ -1374,44 +1384,42 @@ class _AdminApprovalsState extends State<AdminApprovals> {
           const SizedBox(height: 20),
           qrScanReview(row['id'] as String),
 
-          if (patrolCheckpoints.isNotEmpty) ...[
+          if (patrolCheckpoints.isNotEmpty || route != null) ...[
             const SizedBox(height: 20),
-            PatrolRouteReplayPlayer(checkpoints: patrolCheckpoints),
-          ],
-
-          if (row['requires_patrol_route'] == true) ...[
+            PatrolRouteReplayPlayer(
+              checkpoints: patrolCheckpoints,
+              route: route,
+            ),
+          ] else if (row['requires_patrol_route'] == true) ...[
             const SizedBox(height: 20),
-            if (route != null)
-              AdminPatrolMap(route: route)
-            else
-              Container(
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  color: ModernAdminPalette.amberSoft,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: ModernAdminPalette.amberBorder),
-                ),
-                child: const Row(
-                  children: [
-                    Icon(
-                      Icons.info_outline_rounded,
-                      color: ModernAdminPalette.amberDark,
-                      size: 19,
-                    ),
-                    SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'No GPS route is available for this patrol.',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                          color: ModernAdminPalette.amberDark,
-                        ),
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: ModernAdminPalette.amberSoft,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: ModernAdminPalette.amberBorder),
+              ),
+              child: const Row(
+                children: [
+                  Icon(
+                    Icons.info_outline_rounded,
+                    color: ModernAdminPalette.amberDark,
+                    size: 19,
+                  ),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'No GPS route is available for this patrol.',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: ModernAdminPalette.amberDark,
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
+            ),
           ],
 
           if (instructions.isNotEmpty) ...[
@@ -2201,7 +2209,7 @@ class _AdminApprovalsState extends State<AdminApprovals> {
                         const SizedBox(height: 4),
                         Text(
                           showingHistory
-                              ? 'Previously approved and returned work orders.'
+                              ? 'Previously approved work orders.'
                               : 'Review submitted checklists, QR checks, and visual evidence.',
                           style: const TextStyle(
                             fontSize: 14,

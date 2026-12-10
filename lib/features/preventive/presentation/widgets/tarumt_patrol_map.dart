@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../core/widgets/facility_qr_painter.dart';
 import '../../data/assigned_work_repository.dart' show malaysiaTime;
+import '../../data/patrol_route.dart';
 
 class PatrolFacilityOption {
   const PatrolFacilityOption({
@@ -74,6 +75,19 @@ List<PatrolCheckpoint> linkPatrolCheckpointsToFacilities(
 
 const tarumtCampusMapAsset = 'assets/tasks/tar-umt-campus-location-map.png';
 const tarumtCampusMapAspectRatio = 2992 / 1926;
+
+/// Maps a WGS84 GPS coordinate `(latitude, longitude)` onto the illustrated
+/// TAR UMT Kuala Lumpur campus map (`tar-umt-campus-location-map.png`).
+/// Calibrated via least-squares affine fit across 12 campus landmarks.
+Offset projectTarumtCampusMap(double latitude, double longitude, Size size) {
+  const lat0 = 3.2165;
+  const lng0 = 101.7295;
+  final dLng = longitude - lng0;
+  final dLat = latitude - lat0;
+  final x = 0.454154 + 89.3994 * dLng - 1.9016 * dLat;
+  final y = 0.446025 - 0.4056 * dLng - 145.1792 * dLat;
+  return Offset(x * size.width, y * size.height);
+}
 
 class PatrolCheckpoint {
   const PatrolCheckpoint({
@@ -283,6 +297,8 @@ class TarumtPatrolMapCanvas extends StatelessWidget {
     this.nextExpectedOrder,
     this.replayProgress,
     this.replayOrderedScanned,
+    this.gpsRoute,
+    this.replayTime,
   });
 
   final List<PatrolCheckpoint> checkpoints;
@@ -293,6 +309,12 @@ class TarumtPatrolMapCanvas extends StatelessWidget {
   /// [replayOrderedScanned] (sorted chronologically by scan time).
   final double? replayProgress;
   final List<PatrolCheckpoint>? replayOrderedScanned;
+
+  /// Optional recorded GPS route overlaid directly onto the campus map.
+  final PatrolRoute? gpsRoute;
+
+  /// Optional current replay timestamp when replaying a [gpsRoute].
+  final DateTime? replayTime;
 
   @override
   Widget build(BuildContext context) {
@@ -338,6 +360,8 @@ class TarumtPatrolMapCanvas extends StatelessWidget {
                         nextExpectedOrder: nextExpectedOrder,
                         replayProgress: replayProgress,
                         replayOrderedScanned: replayOrderedScanned,
+                        gpsRoute: gpsRoute,
+                        replayTime: replayTime,
                       ),
                     ),
                   ],
@@ -357,32 +381,43 @@ class _PatrolOverlayPainter extends CustomPainter {
     this.nextExpectedOrder,
     this.replayProgress,
     this.replayOrderedScanned,
+    this.gpsRoute,
+    this.replayTime,
   });
 
   final List<PatrolCheckpoint> checkpoints;
   final int? nextExpectedOrder;
   final double? replayProgress;
   final List<PatrolCheckpoint>? replayOrderedScanned;
+  final PatrolRoute? gpsRoute;
+  final DateTime? replayTime;
+
+  static const _gpsBlue = Color(0xFF215BCD);
+  static const _gpsUpcomingBlue = Color(0xFF9EB8E8);
+  static const _gpsStartGreen = Color(0xFF267450);
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (checkpoints.isEmpty) return;
+    final hasGpsRoute = gpsRoute != null && gpsRoute!.points.isNotEmpty;
+    if (checkpoints.isEmpty && !hasGpsRoute) return;
 
     Offset pointOf(PatrolCheckpoint cp) =>
         Offset(cp.x * size.width, cp.y * size.height);
 
-    // 1. Planned route line connecting checkpoints in defined order.
-    final plannedPaint = Paint()
-      ..color = replayProgress == null
-          ? const Color(0xFF1D4ED8).withValues(alpha: 0.85)
-          : const Color(0xFF64748B).withValues(alpha: 0.45)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = math.max(2.2, size.width * 0.0032)
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
+    // 1. Planned route line connecting checkpoints in defined order
+    //    (hidden when an actual recorded GPS route is overlaid).
+    if (!hasGpsRoute && checkpoints.length > 1) {
+      final plannedPaint = Paint()
+        ..color = replayProgress == null
+            ? const Color(0xFF1D4ED8).withValues(alpha: 0.85)
+            : const Color(0xFF64748B).withValues(alpha: 0.45)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = math.max(2.2, size.width * 0.0032)
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round;
 
-    if (checkpoints.length > 1) {
-      final path = Path()..moveTo(pointOf(checkpoints.first).dx, pointOf(checkpoints.first).dy);
+      final path = Path()
+        ..moveTo(pointOf(checkpoints.first).dx, pointOf(checkpoints.first).dy);
       for (var i = 1; i < checkpoints.length; i++) {
         final p = pointOf(checkpoints[i]);
         path.lineTo(p.dx, p.dy);
@@ -400,10 +435,82 @@ class _PatrolOverlayPainter extends CustomPainter {
       );
     }
 
-    // 2. Animated replay trail & moving guard indicator.
+    // 2. Recorded GPS route trail (Picture 1 effect) OR checkpoint-only replay.
     Offset? guardPosition;
+    var guardIsGps = false;
     final reachedIds = <String>{};
-    if (replayProgress != null &&
+
+    if (hasGpsRoute) {
+      final route = gpsRoute!;
+      final gpsPoints = route.points;
+      final projected = [
+        for (final p in gpsPoints)
+          projectTarumtCampusMap(p.latitude, p.longitude, size),
+      ];
+      final effectiveTime = replayTime ?? route.finishedAt;
+      final fixIndex = gpsPoints.lastIndexWhere(
+        (point) => !point.time.isAfter(effectiveTime),
+      );
+      final lastFix = fixIndex < 0 ? null : gpsPoints[fixIndex];
+      final inGap =
+          lastFix == null ||
+          effectiveTime.difference(lastFix.time) >= PatrolRoute.gap ||
+          (effectiveTime.isAfter(lastFix.time) &&
+              fixIndex + 1 < gpsPoints.length &&
+              gpsPoints[fixIndex + 1].time.difference(lastFix.time) >=
+                  PatrolRoute.gap);
+
+      final completed = Path();
+      final upcoming = Path();
+      for (var i = 1; i < projected.length; i++) {
+        if (gpsPoints[i].time.difference(gpsPoints[i - 1].time) >=
+            PatrolRoute.gap) {
+          continue;
+        }
+        final path = i <= fixIndex ? completed : upcoming;
+        path.moveTo(projected[i - 1].dx, projected[i - 1].dy);
+        path.lineTo(projected[i].dx, projected[i].dy);
+      }
+
+      canvas.save();
+      canvas.clipRect(Offset.zero & size);
+      final strokeWidth = math.max(3.2, size.width * 0.0042);
+      final stroke = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..strokeWidth = strokeWidth;
+      canvas.drawPath(upcoming, stroke..color = _gpsUpcomingBlue);
+      canvas.drawPath(
+        completed,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..strokeWidth = strokeWidth * 2.2
+          ..color = _gpsBlue.withValues(alpha: 0.20),
+      );
+      canvas.drawPath(completed, stroke..color = _gpsBlue);
+
+      void drawGpsDot(Offset pos, Color color, double r) {
+        canvas.drawCircle(pos, r + 1.8, Paint()..color = Colors.white);
+        canvas.drawCircle(pos, r, Paint()..color = color);
+      }
+
+      drawGpsDot(projected.first, _gpsStartGreen, 5.0);
+      drawGpsDot(projected.last, _gpsBlue, 5.0);
+      if (!inGap && fixIndex >= 0) {
+        guardPosition = projected[fixIndex];
+        guardIsGps = true;
+      }
+      canvas.restore();
+
+      for (final cp in checkpoints) {
+        if (cp.scannedAt != null && !cp.scannedAt!.isAfter(effectiveTime)) {
+          reachedIds.add(cp.id);
+        }
+      }
+    } else if (replayProgress != null &&
         replayOrderedScanned != null &&
         replayOrderedScanned!.isNotEmpty) {
       final scanned = replayOrderedScanned!;
@@ -528,21 +635,25 @@ class _PatrolOverlayPainter extends CustomPainter {
 
     // 4. Draw animated guard marker on top.
     if (guardPosition != null) {
-      final guardRadius = (size.width * 0.012).clamp(8.0, 12.0);
+      final guardColor = guardIsGps ? _gpsBlue : const Color(0xFF15803D);
+      final guardHalo = guardIsGps ? _gpsBlue : const Color(0xFF16A34A);
+      final guardRadius = guardIsGps
+          ? 6.5
+          : (size.width * 0.012).clamp(8.0, 12.0);
       canvas.drawCircle(
         guardPosition,
-        guardRadius + 6,
-        Paint()..color = const Color(0xFF16A34A).withValues(alpha: 0.28),
+        guardRadius + 5.5,
+        Paint()..color = guardHalo.withValues(alpha: 0.26),
       );
       canvas.drawCircle(
         guardPosition,
-        guardRadius + 2.5,
+        guardRadius + 2.2,
         Paint()..color = Colors.white,
       );
       canvas.drawCircle(
         guardPosition,
         guardRadius,
-        Paint()..color = const Color(0xFF15803D),
+        Paint()..color = guardColor,
       );
     }
   }
@@ -589,7 +700,9 @@ class _PatrolOverlayPainter extends CustomPainter {
       oldDelegate.checkpoints != checkpoints ||
       oldDelegate.nextExpectedOrder != nextExpectedOrder ||
       oldDelegate.replayProgress != replayProgress ||
-      oldDelegate.replayOrderedScanned != replayOrderedScanned;
+      oldDelegate.replayOrderedScanned != replayOrderedScanned ||
+      oldDelegate.gpsRoute != gpsRoute ||
+      oldDelegate.replayTime != replayTime;
 }
 
 /// Dialog displaying printable / scannable QR codes for every patrol checkpoint,
@@ -1528,9 +1641,11 @@ class PatrolRouteReplayPlayer extends StatefulWidget {
   const PatrolRouteReplayPlayer({
     super.key,
     required this.checkpoints,
+    this.route,
   });
 
   final List<PatrolCheckpoint> checkpoints;
+  final PatrolRoute? route;
 
   @override
   State<PatrolRouteReplayPlayer> createState() =>
@@ -1546,10 +1661,42 @@ class _PatrolRouteReplayPlayerState extends State<PatrolRouteReplayPlayer>
 
   double _speed = 1.0;
 
+  bool get _hasGpsRoute =>
+      widget.route != null && widget.route!.points.isNotEmpty;
+
   List<PatrolCheckpoint> get _scannedChronological {
     final scanned = widget.checkpoints.where((c) => c.isScanned).toList()
       ..sort((a, b) => a.scannedAt!.compareTo(b.scannedAt!));
     return scanned;
+  }
+
+  DateTime? get _replayTime {
+    final route = widget.route;
+    if (route == null || route.points.isEmpty) return null;
+    if (_controller.value >= 0.999) return route.finishedAt;
+    final totalMs = math.max(
+      1,
+      route.finishedAt.difference(route.startedAt).inMilliseconds,
+    );
+    return route.startedAt.add(
+      Duration(milliseconds: (totalMs * _controller.value).round()),
+    );
+  }
+
+  bool get _isInGpsGap {
+    final route = widget.route;
+    final time = _replayTime;
+    if (route == null || route.points.isEmpty || time == null) return false;
+    final fixIndex = route.points.lastIndexWhere(
+      (point) => !point.time.isAfter(time),
+    );
+    final lastFix = fixIndex < 0 ? null : route.points[fixIndex];
+    return lastFix == null ||
+        time.difference(lastFix.time) >= PatrolRoute.gap ||
+        (time.isAfter(lastFix.time) &&
+            fixIndex + 1 < route.points.length &&
+            route.points[fixIndex + 1].time.difference(lastFix.time) >=
+                PatrolRoute.gap);
   }
 
   @override
@@ -1591,6 +1738,10 @@ class _PatrolRouteReplayPlayerState extends State<PatrolRouteReplayPlayer>
   }
 
   String _currentTimestampLabel(List<PatrolCheckpoint> scanned) {
+    if (_hasGpsRoute) {
+      final time = _replayTime!;
+      return '${_stamp(time)}${_isInGpsGap ? ' · GPS gap' : ''}';
+    }
     if (scanned.isEmpty) return 'No checkpoints scanned';
     if (scanned.length == 1) {
       return _stamp(scanned.first.scannedAt!);
@@ -1615,6 +1766,13 @@ class _PatrolRouteReplayPlayerState extends State<PatrolRouteReplayPlayer>
     final total = widget.checkpoints.length;
     final outOfOrderCount = scanned.where((c) => c.outOfOrder).length;
     final missedCount = total - scanned.length;
+    final canPlay = _hasGpsRoute || scanned.isNotEmpty;
+    final route = widget.route;
+
+    final subtitleParts = <String>[
+      if (total > 0) '${scanned.length} of $total checkpoints scanned',
+      if (route != null) '${route.points.length} GPS points recorded',
+    ];
 
     return Container(
       decoration: BoxDecoration(
@@ -1672,7 +1830,9 @@ class _PatrolRouteReplayPlayerState extends State<PatrolRouteReplayPlayer>
                           ),
                         ),
                         Text(
-                          '${scanned.length} of $total checkpoints scanned',
+                          subtitleParts.isEmpty
+                              ? 'TAR UMT Kuala Lumpur Campus · Malaysia time'
+                              : subtitleParts.join(' · '),
                           style: const TextStyle(
                             fontSize: 12.5,
                             color: Color(0xFF64748B),
@@ -1686,25 +1846,46 @@ class _PatrolRouteReplayPlayerState extends State<PatrolRouteReplayPlayer>
                   spacing: 8,
                   runSpacing: 6,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFECFDF5),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: const Color(0xFFA7F3D0)),
-                      ),
-                      child: Text(
-                        '${scanned.length}/$total scanned',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFF047857),
+                    if (total > 0)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFECFDF5),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: const Color(0xFFA7F3D0)),
+                        ),
+                        child: Text(
+                          '${scanned.length}/$total scanned',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF047857),
+                          ),
                         ),
                       ),
-                    ),
+                    if (_hasGpsRoute)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEFF6FF),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: const Color(0xFFBFDBFE)),
+                        ),
+                        child: Text(
+                          '${route!.points.length} GPS pts',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF1D4ED8),
+                          ),
+                        ),
+                      ),
                     if (outOfOrderCount > 0)
                       Container(
                         padding: const EdgeInsets.symmetric(
@@ -1762,8 +1943,42 @@ class _PatrolRouteReplayPlayerState extends State<PatrolRouteReplayPlayer>
                     checkpoints: widget.checkpoints,
                     replayProgress: _controller.value,
                     replayOrderedScanned: scanned,
+                    gpsRoute: route,
+                    replayTime: _replayTime,
                   ),
                 ),
+                if (_hasGpsRoute) ...[
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 16,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      const _ReplayLegendItem(
+                        color: Color(0xFF215BCD),
+                        label: 'Blue line · Recorded route',
+                        isLine: true,
+                      ),
+                      const _ReplayLegendItem(
+                        color: Color(0xFF267450),
+                        label: 'Green dot · Start',
+                      ),
+                      const _ReplayLegendItem(
+                        color: Color(0xFF94A3B8),
+                        label: 'Break in line · GPS gap',
+                        isLine: true,
+                      ),
+                      Text(
+                        'Started ${_stamp(route!.startedAt)} · Finished ${_stamp(route.finishedAt)}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF64748B),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 14),
                 Container(
                   padding: const EdgeInsets.symmetric(
@@ -1780,7 +1995,7 @@ class _PatrolRouteReplayPlayerState extends State<PatrolRouteReplayPlayer>
                         tooltip: _controller.isAnimating
                             ? 'Pause'
                             : 'Play replay',
-                        onPressed: scanned.isEmpty ? null : _togglePlay,
+                        onPressed: canPlay ? _togglePlay : null,
                         icon: Icon(
                           _controller.isAnimating
                               ? Icons.pause_circle_filled_rounded
@@ -1792,19 +2007,21 @@ class _PatrolRouteReplayPlayerState extends State<PatrolRouteReplayPlayer>
                       Expanded(
                         child: SliderTheme(
                           data: SliderTheme.of(context).copyWith(
-                            activeTrackColor: const Color(0xFF10B981),
+                            activeTrackColor: _hasGpsRoute
+                                ? const Color(0xFF3B82F6)
+                                : const Color(0xFF10B981),
                             inactiveTrackColor: Colors.white24,
                             thumbColor: Colors.white,
                           ),
                           child: Slider(
                             value: _controller.value,
-                            onChanged: scanned.isEmpty
-                                ? null
-                                : (value) {
+                            onChanged: canPlay
+                                ? (value) {
                                     _controller.stop();
                                     _controller.value = value;
                                     setState(() {});
-                                  },
+                                  }
+                                : null,
                           ),
                         ),
                       ),
@@ -1845,121 +2062,161 @@ class _PatrolRouteReplayPlayerState extends State<PatrolRouteReplayPlayer>
                     ],
                   ),
                 ),
-                const SizedBox(height: 18),
-                const Text(
-                  'CHECKPOINT SCAN LOG · MALAYSIA TIME',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.7,
-                    color: Color(0xFF64748B),
+                if (widget.checkpoints.isNotEmpty) ...[
+                  const SizedBox(height: 18),
+                  const Text(
+                    'CHECKPOINT SCAN LOG · MALAYSIA TIME',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.7,
+                      color: Color(0xFF64748B),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 10),
-                Container(
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF8FAFC),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: Column(
-                    children: [
-                      for (var i = 0; i < widget.checkpoints.length; i++) ...[
-                        if (i > 0)
-                          const Divider(height: 1, color: Color(0xFFE2E8F0)),
-                        Builder(
-                          builder: (_) {
-                            final cp = widget.checkpoints[i];
-                            final statusColor = !cp.isScanned
-                                ? const Color(0xFFEF4444)
-                                : cp.outOfOrder
-                                ? const Color(0xFFF59E0B)
-                                : const Color(0xFF10B981);
-                            final statusSoft = !cp.isScanned
-                                ? const Color(0xFFFEF2F2)
-                                : cp.outOfOrder
-                                ? const Color(0xFFFFFBEB)
-                                : const Color(0xFFECFDF5);
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 10,
-                              ),
-                              child: Row(
-                                children: [
-                                  Container(
-                                    width: 28,
-                                    height: 28,
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      color: statusSoft,
-                                      borderRadius: BorderRadius.circular(8),
-                                      border: Border.all(
-                                        color: statusColor.withValues(
-                                          alpha: 0.35,
+                  const SizedBox(height: 10),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      children: [
+                        for (var i = 0; i < widget.checkpoints.length; i++) ...[
+                          if (i > 0)
+                            const Divider(height: 1, color: Color(0xFFE2E8F0)),
+                          Builder(
+                            builder: (_) {
+                              final cp = widget.checkpoints[i];
+                              final statusColor = !cp.isScanned
+                                  ? const Color(0xFFEF4444)
+                                  : cp.outOfOrder
+                                  ? const Color(0xFFF59E0B)
+                                  : const Color(0xFF10B981);
+                              final statusSoft = !cp.isScanned
+                                  ? const Color(0xFFFEF2F2)
+                                  : cp.outOfOrder
+                                  ? const Color(0xFFFFFBEB)
+                                  : const Color(0xFFECFDF5);
+                              return Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 10,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Container(
+                                      width: 28,
+                                      height: 28,
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        color: statusSoft,
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(
+                                          color: statusColor.withValues(
+                                            alpha: 0.35,
+                                          ),
+                                        ),
+                                      ),
+                                      child: Text(
+                                        '${cp.order}',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w800,
+                                          color: statusColor,
                                         ),
                                       ),
                                     ),
-                                    child: Text(
-                                      '${cp.order}',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w800,
-                                        color: statusColor,
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            cp.label,
+                                            style: const TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: Color(0xFF0F172A),
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            !cp.isScanned
+                                                ? 'Not scanned'
+                                                : 'Scanned at ${_stamp(cp.scannedAt!)} (Scan #${cp.scanOrder}${cp.outOfOrder ? ' · Out of order' : ''})',
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              color: Color(0xFF64748B),
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          cp.label,
-                                          style: const TextStyle(
-                                            fontSize: 13.5,
-                                            fontWeight: FontWeight.w700,
-                                            color: Color(0xFF0F172A),
-                                          ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          !cp.isScanned
-                                              ? 'Not scanned'
-                                              : 'Scanned at ${_stamp(cp.scannedAt!)} (Scan #${cp.scanOrder}${cp.outOfOrder ? ' · Out of order' : ''})',
-                                          style: const TextStyle(
-                                            fontSize: 12,
-                                            color: Color(0xFF64748B),
-                                          ),
-                                        ),
-                                      ],
+                                    Icon(
+                                      !cp.isScanned
+                                          ? Icons.cancel_outlined
+                                          : cp.outOfOrder
+                                          ? Icons.warning_amber_rounded
+                                          : Icons.check_circle_rounded,
+                                      color: statusColor,
+                                      size: 20,
                                     ),
-                                  ),
-                                  Icon(
-                                    !cp.isScanned
-                                        ? Icons.cancel_outlined
-                                        : cp.outOfOrder
-                                        ? Icons.warning_amber_rounded
-                                        : Icons.check_circle_rounded,
-                                    color: statusColor,
-                                    size: 20,
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           ),
         ],
       ),
+    );
+  }
+}
+
+class _ReplayLegendItem extends StatelessWidget {
+  const _ReplayLegendItem({
+    required this.color,
+    required this.label,
+    this.isLine = false,
+  });
+
+  final Color color;
+  final String label;
+  final bool isLine;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: isLine ? 14 : 9,
+          height: isLine ? 3.5 : 9,
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(isLine ? 2 : 5),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: Color(0xFF475569),
+          ),
+        ),
+      ],
     );
   }
 }
