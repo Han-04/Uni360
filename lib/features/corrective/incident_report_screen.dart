@@ -93,7 +93,7 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
   final _form = GlobalKey<FormState>();
   late final _title = TextEditingController(text: widget.pending?.title);
   late final _location = TextEditingController(
-    text: _guest ? _publicLocationLabel : widget.pending?.location,
+    text: widget.pending?.location,
   );
   late final _description = TextEditingController(
     text: widget.pending?.description,
@@ -286,7 +286,7 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
     final code = await Navigator.of(context).push(
       correctivePage<String>(
         context,
-        builder: (_) => const CorrectiveFacilityScanner(showScanWindow: true),
+        builder: (_) => const CorrectiveFacilityScanner(),
       ),
     );
     if (!mounted || code == null) return;
@@ -351,7 +351,7 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
     final saved = widget.pending?.voicePath;
     final draft = _voice;
     return CorrectiveDetailSection(
-      title: 'Voice message',
+      title: 'Voice message (optional)',
       icon: Icons.mic_outlined,
       children: [
         if (draft != null) ...[
@@ -674,7 +674,7 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
       for (final path in widget.pending?.reportAttachments ?? const <String>[])
         if (!correctiveIsVoice(path)) path,
     ];
-    if (!widget.administrator && _media.isEmpty && savedEvidence.isEmpty) {
+    if (_media.isEmpty && savedEvidence.isEmpty) {
       setState(
         () => _error =
             'Attach a photo or a video of the fault before continuing.',
@@ -707,19 +707,27 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
               CorrectiveDetailSection(
                 title: 'Location',
                 icon: Icons.place_outlined,
-                children: [Text(facilityName), Text(_location.text.trim())],
-              ),
-              CorrectiveDetailSection(
-                title: 'Incident details',
-                icon: Icons.description_outlined,
                 children: [
-                  Text(
-                    _title.text.trim(),
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  Text(_description.text.trim()),
+                  Text(facilityName),
+                  if (_location.text.trim().isNotEmpty)
+                    Text(_location.text.trim()),
                 ],
               ),
+              if (_title.text.trim().isNotEmpty ||
+                  _description.text.trim().isNotEmpty)
+                CorrectiveDetailSection(
+                  title: 'Incident details',
+                  icon: Icons.description_outlined,
+                  children: [
+                    if (_title.text.trim().isNotEmpty)
+                      Text(
+                        _title.text.trim(),
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                    if (_description.text.trim().isNotEmpty)
+                      Text(_description.text.trim()),
+                  ],
+                ),
               if (_media.isNotEmpty ||
                   (widget.pending?.reportAttachments.isNotEmpty ?? false) ||
                   _voice != null ||
@@ -1177,24 +1185,18 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
                         enabled: !_busy,
                         maxLength: 160,
                         decoration: const InputDecoration(
-                          labelText: 'Exact location',
+                          labelText: 'Exact location (optional)',
                           hintText: 'Example: beside the main entrance',
                         ),
-                        validator: (value) => (value?.trim().length ?? 0) < 3
-                            ? 'Enter a more precise location.'
-                            : null,
                       ),
                       TextFormField(
                         controller: _title,
                         enabled: !_busy,
                         maxLength: 100,
                         decoration: const InputDecoration(
-                          labelText: 'Short title',
+                          labelText: 'Short title (optional)',
                           hintText: 'Example: Burst pipe in washroom',
                         ),
-                        validator: (value) => (value?.trim().length ?? 0) < 5
-                            ? 'Enter a title of at least five characters.'
-                            : null,
                       ),
                       TextFormField(
                         controller: _description,
@@ -1203,12 +1205,9 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
                         minLines: 3,
                         maxLines: 6,
                         decoration: const InputDecoration(
-                          labelText: 'What happened?',
+                          labelText: 'What happened? (optional)',
                           alignLabelWithHint: true,
                         ),
-                        validator: (value) => (value?.trim().length ?? 0) < 10
-                            ? 'Describe the fault in at least ten characters.'
-                            : null,
                       ),
                       if (correctiveVoiceAvailable ||
                           widget.pending?.voicePath != null) ...[
@@ -1287,7 +1286,7 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
                       ),
                       correctiveGap(8),
                       const Text(
-                        'Up to 5 photos and 2 videos, 10 MB each. MP4 or MOV videos can be up to 30 seconds.',
+                        'Attach at least one photo or video. Up to 5 photos and 2 videos, 10 MB each. MP4 or MOV videos can be up to 30 seconds.',
                       ),
                       if (_error case final error?) ...[
                         correctiveGap(),

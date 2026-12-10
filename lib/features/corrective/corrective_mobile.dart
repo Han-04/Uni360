@@ -16,6 +16,7 @@ import '../../core/widgets/worker_bottom_navigation.dart';
 import '../../shared/account/account.dart';
 import 'corrective_assistant.dart';
 import 'corrective_assistant_avatar.dart';
+import 'corrective_dispatch_voice.dart';
 import 'corrective_facility_scanner.dart';
 import 'corrective_notifications.dart';
 import 'corrective_repository.dart';
@@ -537,6 +538,7 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
           child: IncidentTile(
             incident,
             reporterView: !assigned,
+            assisting: assigned && incident.helperIds.contains(actor),
             onOpen: () => _open(incident.id),
           ),
         ),
@@ -732,6 +734,16 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
         'Open Uni360 on Android or iOS for GPS and camera check-in.',
       );
     }
+    final mode = await widget.repository.verifyLocation(widget.id, {
+      'check_mode': true,
+    });
+    if (!mounted) return;
+    if (mode['qr_only'] == true) {
+      final qr = await _scanCheckInQr();
+      if (!mounted || qr == null) return;
+      await widget.repository.action(widget.id, 'check_in', payload: {'qr': qr});
+      return;
+    }
     if (!await Geolocator.isLocationServiceEnabled()) {
       throw const CorrectiveException(
         'Turn on location services before checking in.',
@@ -775,12 +787,7 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
       ),
     );
     if (!mounted || scan != true) return;
-    final qr = await Navigator.of(context).push(
-      correctivePage<String>(
-        context,
-        builder: (_) => const CorrectiveFacilityScanner(),
-      ),
-    );
+    final qr = await _scanCheckInQr();
     if (!mounted || qr == null) return;
     if (DateTime.now().difference(position.timestamp).inSeconds > 15) {
       position = await _readPosition();
@@ -791,6 +798,13 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
       payload: {..._positionPayload(position), 'qr': qr},
     );
   });
+
+  Future<String?> _scanCheckInQr() => Navigator.of(context).push(
+    correctivePage<String>(
+      context,
+      builder: (_) => const CorrectiveFacilityScanner(),
+    ),
+  );
 
   CorrectiveRow _positionPayload(Position position) => {
     'latitude': position.latitude,
@@ -820,68 +834,17 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
     return position;
   }
 
-  Future<void> _askDispatch({
-    bool escalate = false,
-    List<String> evidence = const [],
-  }) async {
-    var message = '';
-    final form = GlobalKey<FormState>();
-    final note = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(
-          escalate ? 'Escalate repair for review' : 'Request assistance',
-        ),
-        content: SingleChildScrollView(
-          child: Form(
-            key: form,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (escalate)
-                  Text(
-                    '${evidence.length} saved attachment(s) will be included in the review.',
-                  ),
-                TextFormField(
-                  maxLength: 2000,
-                  minLines: 2,
-                  maxLines: 5,
-                  decoration: const InputDecoration(
-                    labelText: 'How can the administrator help?',
-                  ),
-                  onChanged: (value) => message = value.trim(),
-                  validator: (value) => (value?.trim().length ?? 0) < 3
-                      ? 'Explain what help you need.'
-                      : null,
-                ),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (form.currentState!.validate()) {
-                Navigator.pop(context, message);
-              }
-            },
-            child: Text(
-              escalate ? 'Escalate with captured evidence' : 'Send in Uni360',
-            ),
-          ),
-        ],
-      ),
+  Future<void> _askDispatch({bool escalate = false}) async {
+    final request = await showDispatchVoiceDialog(
+      context,
+      title: escalate ? 'Escalate repair for review' : 'Request assistance',
     );
-    if (!mounted || note == null) return;
+    if (!mounted || request == null) return;
     await _run(
-      () => widget.repository.action(
+      () => widget.repository.dispatchVoiceAction(
         widget.id,
         escalate ? 'escalate_repair' : 'request_help',
-        payload: {'notes': note},
+        request.voices.map((voice) => voice.bytes),
       ),
     );
   }
@@ -1296,10 +1259,6 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
           }
           final detail = snapshot.data!;
           final incident = detail.incident;
-          final savedEvidence = [
-            for (final photo in detail.photos)
-              if (photo['attempt'] == incident.attempt) photo['path'] as String,
-          ];
           final assignedToMe = incident.workerId == widget.account.id;
           if (assignedToMe &&
               incident.status == 'checked_in' &&
@@ -1318,7 +1277,12 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
           return ListView(
             padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
             children: [
-              IncidentSummary(incident, widget.repository, reporterView: true),
+              IncidentSummary(
+                incident,
+                widget.repository,
+                reporterView: true,
+                assisting: incident.helperIds.contains(widget.account.id),
+              ),
               correctiveGap(),
               CorrectiveStage(incident, reporterView: true),
               if (incident.reporterId == widget.account.id &&
@@ -1376,15 +1340,76 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
                 ),
                 correctiveGap(),
               ],
-              if (incident.helperIds.contains(widget.account.id))
-                CorrectiveMessage(
-                  'You are assisting ${incident.worker ?? 'the assigned worker'} on this incident.',
+              if (incident.helperIds.contains(widget.account.id)) ...[
+                CorrectiveDetailSection(
+                  icon: Icons.handshake_outlined,
+                  title: 'Assigned to assist',
+                  children: [
+                    Text(
+                      'You are assisting ${incident.worker ?? 'the lead worker'}.',
+                    ),
+                  ],
                 ),
+                correctiveGap(),
+              ],
               if (assignedToMe) ...[
-                if (incident.helperNames.isNotEmpty)
-                  CorrectiveMessage(
-                    'Assigned helpers: ${incident.helperNames.join(', ')}',
+                if (incident.assistanceDeclineReason case final reason?) ...[
+                  CorrectiveDetailSection(
+                    icon: Icons.person_off_outlined,
+                    iconColor: Theme.of(context).colorScheme.error,
+                    title: 'Assistance declined',
+                    children: [
+                      Text(
+                        'Reason from admin',
+                        style: Theme.of(context).textTheme.labelMedium,
+                      ),
+                      Text(reason),
+                    ],
                   ),
+                  correctiveGap(),
+                ],
+                if (incident.status == 'in_progress' &&
+                    (incident.resumeInstructions != null ||
+                        incident.resumeVoices.isNotEmpty)) ...[
+                  CorrectiveDetailSection(
+                    icon: Icons.play_circle_outline,
+                    title: 'Instructions to resume repair',
+                    children: [
+                      if (incident.resumeInstructions case final note?)
+                        Text(note),
+                      for (final (index, path) in incident.resumeVoices.indexed)
+                        CorrectiveVoiceMessage(
+                          widget.repository,
+                          path,
+                          key: ValueKey(path),
+                          label: incident.resumeVoices.length == 1
+                              ? 'Play voice instruction'
+                              : 'Play voice instruction ${index + 1}',
+                        ),
+                    ],
+                  ),
+                  correctiveGap(),
+                ],
+                if (incident.helperNames.isNotEmpty) ...[
+                  CorrectiveDetailSection(
+                    icon: Icons.groups_outlined,
+                    title: 'Assigned helpers',
+                    children: [
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final name in incident.helperNames)
+                            Chip(
+                              avatar: const Icon(Icons.person_outline, size: 18),
+                              label: Text(name),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  correctiveGap(),
+                ],
                 if (incident.status == 'rework') ...[
                   for (final event
                       in detail.events
@@ -1444,32 +1469,27 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
                   _work(detail, disabled: updating),
                   correctiveGap(),
                   OutlinedButton.icon(
-                    onPressed: updating || savedEvidence.isEmpty
+                    onPressed: updating
                         ? null
-                        : () => _askDispatch(
-                            escalate: true,
-                            evidence: savedEvidence,
-                          ),
+                        : () => _askDispatch(escalate: true),
                     icon: const Icon(Icons.flag_outlined),
-                    label: const Text('Escalate repair with evidence'),
+                    label: const Text('Escalate repair'),
                   ),
                   correctiveGap(),
                 ],
                 if (incident.status != 'in_progress' ||
                     detail.visits.length > 1)
                   CorrectiveVisits(detail, widget.repository),
-                if (!closedCorrectiveStatuses.contains(incident.status)) ...[
+                if (detail.visit?['worker_id'] == widget.account.id &&
+                    detail.visit?['check_in_at'] != null &&
+                    const {
+                      'checked_in',
+                      'in_progress',
+                      'rework',
+                    }.contains(incident.status)) ...[
                   OutlinedButton.icon(
                     onPressed:
-                        updating ||
-                            incident.assistanceRequestedAt != null ||
-                            !const {
-                              'assigned',
-                              'acknowledged',
-                              'checked_in',
-                              'in_progress',
-                              'rework',
-                            }.contains(incident.status)
+                        updating || incident.assistanceRequestedAt != null
                         ? null
                         : () => _askDispatch(),
                     icon: const Icon(Icons.support_agent),

@@ -805,22 +805,54 @@ class _WorkspaceState extends State<_Workspace> {
   int patrolGapCount = 0;
   bool patrolFromAlert = false;
   Timer? overdueTimer;
+  VoidCallback? _stopCorrectiveAlerts;
+  Timer? _correctiveAlertTimer;
+  int _workerReviewCount = 0;
+  int _workerReviewRefresh = 0;
 
   @override
   void initState() {
     super.initState();
     unawaited(refreshOverdueCount());
     unawaited(refreshPatrolGapCount());
+    if (widget.corrective case final repository?) {
+      unawaited(_refreshWorkerReviews());
+      final channel = repository.watch('admin-worker-reviews', () {
+        _correctiveAlertTimer?.cancel();
+        _correctiveAlertTimer = Timer(
+          const Duration(milliseconds: 250),
+          _refreshWorkerReviews,
+        );
+      });
+      _stopCorrectiveAlerts = () => unawaited(repository.unwatch(channel));
+    }
     overdueTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       unawaited(refreshOverdueCount());
       unawaited(refreshPatrolGapCount());
+      unawaited(_refreshWorkerReviews());
     });
   }
 
   @override
   void dispose() {
     overdueTimer?.cancel();
+    _correctiveAlertTimer?.cancel();
+    _stopCorrectiveAlerts?.call();
     super.dispose();
+  }
+
+  Future<void> _refreshWorkerReviews() async {
+    final repository = widget.corrective;
+    if (repository == null) return;
+    final refresh = ++_workerReviewRefresh;
+    try {
+      final count = await repository.pendingWorkerReviews();
+      if (mounted && refresh == _workerReviewRefresh && count != _workerReviewCount) {
+        setState(() => _workerReviewCount = count);
+      }
+    } on Exception {
+      // Retain the last count during a temporary connection failure.
+    }
   }
 
   Future<void> refreshOverdueCount() async {
@@ -1473,6 +1505,15 @@ class _WorkspaceState extends State<_Workspace> {
                   tooltip: 'Return to previous section',
                   onPressed: _returnToPreviousSection,
                   icon: const Icon(Icons.arrow_back),
+                ),
+              if (_workerReviewCount > 0)
+                IconButton(
+                  tooltip: 'Review $_workerReviewCount worker requests',
+                  onPressed: () => _openCorrective(CorrectiveAdminPage.assigned),
+                  icon: Badge.count(
+                    count: _workerReviewCount,
+                    child: const Icon(Icons.notification_important_outlined),
+                  ),
                 ),
               if (patrolGapCount > 0)
                 Padding(

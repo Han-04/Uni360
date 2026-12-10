@@ -137,6 +137,18 @@ class CorrectiveIncident {
       (data['helper_names'] as List? ?? const []).cast<String>();
   String? get assistanceRequestedAt =>
       data['assistance_requested_at'] as String?;
+  bool get needsWorkerReview =>
+      !archived && !withdrawn && workerId != null &&
+      (status == 'escalated' || assistanceRequestedAt != null);
+  List<String> get assistanceVoices =>
+      (data['assistance_voices'] as List? ?? const []).cast<String>();
+  List<String> get escalationVoices =>
+      (data['escalation_voices'] as List? ?? const []).cast<String>();
+  List<String> get resumeVoices =>
+      (data['resume_voices'] as List? ?? const []).cast<String>();
+  String? get assistanceDeclineReason =>
+      data['assistance_decline_reason'] as String?;
+  String? get resumeInstructions => data['resume_instructions'] as String?;
   String? get reportPhoto => data['report_photo'] as String?;
   String? get voicePath => data['voice_path'] as String?;
   List<String> get reportAttachments => {
@@ -265,6 +277,16 @@ class CorrectiveRepository {
       .from('corrective_notification')
       .count(CountOption.exact)
       .isFilter('read_at', null);
+
+  Future<int> pendingWorkerReviews() => client
+      .from('corrective_incident')
+      .count(CountOption.exact)
+      .isFilter('archived_at', null)
+      .isFilter('withdrawn_at', null)
+      .isFilter('triage->>demo_seed', null)
+      .not('title', 'like', '[Demo]%')
+      .not('worker_id', 'is', null)
+      .or('status.eq.escalated,assistance_requested_at.not.is.null');
 
   Future<void> markRead(int id) async {
     final readAt = await client.rpc<String?>(
@@ -425,6 +447,15 @@ class CorrectiveRepository {
         params: {'primary_id': original, 'incoming_id': incoming, 'note': note},
       );
 
+  Future<void> separateComparison(
+    String original,
+    String incoming,
+    String note,
+  ) => client.rpc<void>(
+    'corrective_separate_comparison',
+    params: {'primary_id': original, 'incoming_id': incoming, 'note': note},
+  );
+
   Future<void> action(
     String id,
     String command, {
@@ -435,6 +466,35 @@ class CorrectiveRepository {
       admin ? 'corrective_admin' : 'corrective_worker',
       params: {'target': id, 'command': command, 'payload': payload},
     );
+  }
+
+  Future<void> dispatchVoiceAction(
+    String id,
+    String command,
+    Iterable<Uint8List> recordings, {
+    bool admin = false,
+    String? note,
+  }) async {
+    final paths = <String>[];
+    try {
+      for (final bytes in recordings) {
+        paths.add(await uploadVoice(id, bytes, dispatch: true));
+      }
+    } on Exception {
+      await Future.wait(paths.map(discardDraft));
+      rethrow;
+    }
+    try {
+      await action(
+        id,
+        command,
+        admin: admin,
+        payload: {'voice_paths': paths, 'note': ?note},
+      );
+    } on PostgrestException {
+      await Future.wait(paths.map(discardDraft));
+      rethrow;
+    }
   }
 
   Future<CorrectiveRow> verifyLocation(
@@ -588,14 +648,19 @@ class CorrectiveRepository {
     }
   }
 
-  Future<String> uploadVoice(String id, Uint8List bytes) async {
+  Future<String> uploadVoice(
+    String id,
+    Uint8List bytes, {
+    bool dispatch = false,
+  }) async {
     final actor = actorId;
     if (actor == null) throw const CorrectiveException('Sign in to continue.');
     if (bytes.isEmpty || bytes.length > 10485760) {
       throw const CorrectiveException('Record a voice message up to 10 MB.');
     }
     final extension = kIsWeb ? 'webm' : 'm4a';
-    final path = '$actor/$id/report/${newId()}.$extension';
+    final folder = dispatch ? 'dispatch_voice' : 'report';
+    final path = '$actor/$id/$folder/${newId()}.$extension';
     await client.storage
         .from(_bucket)
         .uploadBinary(

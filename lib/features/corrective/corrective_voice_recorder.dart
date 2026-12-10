@@ -120,9 +120,11 @@ class _VoiceRecorder extends StatefulWidget {
 }
 
 class _VoiceRecorderState extends State<_VoiceRecorder> {
+  static const _maxDuration = Duration(seconds: 60);
   final _elapsed = Stopwatch();
   final _levels = List<double>.filled(24, 0, growable: true);
   Timer? _timer;
+  Timer? _recordingLimit;
   bool _active = false, _paused = false, _busy = false, _readingLevel = false;
   bool _meterAvailable = false;
   Duration? _lastSound;
@@ -159,12 +161,13 @@ class _VoiceRecorderState extends State<_VoiceRecorder> {
     _elapsed
       ..reset()
       ..start();
+    _recordingLimit = Timer(_maxDuration, _stop);
     _timer = Timer.periodic(const Duration(milliseconds: 75), (_) => _tick());
   }, 'Allow microphone access to record a message.');
 
   Future<void> _tick() async {
     if (!mounted || !_active || _paused || _busy) return;
-    if (_elapsed.elapsed >= const Duration(minutes: 1)) {
+    if (_elapsed.elapsed >= _maxDuration) {
       await _stop();
       return;
     }
@@ -200,15 +203,18 @@ class _VoiceRecorderState extends State<_VoiceRecorder> {
     if (_paused) {
       await widget.backend.resume();
       _elapsed.start();
+      _recordingLimit = Timer(_maxDuration - _elapsed.elapsed, _stop);
     } else {
       await widget.backend.pause();
       _elapsed.stop();
+      _recordingLimit?.cancel();
     }
     _paused = !_paused;
   }, 'Could not pause or resume recording.');
 
   Future<void> _stop() => _run(() async {
     _timer?.cancel();
+    _recordingLimit?.cancel();
     _elapsed.stop();
     _active = false;
     _paused = false;
@@ -222,6 +228,7 @@ class _VoiceRecorderState extends State<_VoiceRecorder> {
   @override
   void dispose() {
     _timer?.cancel();
+    _recordingLimit?.cancel();
     unawaited(widget.backend.close());
     super.dispose();
   }
@@ -229,7 +236,7 @@ class _VoiceRecorderState extends State<_VoiceRecorder> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final seconds = _elapsed.elapsed.inSeconds;
+    final seconds = _elapsed.elapsed.inSeconds.clamp(0, _maxDuration.inSeconds);
     final time =
         '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
     final lastSound = _lastSound;

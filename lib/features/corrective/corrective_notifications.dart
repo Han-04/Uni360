@@ -60,6 +60,12 @@ class _CorrectiveNotificationsState extends State<CorrectiveNotifications> {
     'Escalated' || 'External assistance required' =>
       'Campus operations is arranging further help.',
     'Report withdrawn' => 'The reporter withdrew this report.',
+    'Assistance declined' =>
+      'Open the incident to see why the request was declined.',
+    'Worker requested assistance' || 'Repair escalation needs review' =>
+      'Open the incident to review the request and its evidence.',
+    'Repair resumed' =>
+      'You can continue the repair. Open the incident for instructions.',
     _ => 'Open the incident to see its current status and history.',
   };
 

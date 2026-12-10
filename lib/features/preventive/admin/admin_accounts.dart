@@ -814,12 +814,38 @@ class _AdminAccountsState extends State<AdminAccounts> {
                   ),
                   if (widget.reportersOnly) ...[
                     const SizedBox(width: 8),
-                    OutlinedButton(
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: active
+                            ? ModernAdminPalette.roseDark
+                            : ModernAdminPalette.emeraldDark,
+                        backgroundColor: active
+                            ? ModernAdminPalette.roseSoft
+                            : ModernAdminPalette.indigoSoft,
+                        side: BorderSide(
+                          color: active
+                              ? ModernAdminPalette.roseBorder
+                              : ModernAdminPalette.indigoBorder,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 11,
+                        ),
+                      ),
+                      icon: Icon(
+                        active
+                            ? Icons.person_off_outlined
+                            : Icons.person_add_alt_1_outlined,
+                        size: 17,
+                      ),
                       onPressed: () => _changeReporter(
                         row,
                         active ? 'deactivate' : 'activate',
                       ),
-                      child: Text(active ? 'Deactivate' : 'Activate'),
+                      label: Text(
+                        active ? 'Deactivate' : 'Activate',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
                     ),
                     IconButton(
                       tooltip: 'Delete reporter',

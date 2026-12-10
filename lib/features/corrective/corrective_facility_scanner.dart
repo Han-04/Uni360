@@ -9,15 +9,14 @@ import 'corrective_repository.dart';
 import 'corrective_widgets.dart';
 
 class CorrectiveFacilityScanner extends StatefulWidget {
-  const CorrectiveFacilityScanner({super.key, this.showScanWindow = false})
+  const CorrectiveFacilityScanner({super.key})
     : onReportingCode = null;
 
   const CorrectiveFacilityScanner.publicReport({
     super.key,
     required Future<void> Function(String facilityId) this.onReportingCode,
-  }) : showScanWindow = true;
+  });
 
-  final bool showScanWindow;
   final Future<void> Function(String facilityId)? onReportingCode;
 
   @override
@@ -98,13 +97,11 @@ class _CorrectiveFacilityScannerState extends State<CorrectiveFacilityScanner> {
         builder: (context, constraints) {
           final size = constraints.biggest;
           final side = math.min(280.0, math.min(size.width, size.height) * .68);
-          final window = widget.showScanWindow
-              ? Rect.fromCenter(
-                  center: size.center(Offset.zero),
-                  width: side,
-                  height: side,
-                )
-              : null;
+          final window = Rect.fromCenter(
+            center: size.center(Offset.zero),
+            width: side,
+            height: side,
+          );
           return Stack(
             fit: StackFit.expand,
             children: [
@@ -126,15 +123,14 @@ class _CorrectiveFacilityScannerState extends State<CorrectiveFacilityScanner> {
                   ),
                 ),
               ),
-              if (window != null)
-                IgnorePointer(
-                  child: ScanWindowOverlay(
-                    controller: _scanner,
-                    scanWindow: window,
-                    borderRadius: BorderRadius.circular(20),
-                    borderWidth: 3,
-                  ),
+              IgnorePointer(
+                child: ScanWindowOverlay(
+                  controller: _scanner,
+                  scanWindow: window,
+                  borderRadius: BorderRadius.circular(20),
+                  borderWidth: 3,
                 ),
+              ),
               Align(
                 alignment: Alignment.bottomCenter,
                 child: SafeArea(
@@ -148,7 +144,7 @@ class _CorrectiveFacilityScannerState extends State<CorrectiveFacilityScanner> {
                                 ? (_checking
                                       ? 'Checking the Reporting QR…'
                                       : 'Center the Reporting QR in the box.')
-                                : 'Point the camera at the Uni360 QR code displayed at this facility.'),
+                                : 'Center the facility QR code in the box.'),
                         icon: _error == null
                             ? Icons.qr_code
                             : Icons.warning_amber_rounded,

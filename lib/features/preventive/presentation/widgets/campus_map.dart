@@ -179,10 +179,12 @@ class CampusPinPicker extends StatelessWidget {
     required this.pin,
     required this.radius,
     required this.onPick,
+    this.height = 250,
   });
 
   final ({double latitude, double longitude})? pin;
   final double? radius;
+  final double height;
   final void Function(({double latitude, double longitude}) point)? onPick;
 
   @override
@@ -192,7 +194,7 @@ class CampusPinPicker extends StatelessWidget {
     builder: (context, snapshot) {
       final geometry = snapshot.data;
       return SizedBox(
-        height: 250,
+        height: height,
         child: geometry == null
             ? Center(
                 child: Text(

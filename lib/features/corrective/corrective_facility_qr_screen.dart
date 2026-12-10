@@ -1,6 +1,10 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:flutter/foundation.dart';
+
+import 'campus_pdf_stub.dart'
+    if (dart.library.js_interop) 'campus_pdf_web.dart';
 
 import '../../core/widgets/facility_qr_painter.dart';
 import '../preventive/admin/admin_location_picker.dart' show ModernAdminPalette;
@@ -8,11 +12,6 @@ import '../preventive/presentation/widgets/campus_map.dart';
 import 'corrective_repository.dart';
 import 'corrective_room_qr.dart';
 import 'corrective_widgets.dart';
-
-const _campusMapPdfUrl = String.fromEnvironment(
-  'UNI360_CAMPUS_MAP_PDF_URL',
-  defaultValue: 'https://chatgpt.com/library?file_id=libfile_81f62da507e48191af0eefd8e889fe4f&account_id=personal',
-);
 
 Future<void> configureFacilityQr(
   BuildContext context,
@@ -244,7 +243,10 @@ class _CorrectiveFacilityQrScreenState
                           ),
                         ),
                         onPressed: () => Navigator.pop(dialog, true),
-                        icon: const Icon(Icons.delete_outline_rounded, size: 17),
+                        icon: const Icon(
+                          Icons.delete_outline_rounded,
+                          size: 17,
+                        ),
                         label: const Text(
                           'Delete QR',
                           style: TextStyle(fontWeight: FontWeight.w700),
@@ -1009,6 +1011,42 @@ class _SiteDialog extends StatefulWidget {
   State<_SiteDialog> createState() => _SiteDialogState();
 }
 
+class _MapComparison extends StatelessWidget {
+  const _MapComparison({required this.showPdf, required this.map});
+  final bool showPdf;
+  final Widget map;
+
+  @override
+  Widget build(BuildContext context) {
+    final interactiveMap = Listener(
+      onPointerSignal: (event) {
+        if (event is PointerScrollEvent) {
+          // InteractiveViewer handles zoom directly. Claim the wheel event
+          // before the enclosing scroll view can also use it.
+          GestureBinding.instance.pointerSignalResolver.register(event, (_) {});
+        }
+      },
+      child: map,
+    );
+    if (!showPdf) return interactiveMap;
+    const pdf = SizedBox(height: 420, child: CampusPdf());
+    return LayoutBuilder(
+      builder: (context, size) {
+        if (size.maxWidth < 650) {
+          return Column(spacing: 12, children: [pdf, interactiveMap]);
+        }
+        return Row(
+          spacing: 16,
+          children: [
+            const Expanded(child: pdf),
+            Expanded(child: interactiveMap),
+          ],
+        );
+      },
+    );
+  }
+}
+
 typedef _CheckInFacility = ({String id, String label, String searchText});
 
 class _SiteDialogState extends State<_SiteDialog> {
@@ -1033,6 +1071,7 @@ class _SiteDialogState extends State<_SiteDialog> {
   ({double latitude, double longitude})? _point;
   bool _busy = false;
   bool _rotate = false;
+  bool _showCampusPdf = false;
   bool get _chooseFacility =>
       widget.existing == null && widget.facility == null;
 
@@ -1254,7 +1293,10 @@ class _SiteDialogState extends State<_SiteDialog> {
         backgroundColor: Colors.transparent,
         insetPadding: const EdgeInsets.all(24),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 580, maxHeight: 740),
+          constraints: BoxConstraints(
+            maxWidth: _showCampusPdf ? 1200 : 580,
+            maxHeight: 740,
+          ),
           child: Container(
             decoration: BoxDecoration(
               color: ModernAdminPalette.surface,
@@ -1417,8 +1459,7 @@ class _SiteDialogState extends State<_SiteDialog> {
                                             decoration: _inputDecoration(
                                               label: 'Search for a facility',
                                               icon: Icons.search_rounded,
-                                              helper:
-                                                  'Type a building, floor, or room name.',
+                                              helper: 'Type a building, floor, or room name.',
                                             ),
                                           ),
                                   onSelected: _select,
@@ -1513,42 +1554,45 @@ class _SiteDialogState extends State<_SiteDialog> {
                                         ),
                                       ),
                                     ),
-                                    OutlinedButton.icon(
-                                      style: OutlinedButton.styleFrom(
-                                        foregroundColor:
-                                            ModernAdminPalette.inkSecondary,
-                                        backgroundColor:
-                                            ModernAdminPalette.surface,
-                                        side: const BorderSide(
-                                          color: ModernAdminPalette.border,
+                                    if (kIsWeb)
+                                      OutlinedButton.icon(
+                                        style: OutlinedButton.styleFrom(
+                                          foregroundColor:
+                                              ModernAdminPalette.inkSecondary,
+                                          backgroundColor:
+                                              ModernAdminPalette.surface,
+                                          side: const BorderSide(
+                                            color: ModernAdminPalette.border,
+                                          ),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 14,
+                                            vertical: 11,
+                                          ),
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius: BorderRadius.circular(
+                                              10,
+                                            ),
+                                          ),
                                         ),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 14,
-                                          vertical: 11,
+                                        onPressed: () => setState(
+                                          () =>
+                                              _showCampusPdf = !_showCampusPdf,
                                         ),
-                                        shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(
-                                            10,
+                                        icon: const Icon(
+                                          Icons.picture_as_pdf_outlined,
+                                          size: 17,
+                                          color: ModernAdminPalette.indigo,
+                                        ),
+                                        label: Text(
+                                          _showCampusPdf
+                                              ? 'Hide campus map PDF'
+                                              : 'Campus map PDF',
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                            fontSize: 13,
                                           ),
                                         ),
                                       ),
-                                      onPressed: () => launchUrl(
-                                        Uri.parse(_campusMapPdfUrl),
-                                        webOnlyWindowName: '_blank',
-                                      ),
-                                      icon: const Icon(
-                                        Icons.picture_as_pdf_outlined,
-                                        size: 17,
-                                        color: ModernAdminPalette.indigo,
-                                      ),
-                                      label: const Text(
-                                        'Campus map PDF',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.w600,
-                                          fontSize: 13,
-                                        ),
-                                      ),
-                                    ),
                                   ],
                                 ),
                                 if (_locationSource case final source?) ...[
@@ -1576,28 +1620,32 @@ class _SiteDialogState extends State<_SiteDialog> {
                                   ),
                                 ],
                                 const SizedBox(height: 14),
-                                Container(
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(14),
-                                    border: Border.all(
-                                      color: ModernAdminPalette.border,
+                                _MapComparison(
+                                  showPdf: _showCampusPdf,
+                                  map: Container(
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(
+                                        color: ModernAdminPalette.border,
+                                      ),
                                     ),
-                                  ),
-                                  clipBehavior: Clip.antiAlias,
-                                  child: CampusPinPicker(
-                                    key: ValueKey(facility.id),
-                                    pin: _mapPin.text.trim().isEmpty
-                                        ? _point
-                                        : _parseMapPin(_mapPin.text.trim()),
-                                    radius: radiusValue,
-                                    onPick: _busy
-                                        ? null
-                                        : (point) => setState(() {
-                                            _point = point;
-                                            _mapPin.clear();
-                                            _locationSource =
-                                                'Map pin selected';
-                                          }),
+                                    clipBehavior: Clip.antiAlias,
+                                    child: CampusPinPicker(
+                                      key: ValueKey(facility.id),
+                                      height: _showCampusPdf ? 420 : 250,
+                                      pin: _mapPin.text.trim().isEmpty
+                                          ? _point
+                                          : _parseMapPin(_mapPin.text.trim()),
+                                      radius: radiusValue,
+                                      onPick: _busy
+                                          ? null
+                                          : (point) => setState(() {
+                                              _point = point;
+                                              _mapPin.clear();
+                                              _locationSource =
+                                                  'Map pin selected';
+                                            }),
+                                    ),
                                   ),
                                 ),
                                 const SizedBox(height: 8),
@@ -1620,8 +1668,7 @@ class _SiteDialogState extends State<_SiteDialog> {
                                   decoration: _inputDecoration(
                                     label: 'Paste a map pin',
                                     icon: Icons.pin_drop_outlined,
-                                    helper:
-                                        'Optional. Enter latitude and longitude for an exact pin.',
+                                    helper: 'Optional. Enter latitude and longitude for an exact pin.',
                                     helperMaxLines: 3,
                                   ),
                                   validator: (value) {
@@ -1802,8 +1849,7 @@ class _SiteDialogState extends State<_SiteDialog> {
                                                 } catch (_) {
                                                   if (mounted) {
                                                     setState(
-                                                      () => _error =
-                                                          'Could not download the QR.',
+                                                      () => _error = 'Could not download the QR.',
                                                     );
                                                   }
                                                 }
