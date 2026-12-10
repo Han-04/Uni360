@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
@@ -23,6 +24,26 @@ bool correctiveHighPriority(String value) =>
     value == 'High' || value == 'Critical';
 bool correctiveIsVideo(String path) =>
     path.endsWith('.mp4') || path.endsWith('.mov');
+bool correctiveIsVoice(String path) =>
+    path.endsWith('.m4a') || path.endsWith('.webm');
+
+String? reportingQrFacility(String code) {
+  final uri = Uri.tryParse(code.trim());
+  final id = switch (uri) {
+    Uri(scheme: 'uni360-report', :final path) => path,
+    Uri(scheme: 'https', :final path, :final queryParameters)
+        when path.endsWith('/uni360-reporting') =>
+      queryParameters['reportFacility'],
+    _ => null,
+  };
+  return id != null &&
+          RegExp(
+            r'^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$',
+            caseSensitive: false,
+          ).hasMatch(id)
+      ? id
+      : null;
+}
 
 String? correctivePhotoAssessment(CorrectiveRow? triage) {
   final observation = triage?['observation'] as String?;
@@ -80,8 +101,11 @@ class CorrectiveIncident {
   String get urgency => data['urgency'] as String;
   String get status => data['status'] as String;
   bool get withdrawn => data['withdrawn_at'] != null;
-  String get statusLabel =>
-      !withdrawn ? correctiveStatuses[status] ?? status : 'Withdrawn';
+  String get statusLabel => withdrawn
+      ? 'Withdrawn'
+      : status == 'escalated' && workerId != null
+      ? 'Escalation review'
+      : correctiveStatuses[status] ?? status;
   bool get archived => data['archived_at'] != null;
   bool get closed => withdrawn || closedCorrectiveStatuses.contains(status);
   bool canEditReport(String? actorId) =>
@@ -97,7 +121,18 @@ class CorrectiveIncident {
   int get reportAmount => data['report_amount'] as int? ?? 1;
   String? get worker => data['worker_name'] as String?;
   String? get workerId => data['worker_id'] as String?;
+  List<String> get helperIds =>
+      (data['helper_ids'] as List? ?? const []).cast<String>();
+  List<String> get helperNames =>
+      (data['helper_names'] as List? ?? const []).cast<String>();
+  String? get assistanceRequestedAt =>
+      data['assistance_requested_at'] as String?;
   String? get reportPhoto => data['report_photo'] as String?;
+  String? get voicePath => data['voice_path'] as String?;
+  List<String> get reportAttachments => {
+    ...?(data['report_attachments'] as List?)?.cast<String>(),
+    ?reportPhoto,
+  }.toList();
   List<String> get priorReportPhotos =>
       (data['prior_report_photos'] as List? ?? const []).cast<String>();
   CorrectiveRow? get triage => data['triage'] as CorrectiveRow?;
@@ -144,8 +179,8 @@ String correctiveStatusExplanation(CorrectiveIncident incident) {
     'resolved' => 'Campus operations verified the completed repair.',
     'escalated' || 'external' => 'Campus operations is arranging further help.',
     'merged' => 'This report was linked to another case for tracking.',
-    'rejected' || 'dismissed' => 'Campus operations closed the case. See the incident history for the decision.',
-    _ => 'See the incident history for more information.',
+    'rejected' || 'dismissed' => 'Campus operations closed the case.',
+    _ => 'Current status: ${incident.statusLabel}.',
   };
 }
 
@@ -231,11 +266,16 @@ class CorrectiveRepository {
     bool admin = false,
   }) async {
     final reports = <CorrectiveRow>[];
+    if (!admin) await client.rpc<void>('corrective_claim_guest_reports');
     int? before;
     const pageSize = 500;
     while (true) {
       var query = client.from('corrective_incident').select();
-      if (!admin) query = query.or('reporter_id.eq.$actor,worker_id.eq.$actor');
+      if (!admin) {
+        query = query.or(
+          'reporter_id.eq.$actor,worker_id.eq.$actor,helper_ids.cs.{$actor}',
+        );
+      }
       if (before != null) query = query.lt('reference', before);
       final page = await query
           .order('reference', ascending: false)
@@ -376,6 +416,13 @@ class CorrectiveRepository {
       .eq('facility_id', id)
       .maybeSingle();
 
+  Future<List<CorrectiveRow>> sites() async =>
+      correctiveRows(await client.rpc('corrective_list_sites'));
+
+  Future<void> deleteSite(String id) async {
+    await client.rpc('corrective_delete_site', params: {'target': id});
+  }
+
   Future<CorrectiveRow> saveSite(String id, CorrectiveRow payload) async =>
       await client.rpc(
         'corrective_configure_site',
@@ -438,6 +485,7 @@ class CorrectiveRepository {
     Uint8List bytes, {
     required bool report,
     bool video = false,
+    bool voice = false,
   }) async {
     final actor = actorId;
     if (actor == null) throw const CorrectiveException('Sign in to continue.');
@@ -447,12 +495,20 @@ class CorrectiveRepository {
       );
     }
     final (extension, mimeType) = switch (bytes) {
+      [0x1a, 0x45, 0xdf, 0xa3, ...] when voice => ('webm', 'audio/webm'),
       [_, _, _, _, 0x66, 0x74, 0x79, 0x70, 0x71, 0x74, 0x20, 0x20, ...]
-          when video && report =>
+          when video =>
         ('mov', 'video/quicktime'),
-      [_, _, _, _, 0x66, 0x74, 0x79, 0x70, ...] when video && report => (
+      [_, _, _, _, 0x66, 0x74, 0x79, 0x70, ...] when voice => (
+        'm4a',
+        'audio/mp4',
+      ),
+      [_, _, _, _, 0x66, 0x74, 0x79, 0x70, ...] when video => (
         'mp4',
         'video/mp4',
+      ),
+      _ when voice => throw const CorrectiveException(
+        'Record your voice again.',
       ),
       _ when video => throw const CorrectiveException(
         'Choose an MP4 or MOV video.',
@@ -486,6 +542,26 @@ class CorrectiveRepository {
       // The evidence may already have been committed or the device is offline.
     }
   }
+
+  Future<String> uploadVoice(String id, Uint8List bytes) async {
+    final actor = actorId;
+    if (actor == null) throw const CorrectiveException('Sign in to continue.');
+    if (bytes.isEmpty || bytes.length > 10485760) {
+      throw const CorrectiveException('Record a voice message up to 10 MB.');
+    }
+    final extension = kIsWeb ? 'webm' : 'm4a';
+    final path = '$actor/$id/report/${newId()}.$extension';
+    await client.storage
+        .from(_bucket)
+        .uploadBinary(
+          path,
+          bytes,
+          fileOptions: FileOptions(
+            contentType: kIsWeb ? 'audio/webm' : 'audio/mp4',
+          ),
+        );
+    return path;
+  }
 }
 
 class CorrectiveException implements Exception {
@@ -501,7 +577,7 @@ String correctiveError(Object error) => switch (error) {
   PostgrestException(code: 'P0001', :final message) => message,
   PostgrestException(code: '23514' || '22P02' || '23502') =>
     'Check the required values and try again.',
-  StorageException() =>
-    'The photograph could not be saved or opened. Try again.',
+  StorageException(:final message) =>
+    'Could not save or open evidence. $message',
   _ => 'Could not connect to Uni360. Check your connection and try again.',
 };

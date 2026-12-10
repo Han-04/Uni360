@@ -5,6 +5,7 @@ import '../../../../core/theme/neomorphic_theme.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../corrective/corrective_facility_scanner.dart';
 import '../../data/assigned_work_repository.dart';
+import '../../data/campus_position.dart';
 import '../widgets/tarumt_patrol_map.dart';
 
 class WorkOrderFacilityChecks extends StatefulWidget {
@@ -18,6 +19,7 @@ class WorkOrderFacilityChecks extends StatefulWidget {
     required this.onRetry,
     required this.onScanned,
     this.openScanner,
+    this.readPosition = readCampusPosition,
   });
 
   final AssignedWork order;
@@ -28,6 +30,7 @@ class WorkOrderFacilityChecks extends StatefulWidget {
   final VoidCallback onRetry;
   final ValueChanged<List<FacilityCheck>> onScanned;
   final Future<String?> Function(BuildContext)? openScanner;
+  final Future<CampusPosition> Function() readPosition;
 
   @override
   State<WorkOrderFacilityChecks> createState() =>
@@ -53,9 +56,17 @@ class _WorkOrderFacilityChecksState extends State<WorkOrderFacilityChecks> {
                 ),
               ));
       if (!mounted || code == null) return;
-      final checks = await widget.actions.scanFacility(widget.order.id, code);
+      final position = await widget.readPosition();
+      if (!mounted) return;
+      final checks = await widget.actions.scanFacility(
+        widget.order.id,
+        code,
+        position,
+      );
       if (mounted) widget.onScanned(checks);
     } on PostgrestException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } on FormatException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } catch (_) {
       if (mounted) {
@@ -347,7 +358,9 @@ class _WorkOrderFacilityChecksState extends State<WorkOrderFacilityChecks> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
       decoration: BoxDecoration(
-        color: scanned ? emerald.withValues(alpha: dark ? 0.14 : 0.08) : innerBg,
+        color: scanned
+            ? emerald.withValues(alpha: dark ? 0.14 : 0.08)
+            : innerBg,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
           color: scanned
@@ -390,7 +403,7 @@ class _WorkOrderFacilityChecksState extends State<WorkOrderFacilityChecks> {
                 const SizedBox(height: 2),
                 Text(
                   scanned
-                      ? '${dateLabel(malaysiaTime(check.scannedAt!))} · ${timeLabel(malaysiaTime(check.scannedAt!))} Malaysia time'
+                      ? '${dateLabel(malaysiaTime(check.scannedAt!))} · ${timeLabel(malaysiaTime(check.scannedAt!))}'
                       : 'Awaiting scan',
                   style: TextStyle(
                     color: scanned ? emerald : palette.muted,
@@ -541,9 +554,8 @@ class _WorkOrderPatrolCheckpointsPanelState
                       padding: const EdgeInsets.only(top: 6),
                       child: Text(
                         'Tap Start patrol below to enable the in-app QR scanner.',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: widget.palette.muted,
-                        ),
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: widget.palette.muted),
                       ),
                     ),
                 ],
@@ -582,7 +594,7 @@ class _WorkOrderPatrolCheckpointsPanelState
                           ? (cp.order == nextExpected
                                 ? 'Next checkpoint · Awaiting QR scan'
                                 : 'Awaiting QR scan')
-                          : '${timeLabel(malaysiaTime(cp.scannedAt!))} Malaysia time${cp.outOfOrder ? ' · Out of order' : ''}',
+                          : '${timeLabel(malaysiaTime(cp.scannedAt!))}${cp.outOfOrder ? ' · Out of order' : ''}',
                     ),
                     trailing: Icon(
                       !cp.isScanned

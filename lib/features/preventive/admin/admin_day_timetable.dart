@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../../core/utils/formatters.dart';
+
 import 'admin_data.dart';
 import 'admin_widgets.dart';
 
@@ -40,9 +42,7 @@ class _AdminDayTimetableState extends State<AdminDayTimetable> {
     super.dispose();
   }
 
-  String _time(BuildContext context, DateTime time) =>
-      MaterialLocalizations.of(context)
-          .formatTimeOfDay(TimeOfDay(hour: time.hour, minute: time.minute));
+  String _time(DateTime time) => timeLabel(time);
 
   @override
   Widget build(BuildContext context) {
@@ -141,10 +141,7 @@ class _AdminDayTimetableState extends State<AdminDayTimetable> {
                                           vertical: 7,
                                         ),
                                         child: Text(
-                                          _time(
-                                            context,
-                                            DateTime.utc(2000, 1, 1, hour),
-                                          ),
+                                          _time(DateTime.utc(2000, 1, 1, hour)),
                                           style: theme.labelMedium,
                                         ),
                                       ),
@@ -158,7 +155,6 @@ class _AdminDayTimetableState extends State<AdminDayTimetable> {
                                         ),
                                         child: Text(
                                           _time(
-                                            context,
                                             DateTime.utc(2000, 1, 1, hour + 1),
                                           ),
                                           style: theme.labelMedium,
@@ -293,7 +289,7 @@ class _AdminDayTimetableState extends State<AdminDayTimetable> {
     final location = adminRows(order['preventive_work_order_target'])
         .map((target) => (target['facility_path'] as String).split(' / ').last)
         .join(', ');
-    final time = '${_time(context, start)} – ${_time(context, end)}';
+    final time = '${_time(start)} – ${_time(end)}';
     final fullLocation = orderLocation(order);
     final details = [
       title,

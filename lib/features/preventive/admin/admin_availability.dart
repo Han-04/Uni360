@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/utils/formatters.dart';
+
 import 'admin_data.dart';
 import 'admin_day_timetable.dart';
 import 'admin_location_picker.dart' show ModernAdminPalette;
@@ -339,7 +341,7 @@ class _AdminAvailabilityState extends State<AdminAvailability> {
               refresh();
             }
           },
-          child: Text(current.toIso8601String().substring(11, 16)),
+          child: Text(timeLabel(current)),
         ),
       ],
     );

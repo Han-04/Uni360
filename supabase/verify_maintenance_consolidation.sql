@@ -37,6 +37,7 @@ declare
   second_qr text;
   qr_checks jsonb;
   qr_order uuid;
+  gps_fix jsonb := jsonb_build_object('latitude', 3.2162, 'longitude', 101.7298, 'accuracy', 12, 'fix_at', now());
 begin
   assert to_regclass('uni360_data.maintenance_template') is not null
     and to_regclass('uni360_data.maintenance_scope') is not null
@@ -88,9 +89,11 @@ begin
 
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claim.sub', manager::text, true);
+  perform public.corrective_configure_site(facility, '{"latitude":3.2162,"longitude":101.7298,"radius_m":60}');
+  perform public.corrective_configure_site(second_facility, '{"latitude":3.2162,"longitude":101.7298,"radius_m":60}');
   work_qr := public.admin_facility_work_qr(facility);
   second_qr := public.admin_facility_work_qr(second_facility);
-  assert work_qr like 'uni360-work:%' and work_qr <> second_qr;
+  assert work_qr like 'uni360:%' and work_qr <> second_qr;
   assert public.admin_facility_work_qr(asset_facility) is null;
   assignment := public.add_worker_skill(technician, 'Maintenance test ' || facility);
   assert public.add_worker_skill(technician, 'Maintenance test ' || facility) = assignment,
@@ -173,7 +176,7 @@ begin
   assert public.preventive_campus_action(task.id, 'start', 3.2162, 101.7298, 12, now()) = 'in_progress';
   assert (select started_at is not null and location_verified_at is not null from public.preventive_work_order where id = task.id);
   begin
-    perform public.scan_work_order_qr(task.id, work_qr);
+    perform public.scan_work_order_qr(task.id, work_qr, gps_fix);
     raise exception 'A scan before the task window was accepted.';
   exception when check_violation then
     if sqlerrm <> 'Scan the facility QR during the scheduled task time.' then raise; end if;
@@ -191,7 +194,7 @@ begin
       now() + interval '10 minutes', 'in_progress', now(), now()) returning id into qr_order;
     perform set_config('role', 'authenticated', true);
     begin
-      perform public.scan_work_order_qr(qr_order, second_qr);
+      perform public.scan_work_order_qr(qr_order, second_qr, gps_fix);
       raise exception 'A scan of a different facility was accepted.';
     exception when check_violation then
       if sqlerrm not like 'This QR code is for a different facility.%' then raise; end if;
@@ -204,14 +207,20 @@ begin
     values (qr_order, array[facility, second_facility]);
     perform set_config('role', 'authenticated', true);
     begin
-      perform public.scan_work_order_qr(qr_order, second_qr);
+      perform public.scan_work_order_qr(qr_order, second_qr, gps_fix);
       raise exception 'A scan out of sequence was accepted.';
     exception when check_violation then
       if sqlerrm not like 'Scan the next checkpoint:%' then raise; end if;
     end;
-    qr_checks := public.scan_work_order_qr(qr_order, work_qr);
+    begin
+      perform public.scan_work_order_qr(qr_order, work_qr, gps_fix || '{"latitude":3.225}');
+      raise exception 'A valid QR was accepted outside the saved facility radius.';
+    exception when raise_exception then
+      if sqlerrm <> 'You are outside the facility geofence.' then raise; end if;
+    end;
+    qr_checks := public.scan_work_order_qr(qr_order, work_qr, gps_fix);
     assert qr_checks->0 @> '{"sequence":1,"checkpoint_position":1,"facility_path":"Shared test facility"}';
-    assert public.scan_work_order_qr(qr_order, work_qr) = qr_checks;
+    assert public.scan_work_order_qr(qr_order, work_qr, gps_fix) = qr_checks;
     perform set_config('role', 'none', true);
     begin
       update public.preventive_work_order set status = 'submitted' where id = qr_order;
@@ -220,7 +229,7 @@ begin
       if sqlerrm <> 'Scan every patrol checkpoint QR before submitting.' then raise; end if;
     end;
     perform set_config('role', 'authenticated', true);
-    qr_checks := public.scan_work_order_qr(qr_order, second_qr);
+    qr_checks := public.scan_work_order_qr(qr_order, second_qr, gps_fix);
     assert qr_checks->1 @> '{"sequence":2,"checkpoint_position":2,"facility_path":"Second test checkpoint"}';
     assert (qr_checks->0->>'scanned_at')::timestamptz <= (qr_checks->1->>'scanned_at')::timestamptz;
     perform set_config('request.jwt.claim.sub', manager::text, true);

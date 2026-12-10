@@ -20,6 +20,7 @@ import 'admin_overview.dart';
 import 'admin_overdue_tasks.dart';
 import 'admin_scheduling.dart';
 import 'admin_workforce.dart';
+import 'modern_admin_theme.dart';
 
 class AdminDashboard extends StatelessWidget {
   const AdminDashboard({
@@ -764,6 +765,41 @@ class _WorkspaceState extends State<_Workspace> {
   AdminOverviewDestination? overviewSchedule;
   CorrectiveAdminPage? correctivePage;
   int _correctiveSelection = 0;
+  final _previousSections =
+      <
+        (_AdminSection, AdminOverviewDestination?, CorrectiveAdminPage?, bool)
+      >[];
+
+  void _rememberSection() => _previousSections.add((
+    selected,
+    overviewSchedule,
+    correctivePage,
+    patrolFromAlert,
+  ));
+
+  void _returnToPreviousSection() {
+    if (_previousSections.isEmpty) return;
+    setState(() {
+      final (section, schedule, corrective, fromAlert) = _previousSections
+          .removeLast();
+      selected = section;
+      overviewSchedule = schedule;
+      correctivePage = corrective;
+      patrolFromAlert = fromAlert;
+    });
+  }
+
+  void _openCorrective(CorrectiveAdminPage page) {
+    setState(() {
+      if (correctivePage == page) {
+        _correctiveSelection++;
+      } else {
+        _rememberSection();
+        correctivePage = page;
+      }
+    });
+  }
+
   int overdueCount = 0;
   int patrolGapCount = 0;
   bool patrolFromAlert = false;
@@ -810,6 +846,12 @@ class _WorkspaceState extends State<_Workspace> {
 
   void select(_AdminSection section, {AdminOverviewDestination? schedule}) {
     setState(() {
+      if (correctivePage != null ||
+          selected != section ||
+          overviewSchedule != schedule) {
+        _rememberSection();
+      }
+      correctivePage = null;
       selected = section;
       overviewSchedule = schedule;
       patrolFromAlert = false;
@@ -1057,6 +1099,7 @@ class _WorkspaceState extends State<_Workspace> {
                   ),
                   for (final section in _AdminSection.values)
                     _SidebarNavItem(
+                      key: ValueKey(('admin-nav', section.label)),
                       label: section.label,
                       icon: section.icon,
                       selected: correctivePage == null && section == selected,
@@ -1064,9 +1107,6 @@ class _WorkspaceState extends State<_Workspace> {
                           ? overdueCount
                           : 0,
                       onTap: () {
-                        setState(() {
-                          correctivePage = null;
-                        });
                         select(section);
                         if (compact) Navigator.of(context).pop();
                       },
@@ -1099,10 +1139,7 @@ class _WorkspaceState extends State<_Workspace> {
                         selected: correctivePage == page,
                         compact: true,
                         onTap: () {
-                          setState(() {
-                            if (correctivePage == page) _correctiveSelection++;
-                            correctivePage = page;
-                          });
+                          _openCorrective(page);
                           if (compact) Navigator.of(context).pop();
                         },
                       ),
@@ -1271,14 +1308,20 @@ class _WorkspaceState extends State<_Workspace> {
             embedded: true,
           ),
         };
-        final activeSectionLabel =
-            corrective != null && correctivePage != null
+        final activeSectionLabel = corrective != null && correctivePage != null
             ? correctivePage!.label
             : selected.label;
         return Scaffold(
           backgroundColor: ModernAdminPalette.canvas,
           appBar: AppBar(
             automaticallyImplyLeading: compact,
+            leading: !compact && _previousSections.isNotEmpty
+                ? IconButton(
+                    tooltip: 'Return to previous section',
+                    onPressed: _returnToPreviousSection,
+                    icon: const Icon(Icons.arrow_back),
+                  )
+                : null,
             backgroundColor: ModernAdminPalette.surface,
             surfaceTintColor: Colors.transparent,
             foregroundColor: ModernAdminPalette.ink,
@@ -1347,6 +1390,12 @@ class _WorkspaceState extends State<_Workspace> {
               ],
             ),
             actions: [
+              if (compact && _previousSections.isNotEmpty)
+                IconButton(
+                  tooltip: 'Return to previous section',
+                  onPressed: _returnToPreviousSection,
+                  icon: const Icon(Icons.arrow_back),
+                ),
               if (patrolGapCount > 0)
                 Padding(
                   padding: const EdgeInsets.only(right: 10),
@@ -1366,6 +1415,7 @@ class _WorkspaceState extends State<_Workspace> {
                       ),
                     ),
                     onPressed: () => setState(() {
+                      _rememberSection();
                       selected = _AdminSection.autoSchedule;
                       correctivePage = null;
                       overviewSchedule = null;
@@ -1443,15 +1493,15 @@ class _WorkspaceState extends State<_Workspace> {
                   SizedBox(width: 256, child: sidebar(compact: false)),
                 Expanded(
                   child: corrective != null && correctivePage != null
-                      ? CorrectiveAdmin(
-                          key: ValueKey(_correctiveSelection),
-                          repository: corrective,
-                          administratorId: widget.account.id,
-                          page: correctivePage!,
-                          onNavigate: (page) => setState(() {
-                            if (correctivePage == page) _correctiveSelection++;
-                            correctivePage = page;
-                          }),
+                      ? Theme(
+                          data: buildModernAdminTheme(Theme.of(context)),
+                          child: CorrectiveAdmin(
+                            key: ValueKey(_correctiveSelection),
+                            repository: corrective,
+                            administratorId: widget.account.id,
+                            page: correctivePage!,
+                            onNavigate: _openCorrective,
+                          ),
                         )
                       : selected == _AdminSection.facilities
                       ? section

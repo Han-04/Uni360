@@ -1011,10 +1011,7 @@ class _AdminApprovalsState extends State<AdminApprovals> {
                   final row = rows[i];
                   final scanned = row['scanned_at'] is String;
                   final stampText = scanned
-                      ? malaysiaDateTime(row['scanned_at'] as String)
-                            .toIso8601String()
-                            .substring(0, 19)
-                            .replaceFirst('T', ' ')
+                      ? malaysiaStamp(row['scanned_at']!, includeSeconds: true)
                       : null;
                   return Padding(
                     padding: const EdgeInsets.symmetric(

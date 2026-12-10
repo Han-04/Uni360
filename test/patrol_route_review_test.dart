@@ -31,7 +31,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(InteractiveViewer), findsOneWidget);
     expect(find.text('3 GPS points'), findsOneWidget);
-    expect(find.text('29 Nov 2026 08:01:00'), findsOneWidget);
+    expect(find.text('29 Nov 2026 8:01:00 AM'), findsOneWidget);
 
     final slider = find.byType(Slider);
     await tester.ensureVisible(slider);

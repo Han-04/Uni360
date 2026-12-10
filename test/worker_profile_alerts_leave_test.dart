@@ -51,6 +51,7 @@ class _Leave extends WorkerLeaveRepository {
   @override
   Future<List<WorkerLeave>> list({
     String? workerId,
+    List<String>? workerIds,
     String? status,
     int page = 0,
   }) async => [

@@ -22,6 +22,9 @@ declare
   linked_photo text := linked_reporter || '/' || linked_case || '/report/' || gen_random_uuid() || '.jpg';
   withdrawn_photo text := reporter_id || '/' || withdrawn_case || '/report/' || gen_random_uuid() || '.jpg';
   photograph text := fixture_worker || '/' || incident || '/work/' || gen_random_uuid() || '.jpg';
+  voice text := fixture_worker || '/' || incident || '/work/' || gen_random_uuid() || '.m4a';
+  video text := fixture_worker || '/' || incident || '/work/' || gen_random_uuid() || '.mp4';
+  work_attempt jsonb;
   report jsonb := jsonb_build_object('id', incident, 'facility_id', facility, 'category', 'Plumbing',
     'urgency', 'Critical', 'title', 'Verification burst pipe', 'location_detail', 'Ground floor',
     'description', 'Water is dripping from a leaking pipe under the sink.');
@@ -42,6 +45,8 @@ begin
 
   update public.worker_profile set job_role = 'Plumber',
     standby_status = true, employment_status = 'active' where worker_id = fixture_worker;
+  insert into uni360_private.staff_attendance(staff_id, work_day)
+  values (fixture_worker, (now() at time zone 'Asia/Kuala_Lumpur')::date);
   insert into maintenance_api.worker_availability(worker_id, availability, shift_start, shift_end, availability_status, leave_status)
   values (fixture_worker, 'Scheduled', now() - interval '30 minutes', now() + interval '3 hours', 'Available', 'None');
 
@@ -136,26 +141,37 @@ begin
     if sqlerrm <> 'You are outside the facility geofence.' then raise; end if;
   end;
   assert (public.corrective_location(incident, check_in)->>'distance_m')::numeric < 1;
-  assert public.corrective_worker(incident, 'check_in', check_in || jsonb_build_object('qr', token)) = 'checked_in';
-  assert public.corrective_worker(incident, 'start', '{}') = 'in_progress';
+  assert public.corrective_worker(incident, 'check_in', check_in || jsonb_build_object('qr', token)) = 'in_progress';
+  assert exists (select 1 from maintenance_api.corrective_visit where incident_id = incident and started_at is not null);
+  select jsonb_build_object('attempt', attempt) into work_attempt
+    from maintenance_api.corrective_visit where incident_id = incident;
   assert public.corrective_worker(incident, 'draft', '{"notes":"Saved draft"}') = 'in_progress';
   assert exists (select 1 from maintenance_api.corrective_visit where incident_id = incident and notes = 'Saved draft');
   assert not exists (select 1 from maintenance_api.corrective_position where incident_id = incident),
     'A worker could read detailed GPS records.';
-  perform public.corrective_worker(incident, 'checklist', '{"checked":[0,1,2]}');
   begin
-    perform public.corrective_worker(incident, 'submit', '{"notes":"Verified by test","confirmed":true}');
+    perform public.corrective_worker(incident, 'submit_evidence', work_attempt);
     raise exception 'An assignment was submitted without a photograph.';
   exception when raise_exception then
-    if sqlerrm <> 'Capture at least one completion photograph.' then raise; end if;
+    if sqlerrm <> 'Take at least one repair photo.' then raise; end if;
   end;
 
   -- The storage row stands in for a successful upload during this database-only check.
   perform set_config('role', 'none', true);
-  insert into storage.objects(bucket_id, name, owner_id) values ('corrective-evidence', photograph, fixture_worker::text);
+  insert into storage.objects(bucket_id, name, owner_id)
+    select 'corrective-evidence', path, fixture_worker::text from unnest(array[photograph, voice, video]) path;
   perform set_config('role', 'authenticated', true);
-  perform public.corrective_worker(incident, 'photo', jsonb_build_object('photo', photograph));
-  assert public.corrective_worker(incident, 'submit', '{"notes":"Verified by test","confirmed":true}') = 'submitted';
+  perform public.corrective_worker(incident, 'add_evidence', work_attempt || jsonb_build_object('path', photograph));
+  perform public.corrective_worker(incident, 'add_evidence', work_attempt || jsonb_build_object('path', video));
+  perform public.corrective_worker(incident, 'remove_evidence', work_attempt || jsonb_build_object('path', video));
+  begin
+    perform public.corrective_worker(incident, 'submit_evidence', work_attempt);
+    raise exception 'An assignment was submitted without voice evidence.';
+  exception when raise_exception then
+    if sqlerrm <> 'Record a voice update before submitting.' then raise; end if;
+  end;
+  perform public.corrective_worker(incident, 'add_evidence', work_attempt || jsonb_build_object('path', voice));
+  assert public.corrective_worker(incident, 'submit_evidence', work_attempt) = 'submitted';
 
   perform set_config('request.jwt.claim.sub', admin_id::text, true);
   assert exists (select 1 from maintenance_api.corrective_position where incident_id = incident), 'Admin could not read check-in.';

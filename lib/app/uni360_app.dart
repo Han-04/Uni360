@@ -1,13 +1,16 @@
+import '../shared/account/presentation/admin_portal_button.dart'
+    show adminPortalRoute;
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../core/theme/app_theme.dart';
 import '../core/widgets/phone_viewport.dart';
 import '../features/corrective/corrective_access.dart';
 import '../features/corrective/corrective_public_report.dart';
-import '../features/corrective/incident_report_screen.dart';
 import '../features/corrective/corrective_repository.dart';
 import '../features/corrective/corrective_widgets.dart';
 import '../features/preventive/admin/admin_dashboard.dart';
@@ -24,7 +27,6 @@ import '../shared/account/account.dart';
 import '../shared/account/account_controller.dart';
 import '../shared/account/account_repository.dart';
 import '../shared/account/presentation/login_screen.dart';
-import '../shared/account/presentation/admin_portal_button.dart';
 import 'campus_workspace.dart';
 
 class Uni360App extends StatefulWidget {
@@ -39,6 +41,9 @@ class Uni360App extends StatefulWidget {
     this.alerts,
     this.leave,
     this.initialRecovery = false,
+    this.initialAccount,
+    this.initialAccountActivity,
+    this.onAccountActivity,
   });
   final AccountRepository accounts;
   final WorkerProfileLoader? loadWorkerProfile;
@@ -49,6 +54,9 @@ class Uni360App extends StatefulWidget {
   final PreventiveAlertRepository? alerts;
   final WorkerLeaveRepository? leave;
   final bool initialRecovery;
+  final Account? initialAccount;
+  final DateTime? initialAccountActivity;
+  final ValueChanged<DateTime>? onAccountActivity;
   @override
   State<Uni360App> createState() => _Uni360AppState();
 }
@@ -56,6 +64,9 @@ class Uni360App extends StatefulWidget {
 class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
   late final _accounts = AccountController(
     widget.accounts,
+    initialAccount: widget.initialAccount,
+    initialActivity: widget.initialAccountActivity,
+    onActivity: widget.onAccountActivity,
     administratorsUsePortal:
         widget.corrective != null || widget.administration != null,
   );
@@ -67,20 +78,6 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
   Timer? _sessionTimer;
   StreamSubscription<AuthState>? _recoverySubscription;
   late bool _recovering = widget.initialRecovery;
-  late String? _qrFacility = _readQrFacility();
-  bool _signInForFacility = false;
-
-  String? _readQrFacility() {
-    final facility = Uri.base.queryParameters['reportFacility'];
-    return facility != null &&
-            RegExp(
-              r'^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$',
-              caseSensitive: false,
-            ).hasMatch(facility)
-        ? facility
-        : null;
-  }
-
   @override
   void initState() {
     super.initState();
@@ -144,9 +141,15 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
       ],
       builder: (context, child) => ValueListenableBuilder<bool>(
         valueListenable: _adminVisible,
-        child: Listener(onPointerDown: (_) => _accounts.touch(), child: child!),
-        builder: (context, visible, navigator) =>
-            PhoneViewport(fullWidth: visible, child: navigator!),
+        child: MediaQuery(
+          data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: false),
+          child: Listener(onPointerDown: (_) => _accounts.touch(), child: child!),
+        ),
+        builder: (context, visible, navigator) => PhoneViewport(
+          fullWidth:
+              visible || (_accounts.account?.role.isAdministrator ?? false),
+          child: navigator!,
+        ),
       ),
       routes: {
         adminPortalRoute: (context) {
@@ -174,6 +177,53 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
     ),
   );
 
+  void _openAccess(
+    BuildContext context,
+    CorrectiveRepository repository, {
+    required bool register,
+    String? email,
+  }) {
+    Navigator.of(context).push(
+      correctivePage<void>(
+        context,
+        theme: buildWorkerTheme(Theme.of(context)),
+        builder: (_) => CorrectiveAccessScreen(
+          client: repository.client,
+          register: register,
+          darkAppearance: _darkAppearance,
+          initialEmail: email,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _offerGuestSignup(
+    BuildContext context,
+    CorrectiveRepository repository,
+    String email,
+  ) async {
+    final create = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Create an account?'),
+        content: Text('Verify $email to track your previous campus reports.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Later'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Sign up'),
+          ),
+        ],
+      ),
+    );
+    if (create == true && context.mounted) {
+      _openAccess(context, repository, register: true, email: email);
+    }
+  }
+
   Widget _home() {
     final account = _accounts.account;
     final corrective = widget.corrective;
@@ -183,66 +233,45 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
         onDone: () => setState(() => _recovering = false),
       );
     }
-    if (_qrFacility case final facility? when corrective != null) {
-      if (account != null) {
-        return Theme(
-          data: buildWorkerTheme(buildAppTheme()),
-          child: IncidentReportScreen(
-            corrective,
-            initialFacility: facility,
-            fromReportingQr: true,
-            onExit: (_) => setState(() => _qrFacility = null),
-          ),
-        );
-      }
-      if (!_signInForFacility) {
-        return Builder(
-          builder: (context) => Scaffold(
-            appBar: AppBar(title: const Text('Report a campus fault')),
-            body: ListView(
-              padding: const EdgeInsets.all(20),
-              children: [
-                FilledButton(
-                  onPressed: () => setState(() => _signInForFacility = true),
-                  child: const Text('Sign in to report'),
-                ),
-                const SizedBox(height: 12),
-                OutlinedButton(
-                  onPressed: () => Navigator.of(context).push(
-                    correctivePage<void>(
-                      context,
-                      builder: (_) => CorrectivePublicReport(
-                        repository: corrective,
-                        facility: facility,
-                      ),
-                    ),
-                  ),
-                  child: const Text('Report without an account'),
-                ),
-              ],
-            ),
-          ),
-        );
-      }
-    }
     if (account == null) {
       return LoginScreen(
         controller: _accounts,
         darkAppearance: _darkAppearance,
         openAccess: corrective == null
             ? null
-            : (context, register) {
+            : (context, register) async {
+                final preferences = await SharedPreferences.getInstance();
+                if (!context.mounted) return;
+                _openAccess(
+                  context,
+                  corrective,
+                  register: register,
+                  email: register
+                      ? preferences.getString(correctiveGuestEmailKey)
+                      : null,
+                );
+              },
+        openGuestReport: corrective == null
+            ? null
+            : (context) {
                 Navigator.of(context).push(
                   correctivePage<void>(
                     context,
-                    theme: buildWorkerTheme(Theme.of(context)),
-                    builder: (_) => CorrectiveAccessScreen(
-                      client: corrective.client,
-                      register: register,
+                    builder: (_) => CorrectivePublicReport(
+                      repository: corrective,
                       darkAppearance: _darkAppearance,
+                      onRegister: (email) =>
+                          _offerGuestSignup(context, corrective, email),
                     ),
                   ),
                 );
+              },
+        onFailedLogin: corrective == null
+            ? null
+            : (context, email) async {
+                if (isCorrectiveCampusEmail(email)) {
+                  await _offerGuestSignup(context, corrective, email);
+                }
               },
       );
     }
@@ -304,10 +333,23 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
         accounts: _accounts,
         account: account,
         corrective: corrective,
+        darkAppearance: _darkAppearance,
+      );
+    }
+    if (widget.administration case final data?) {
+      return Builder(
+        builder: (context) => Theme(
+          data: buildPreventiveTheme(Theme.of(context)),
+          child: AdminDashboard(
+            accounts: _accounts,
+            data: data,
+            corrective: corrective,
+          ),
+        ),
       );
     }
     return Scaffold(
-      appBar: AppBar(title: Text(account.role.label)),
+      appBar: AppBar(title: const Text('Administration unavailable')),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(24),
@@ -316,8 +358,6 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
               'Open the Uni360 administration portal on your computer to manage accounts.',
             ),
             const SizedBox(height: 20),
-            const AdminPortalButton(),
-            const SizedBox(height: 12),
             OutlinedButton(
               onPressed: () => _accounts.signOut(),
               child: const Text('Sign out'),

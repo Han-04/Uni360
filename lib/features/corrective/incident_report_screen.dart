@@ -1,21 +1,35 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show FunctionException;
 
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/neomorphic_theme.dart';
 import '../../core/widgets/curved_back_button.dart';
 import '../preventive/admin/admin_widgets.dart';
+import '../preventive/admin/modern_admin_theme.dart';
+import 'corrective_access.dart';
 import 'corrective_facility_scanner.dart';
 import 'corrective_photo_diagnostics.dart';
 import 'corrective_report_location.dart';
 import 'corrective_repository.dart';
-import 'corrective_speech_stub.dart'
-    if (dart.library.js_interop) 'corrective_speech_web.dart';
+import 'corrective_voice_stub.dart'
+    if (dart.library.js_interop) 'corrective_voice_web.dart';
+import 'corrective_voice_recorder.dart' show CorrectiveVoiceButton;
 import 'corrective_widgets.dart';
 
 typedef IncidentReportResult = ({String id, bool openDetails});
+
+typedef _ReportMedia = ({
+  Uint8List bytes,
+  bool video,
+  String name,
+  CorrectiveRow? diagnostics,
+});
 
 enum _FaultStarter {
   leak('Water leak', 'Water is leaking at this location.'),
@@ -35,20 +49,24 @@ class IncidentReportScreen extends StatefulWidget {
   const IncidentReportScreen(
     this.repository, {
     super.key,
+    this.darkAppearance,
     this.pending,
     this.recentLocation,
     this.administrator = false,
     this.onExit,
     this.initialFacility,
     this.fromReportingQr = false,
+    this.onGuestRegister,
   });
   final CorrectiveRepository repository;
+  final ValueNotifier<bool>? darkAppearance;
   final CorrectiveIncident? pending;
   final CorrectiveIncident? recentLocation;
   final bool administrator;
   final ValueChanged<IncidentReportResult?>? onExit;
   final String? initialFacility;
   final bool fromReportingQr;
+  final ValueChanged<String>? onGuestRegister;
 
   @override
   State<IncidentReportScreen> createState() => _IncidentReportScreenState();
@@ -61,20 +79,23 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
   late final _description = TextEditingController(
     text: widget.pending?.description,
   );
-  late final String _id = widget.pending?.id ?? widget.repository.newId();
-  late Future<CorrectiveRow> _catalog = widget.repository.catalog();
+  late String _id = widget.pending?.id ?? widget.repository.newId();
+  late Future<CorrectiveRow> _catalog = _guest
+      ? Future.value(const <String, dynamic>{'facilities': []})
+      : widget.repository.catalog();
+  bool get _guest => widget.onGuestRegister != null;
+  CorrectiveRow? _guestLocation;
+  String? _guestEmail, _guestTicket;
   late String? _facility = widget.pending?.facilityId ?? widget.initialFacility;
   late bool _fixedReportingLocation = widget.fromReportingQr;
-  String _speechLocale = '';
-  CorrectiveRow? _position;
+  CorrectiveVoice? _voice;
+  String? _voicePath;
   int _facilitySearchVersion = 0;
   _FaultStarter? _starter;
   String? _suggestedLocation;
   String? _error, _stagedPath, _qr;
-  Uint8List? _photo;
-  Uint8List? _video;
-  String? _videoName;
-  CorrectiveRow? _photoDiagnostics;
+  final _media = <_ReportMedia>[];
+  final _uploads = <_ReportMedia, String>{};
   bool _busy = false;
   bool _submitted = false;
   bool get _canOpenForm =>
@@ -131,14 +152,13 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
       optionsBuilder: (value) {
         final query = value.text.trim().toLowerCase();
         if (query.isEmpty) return const [];
-        final terms = query
-            .split(RegExp(r'[\s/]+'))
-            .where((term) => term.isNotEmpty);
         return locations
-            .where((row) {
-              final path = '${label(row)} ${row['zone'] ?? ''}'.toLowerCase();
-              return terms.every(path.contains);
-            })
+            .where(
+              (row) => matchesCampusLocation(
+                '${label(row)} ${row['zone'] ?? ''}',
+                query,
+              ),
+            )
             .take(20)
             .toList();
       },
@@ -253,8 +273,35 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
       _error = null;
     });
     try {
-      final linkFacility = Uri.tryParse(code)
-          ?.queryParameters['reportFacility'];
+      final linkFacility = reportingQrFacility(code);
+      if (_guest) {
+        if (linkFacility == null) {
+          throw const CorrectiveException(
+            'Scan the Reporting QR displayed at the facility.',
+          );
+        }
+        final location = await widget.repository.client.rpc<CorrectiveRow?>(
+          'corrective_reporting_qr_location',
+          params: {'facility': linkFacility},
+        );
+        if (location == null) {
+          throw const CorrectiveException(
+            'This Reporting QR location is inactive.',
+          );
+        }
+        if (mounted) {
+          setState(() {
+            if (_facility != linkFacility && _guestTicket != null) {
+              _id = widget.repository.newId();
+              _guestTicket = null;
+            }
+            _facility = linkFacility;
+            _guestLocation = location;
+            _suggestLocation(location.values.whereType<String>().join(' / '));
+          });
+        }
+        return;
+      }
       final facility =
           linkFacility ?? await widget.repository.lookupFacility(code);
       final locations = correctiveRows((await _catalog)['facilities']);
@@ -291,55 +338,103 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
     }
   }
 
-  Future<void> _dictate() async {
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      final spoken = await dictateCorrectiveDescription(
-        _speechLocale.isEmpty ? null : _speechLocale,
-      );
-      if (!mounted || spoken == null || spoken.trim().isEmpty) return;
-      final full = [
-        if (_description.text.trim().isNotEmpty) _description.text.trim(),
-        spoken.trim(),
-      ].join(' ');
-      _description.text = full.length > 2000 ? full.substring(0, 2000) : full;
-    } catch (_) {
-      if (mounted) {
-        setState(
-          () => _error = 'Voice input is unavailable on this device. You can type the description.',
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+  Future<void> _recordVoice() async {
+    final voice = await recordCorrectiveVoice(context);
+    if (!mounted || voice == null) return;
+    _discardVoice();
+    setState(() => _voice = voice);
   }
 
-  Future<void> _capturePosition() async {
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
+  void _discardVoice() {
+    if (_voicePath case final path?) {
+      unawaited(widget.repository.discardDraft(path));
+    }
+    _voicePath = null;
+    _voice = null;
+  }
+
+  Widget _voiceSection() {
+    final saved = widget.pending?.voicePath;
+    final draft = _voice;
+    return CorrectiveDetailSection(
+      title: 'Voice message',
+      icon: Icons.mic_outlined,
+      children: [
+        if (draft != null) ...[
+          Text(
+            saved == null ? 'New recording ready to save.' : 'This recording will replace the saved voice message when you save changes.',
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: () => previewCorrectiveVoice(context, draft.bytes),
+                icon: const Icon(Icons.play_circle_outline),
+                label: const Text('Preview recording'),
+              ),
+              TextButton.icon(
+                onPressed: _busy ? null : () => setState(_discardVoice),
+                icon: const Icon(Icons.close),
+                label: const Text('Discard new recording'),
+              ),
+            ],
+          ),
+        ] else if (saved != null) ...[
+          const Text('Saved with this report'),
+          CorrectiveVoiceMessage(widget.repository, saved),
+        ],
+        if (correctiveVoiceAvailable)
+          CorrectiveVoiceButton(
+            onPressed: _busy ? null : _recordVoice,
+            replace: draft != null || saved != null,
+          ),
+      ],
+    );
+  }
+
+  Future<CorrectiveRow?> _confirmLocationSharing() async {
+    final share = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Share your current location?'),
+        content: const Text(
+          'Do you want to share your current location with the admin? This sends a one-time map pin.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('No, continue'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Yes, share'),
+          ),
+        ],
+      ),
+    );
+    if (share != true || !mounted) return null;
     try {
-      final position = await captureCorrectiveReportLocation();
-      if (mounted) setState(() => _position = position);
+      return await captureCorrectiveReportLocation();
     } catch (_) {
       if (mounted) {
-        setState(
-          () => _error = 'Location is unavailable. Check device permissions or continue with the selected facility.',
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('GPS was unavailable. Submitting without a map pin.'),
+          ),
         );
       }
-    } finally {
-      if (mounted) setState(() => _busy = false);
+      return null;
     }
   }
 
   @override
   void dispose() {
-    if (!_submitted && !_busy && _stagedPath != null) {
-      unawaited(widget.repository.discardDraft(_stagedPath!));
+    if (!_submitted && !_busy) {
+      _discardVoice();
+      for (final path in _uploads.values) {
+        unawaited(widget.repository.discardDraft(path));
+      }
     }
     _title.dispose();
     _location.dispose();
@@ -347,18 +442,28 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
     super.dispose();
   }
 
-  void _clearEvidence() {
-    if (_stagedPath case final path?) {
+  void _removeMedia(_ReportMedia media) {
+    _media.remove(media);
+    if (_uploads.remove(media) case final path?) {
       unawaited(widget.repository.discardDraft(path));
     }
-    _photo = null;
-    _video = null;
-    _videoName = null;
-    _photoDiagnostics = null;
-    _stagedPath = null;
   }
 
   Future<void> _pickEvidence(ImageSource source, {required bool video}) async {
+    final count =
+        _media.where((item) => item.video == video).length +
+        (widget.pending?.reportAttachments
+                .where((path) => correctiveIsVideo(path) == video)
+                .length ??
+            0);
+    if (count >= (video ? 2 : 5)) {
+      setState(
+        () => _error = video
+            ? 'Up to 2 videos per report.'
+            : 'Up to 5 photos per report.',
+      );
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -384,13 +489,14 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
       final bytes = await file.readAsBytes();
       final diagnostics = video ? null : await inspectCorrectivePhoto(bytes);
       if (!mounted) return;
-      setState(() {
-        _clearEvidence();
-        _photo = video ? null : bytes;
-        _video = video ? bytes : null;
-        _videoName = video ? file.name : null;
-        _photoDiagnostics = diagnostics;
-      });
+      setState(
+        () => _media.add((
+          bytes: bytes,
+          video: video,
+          name: file.name,
+          diagnostics: diagnostics,
+        )),
+      );
     } on CorrectiveException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } on Exception {
@@ -404,17 +510,177 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
     }
   }
 
+  Future<String?> _askEmail() async {
+    final form = GlobalKey<FormState>();
+    var email = _guestEmail ?? '';
+    return showDialog<String>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Enter your TAR UMT email'),
+        content: Form(
+          key: form,
+          child: TextFormField(
+            initialValue: email,
+            keyboardType: TextInputType.emailAddress,
+            decoration: const InputDecoration(
+              labelText: 'Email address',
+              helperText: 'Use this email to find your report in My Reports.',
+              helperMaxLines: 2,
+              errorMaxLines: 3,
+            ),
+            onChanged: (value) => email = value.trim().toLowerCase(),
+            validator: (_) => email.isEmpty
+                ? 'An email address is needed to track your report.'
+                : isCorrectiveCampusEmail(email)
+                ? null
+                : 'Enter your TAR UMT student or staff email.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (form.currentState!.validate()) Navigator.pop(dialog, email);
+            },
+            child: const Text('Confirm and submit'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _guestExtension(_ReportMedia media) => switch (media.bytes) {
+    [_, _, _, _, 0x66, 0x74, 0x79, 0x70, 0x71, 0x74, 0x20, 0x20, ...]
+        when media.video =>
+      'mov',
+    [_, _, _, _, 0x66, 0x74, 0x79, 0x70, ...] when media.video => 'mp4',
+    [0xff, 0xd8, 0xff, ...] when !media.video => 'jpg',
+    [0x89, 0x50, 0x4e, 0x47, ...] when !media.video => 'png',
+    [0x52, 0x49, 0x46, 0x46, _, _, _, _, 0x57, 0x45, 0x42, 0x50, ...]
+        when !media.video =>
+      'webp',
+    _ => throw const CorrectiveException(
+      'Use JPEG, PNG or WebP photos and MP4 or MOV videos.',
+    ),
+  };
+
+  Future<String> _guestUpload(
+    int slot,
+    Uint8List bytes,
+    String extension,
+  ) async {
+    try {
+      final response = await widget.repository.client.functions.invoke(
+        'uni360-reporting',
+        body: {
+          'id': _id,
+          'ticket': _guestTicket,
+          'slot': slot,
+          'extension': extension,
+          'data': base64Encode(bytes),
+        },
+      );
+      return (response.data as CorrectiveRow)['path'] as String;
+    } on FunctionException catch (error) {
+      final details = error.details;
+      throw CorrectiveException(
+        details is Map && details['error'] is String
+            ? details['error'] as String
+            : 'Could not upload the attachment. Try again.',
+      );
+    }
+  }
+
+  Future<void> _submitGuest() async {
+    final email = await _askEmail();
+    if (!mounted || email == null) return;
+    if (_guestTicket != null && _guestEmail != email) {
+      _id = widget.repository.newId();
+      _guestTicket = null;
+    }
+    _guestEmail = email;
+    final position = await _confirmLocationSharing();
+    if (!mounted) return;
+    _guestTicket ??= await widget.repository.client.rpc<String>(
+      'corrective_begin_guest_upload',
+      params: {'report_id': _id, 'facility_id': _facility, 'email': email},
+    );
+    final paths = <String>[
+      for (final (slot, media) in _media.indexed)
+        await _guestUpload(slot, media.bytes, _guestExtension(media)),
+    ];
+    final voice = _voice;
+    final voicePath = voice == null
+        ? null
+        : await _guestUpload(7, voice.bytes, kIsWeb ? 'webm' : 'm4a');
+    final receipt = await widget.repository.client.rpc<CorrectiveRow>(
+      'corrective_submit_guest_with_evidence',
+      params: {
+        'ticket': _guestTicket,
+        'payload': {
+          'id': _id,
+          'facility_id': _facility,
+          'email': email,
+          'title': _title.text.trim(),
+          'description': _description.text.trim(),
+          'location_detail': _location.text.trim(),
+          'position': ?position,
+          'attachments': paths,
+          'voice_path': ?voicePath,
+        },
+      },
+    );
+    _submitted = true;
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setString(correctiveGuestEmailKey, email);
+    if (!mounted) return;
+    final reference = receipt['reference'].toString().padLeft(4, '0');
+    final signup = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => _ReportDialog(
+        title: 'Report received',
+        icon: Icons.check_circle_outline,
+        content: _ReportReceipt(
+          reference: 'CM-$reference',
+          details: const ['Awaiting review'],
+          nextStep: 'Create an account to track this report.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Done'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Create an account'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    _exit(null);
+    if (signup == true) widget.onGuestRegister!(email);
+  }
+
   Future<void> _submit() async {
+    if (_guest && _facility == null) {
+      setState(() => _error = 'Scan a Reporting QR to set the location first.');
+      return;
+    }
     if (!_canOpenForm ||
         !_form.currentState!.validate() ||
         _facility == null ||
         _busy) {
       return;
     }
-    if (!widget.administrator &&
-        _photo == null &&
-        _video == null &&
-        widget.pending?.reportPhoto == null) {
+    final savedEvidence = [
+      for (final path in widget.pending?.reportAttachments ?? const <String>[])
+        if (!correctiveIsVoice(path)) path,
+    ];
+    if (!widget.administrator && _media.isEmpty && savedEvidence.isEmpty) {
       setState(
         () => _error =
             'Attach a photo or a video of the fault before continuing.',
@@ -430,45 +696,65 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
       final facilities = correctiveRows((await _catalog)['facilities']);
       final facilityName =
           widget.pending?.facility ??
+          (_guest
+              ? _guestLocation!.values.whereType<String>().join(' / ')
+              : null) ??
           facilities.firstWhere((row) => row['id'] == _facility)['label']
               as String;
       if (!mounted) return;
       final confirmed = await showDialog<bool>(
         context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Review your report'),
-          content: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  facilityName,
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                Text(_location.text.trim()),
-                correctiveGap(),
-                Text(
-                  _title.text.trim(),
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                Text(_description.text.trim()),
-                correctiveGap(),
-                const Text(
-                  'Uni360 assesses category and priority when you submit.',
-                ),
-                if (_videoName case final name?) Text('Video: $name'),
-                if (_photo case final photo?)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Image.memory(
-                      photo,
-                      height: 100,
-                      fit: BoxFit.contain,
-                    ),
+        builder: (context) => _ReportDialog(
+          title: 'Review your report',
+          icon: Icons.fact_check_outlined,
+          content: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            spacing: 12,
+            children: [
+              CorrectiveDetailSection(
+                title: 'Location',
+                icon: Icons.place_outlined,
+                children: [Text(facilityName), Text(_location.text.trim())],
+              ),
+              CorrectiveDetailSection(
+                title: 'Incident details',
+                icon: Icons.description_outlined,
+                children: [
+                  Text(
+                    _title.text.trim(),
+                    style: Theme.of(context).textTheme.titleSmall,
                   ),
-              ],
-            ),
+                  Text(_description.text.trim()),
+                ],
+              ),
+              if (_media.isNotEmpty ||
+                  (widget.pending?.reportAttachments.isNotEmpty ?? false) ||
+                  _voice != null ||
+                  widget.pending?.voicePath != null)
+                CorrectiveDetailSection(
+                  title: 'Attachments',
+                  icon: Icons.attach_file,
+                  children: [
+                    if (widget.pending?.reportAttachments case final saved?
+                        when saved.isNotEmpty)
+                      Text('Saved photos and videos: ${saved.length}'),
+                    for (final media in _media)
+                      Text(
+                        '${media.video ? 'Video' : 'Photo'} · ${media.name}',
+                      ),
+                    if (_voice != null || widget.pending?.voicePath != null)
+                      Text(
+                        _voice == null
+                            ? 'Saved voice message'
+                            : 'New voice message',
+                      ),
+                  ],
+                ),
+              const Text(
+                'Uni360 assesses category and priority when you submit.',
+              ),
+            ],
           ),
           actions: [
             TextButton(
@@ -485,30 +771,51 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
         ),
       );
       if (confirmed != true || !mounted) return;
-      if ((_photo ?? _video) case final evidence?) {
-        _stagedPath ??= await widget.repository.upload(
-          _id,
-          evidence,
-          report: true,
-          video: _video != null,
-        );
-      }
-      final attachment = _stagedPath ?? widget.pending?.reportPhoto;
-      if (attachment != null &&
-          (_stagedPath != null || !correctiveIsVideo(attachment))) {
-        try {
-          await widget.repository.inspectReportEvidence(attachment);
-        } on Exception {
-          if (correctiveIsVideo(attachment)) rethrow;
-          // The server can accept a photo and use text triage if its evidence check is unavailable.
-        }
-      }
-      if (!mounted) {
-        if (_stagedPath case final path?) {
-          unawaited(widget.repository.discardDraft(path));
-        }
+      if (_guest) {
+        await _submitGuest();
         return;
       }
+      final paths = [...?widget.pending?.reportAttachments];
+      String? primary;
+      CorrectiveRow? diagnostics;
+      var best = -1;
+      for (final media in _media) {
+        final path = _uploads[media] ??= await widget.repository.upload(
+          _id,
+          media.bytes,
+          report: true,
+          video: media.video,
+        );
+        paths.add(path);
+        CorrectiveRow? finding;
+        try {
+          finding = await widget.repository.inspectReportEvidence(path);
+        } on Exception {
+          if (media.video) rethrow;
+        }
+        final rank = switch (finding?['priority']) {
+          'Critical' => 5,
+          'High' => 4,
+          'Medium' => 3,
+          'Low' => 2,
+          _ => media.video ? 0 : 1,
+        };
+        if (rank > best) {
+          best = rank;
+          primary = path;
+          diagnostics = media.diagnostics;
+        }
+        if (!mounted) return;
+      }
+      _stagedPath = primary;
+      if (_voice case final voice?) {
+        _voicePath ??= await widget.repository.uploadVoice(_id, voice.bytes);
+      }
+      if (!mounted) return;
+      final position = widget.pending == null
+          ? await _confirmLocationSharing()
+          : null;
+      if (!mounted) return;
       final report = {
         'id': _id,
         'facility_id': _facility,
@@ -516,13 +823,19 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
         'title': _title.text.trim(),
         'description': _description.text.trim(),
         'location_detail': _location.text.trim(),
-        if (_position != null) 'position': _position,
-        if (_photoDiagnostics != null) 'photo_diagnostics': _photoDiagnostics,
+        'position': ?position,
+        if (_voicePath != null) 'voice_path': _voicePath,
+        if (paths.isNotEmpty) 'attachments': paths,
+        'photo_diagnostics': ?diagnostics,
       };
       if (widget.pending != null) {
         await widget.repository.reporterAction(_id, 'edit', {
           ...report,
-          'photo': _stagedPath,
+          'photo':
+              _stagedPath ??
+              (widget.pending!.reportPhoto == null
+                  ? savedEvidence.firstOrNull
+                  : null),
         });
         _submitted = true;
         if (mounted) _exit((id: _id, openDetails: false));
@@ -534,14 +847,23 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
       final receipt = widget.repository.reportReceipt(_id);
       final track = await showDialog<bool>(
         context: context,
-        builder: (dialog) => AlertDialog(
-          title: const Text('Report received'),
+        builder: (dialog) => _ReportDialog(
+          title: 'Report received',
+          icon: Icons.check_circle_outline,
           content: FutureBuilder(
             future: receipt,
-            builder: (context, snapshot) => Text(
-              snapshot.data ??
-                  'Your report is saved. Open it to track progress.',
-            ),
+            builder: (context, snapshot) {
+              final lines = snapshot.data?.split('\n');
+              final summary = lines?.first.split(' · ');
+              return _ReportReceipt(
+                reference: summary?.first,
+                details: [
+                  if (summary != null) ...summary.skip(1),
+                  if (lines != null) ...lines.skip(1),
+                ],
+                nextStep: 'Open the report to track its progress.',
+              );
+            },
           ),
           actions: [
             TextButton(
@@ -585,8 +907,42 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) {
+    final appearance = widget.darkAppearance;
+    if (appearance == null) return _page(null);
+    final base = buildWorkerTheme(Theme.of(context));
+    return ValueListenableBuilder<bool>(
+      valueListenable: appearance,
+      builder: (_, dark, _) {
+        final palette = NeomorphicPalette(dark);
+        final theme = palette.applyTo(base);
+        return Theme(
+          data: dark
+              ? theme.copyWith(
+                  scaffoldBackgroundColor: theme.colorScheme.surface,
+                  appBarTheme: theme.appBarTheme.copyWith(
+                    backgroundColor: theme.colorScheme.surface,
+                    foregroundColor: theme.colorScheme.onSurface,
+                  ),
+                  inputDecorationTheme: theme.inputDecorationTheme.copyWith(
+                    fillColor: theme.colorScheme.surfaceContainerHigh,
+                  ),
+                )
+              : theme,
+          child: _page(
+            NeomorphicAppearanceButton(
+              darkAppearance: appearance,
+              palette: palette,
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _page(Widget? themeSwitch) => Scaffold(
     appBar: AppBar(
+      actions: [?themeSwitch],
       leading: widget.onExit == null
           ? CurvedBackButton.forRoute(context)
           : IconButton(
@@ -648,27 +1004,41 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
               return Form(
                 key: _form,
                 child: ListView(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+                  padding: widget.administrator
+                      ? modernAdminPagePadding(context)
+                      : const EdgeInsets.fromLTRB(20, 8, 20, 28),
                   children: [
                     if (widget.administrator)
-                      const AdminHeading('Report a facility fault')
+                      AdminHeading(
+                        widget.pending == null
+                            ? 'Report a facility fault'
+                            : 'Edit pending report',
+                      )
                     else ...[
-                      const CorrectiveHero(
-                        title: 'Report a facility fault',
-                        subtitle: 'Give campus operations the location and details they need to respond.',
-                        icon: Icons.add_alert_outlined,
-                        gradientColors: [
+                      CorrectiveHero(
+                        title: widget.pending == null
+                            ? 'Report a facility fault'
+                            : 'Update your report',
+                        subtitle: widget.pending == null
+                            ? 'Give campus operations the location and details they need to respond.'
+                            : 'Update the details or add evidence while your report awaits review.',
+                        icon: widget.pending == null
+                            ? Icons.add_alert_outlined
+                            : Icons.edit_note_outlined,
+                        gradientColors: const [
                           WorkerColors.blue,
                           WorkerColors.deepBlue,
                         ],
                       ),
                       correctiveGap(20),
                     ],
-                    if (locations.isEmpty && widget.pending == null)
+                    if (!_guest && locations.isEmpty && widget.pending == null)
                       const CorrectiveMessage(
                         'No active facilities are available. Ask an administrator to check the campus catalog.',
                       ),
-                    if (locations.isNotEmpty || widget.pending != null) ...[
+                    if (_guest ||
+                        locations.isNotEmpty ||
+                        widget.pending != null) ...[
                       if (widget.pending == null) ...[
                         const CorrectiveHeading('Start with a common fault'),
                         const SizedBox(height: 8),
@@ -706,16 +1076,18 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
                           correctiveGap(),
                         ],
                       ],
-                      if (_nativeCamera &&
+                      if ((kIsWeb || _nativeCamera) &&
                           widget.pending == null &&
                           !widget.fromReportingQr) ...[
                         FilledButton.tonalIcon(
                           onPressed: _busy ? null : _scan,
                           icon: const Icon(Icons.qr_code_scanner),
                           label: Text(
-                            _qr == null
-                                ? 'Scan facility QR'
-                                : 'Scan another facility QR',
+                            _qr != null ||
+                                    _fixedReportingLocation ||
+                                    _guestLocation != null
+                                ? 'Scan another facility QR'
+                                : 'Scan facility QR',
                           ),
                         ),
                         if (_qr != null)
@@ -733,6 +1105,22 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
                           ),
                           child: Text(qrLocation['label'] as String),
                         )
+                      else if (_guest)
+                        for (final label in const ['Block', 'Level', 'Room'])
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: InputDecorator(
+                              decoration: InputDecoration(
+                                labelText: label,
+                                suffixIcon: const Icon(Icons.lock_outline),
+                              ),
+                              child: Text(
+                                _guestLocation?[label.toLowerCase()]
+                                        as String? ??
+                                    'Not specified by QR',
+                              ),
+                            ),
+                          )
                       else
                         _facilitySearch(locations),
                       correctiveGap(),
@@ -774,118 +1162,84 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
                             ? 'Describe the fault in at least ten characters.'
                             : null,
                       ),
-                      if (browserDictationAvailable ||
-                          (!kIsWeb &&
-                              defaultTargetPlatform ==
-                                  TargetPlatform.android)) ...[
-                        DropdownButtonFormField<String>(
-                          isExpanded: true,
-                          initialValue: _speechLocale,
-                          decoration: const InputDecoration(
-                            labelText: 'Dictation language',
-                          ),
-                          items: const [
-                            DropdownMenuItem(
-                              value: '',
-                              child: Text('Device default'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'ms-MY',
-                              child: Text('Bahasa Melayu'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'cmn-Hans-CN',
-                              child: Text('Mandarin'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'en-MY',
-                              child: Text('English'),
-                            ),
-                          ],
-                          onChanged: _busy
-                              ? null
-                              : (value) =>
-                                    setState(() => _speechLocale = value ?? ''),
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: _busy ? null : _dictate,
-                          icon: const Icon(Icons.mic_none),
-                          label: const Text('Dictate description'),
-                        ),
+                      if (correctiveVoiceAvailable ||
+                          widget.pending?.voicePath != null) ...[
+                        correctiveGap(14),
+                        _voiceSection(),
                       ],
-                      if (widget.pending == null)
-                        OutlinedButton.icon(
-                          onPressed: _busy ? null : _capturePosition,
-                          icon: const Icon(Icons.my_location),
-                          label: Text(
-                            _position == null
-                                ? 'Share GPS with admin'
-                                : 'Refresh shared GPS',
-                          ),
-                        ),
                       correctiveGap(16),
-                      if (widget.pending?.reportPhoto case final saved?) ...[
-                        Text(
-                          _photo != null || _video != null
-                              ? 'Original attachment'
-                              : 'Current attachment',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
+                      if (widget.pending?.reportAttachments.isNotEmpty ==
+                          true) ...[
+                        const CorrectiveHeading('Saved attachments'),
                         correctiveGap(8),
-                        CorrectivePhoto(
-                          widget.repository,
-                          saved,
-                          key: ValueKey(saved),
-                          label: 'View current report photograph',
-                          previewHeight: 180,
+                        CorrectiveEvidenceGallery(
+                          repository: widget.repository,
+                          paths: widget.pending!.reportAttachments,
                         ),
-                        correctiveGap(),
                       ],
-                      if ((_photo != null || _video != null) &&
-                          widget.pending?.reportPhoto != null)
-                        const Text(
-                          'Replacement attachment',
-                          style: TextStyle(fontWeight: FontWeight.w700),
+                      if (_media.isNotEmpty) ...[
+                        correctiveGap(),
+                        const CorrectiveHeading('New attachments'),
+                        correctiveGap(8),
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 12,
+                          children: [
+                            for (final media in _media)
+                              SizedBox(
+                                width: 140,
+                                child: Card.outlined(
+                                  margin: EdgeInsets.zero,
+                                  clipBehavior: Clip.antiAlias,
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      SizedBox(
+                                        height: 92,
+                                        child: media.video
+                                            ? const Icon(
+                                                Icons.videocam_outlined,
+                                                size: 30,
+                                              )
+                                            : Image.memory(
+                                                media.bytes,
+                                                fit: BoxFit.cover,
+                                              ),
+                                      ),
+                                      ListTile(
+                                        dense: true,
+                                        title: Text(
+                                          media.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        trailing: IconButton(
+                                          tooltip: 'Remove attachment',
+                                          icon: const Icon(Icons.close),
+                                          onPressed: _busy
+                                              ? null
+                                              : () => setState(
+                                                  () => _removeMedia(media),
+                                                ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
-                      if (_photo case final photo?)
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child: Image.memory(
-                            photo,
-                            height: 180,
-                            fit: BoxFit.cover,
-                          ),
-                        ),
-                      if (_videoName case final name?)
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: const Icon(Icons.videocam_outlined),
-                          title: Text(name, overflow: TextOverflow.ellipsis),
-                        ),
-                      if (_photo != null || _video != null)
-                        TextButton(
-                          onPressed: _busy
-                              ? null
-                              : () => setState(_clearEvidence),
-                          child: const Text('Remove attachment'),
-                        ),
+                        correctiveGap(12),
+                      ],
                       OutlinedButton.icon(
                         onPressed: _busy ? null : _chooseEvidence,
                         icon: const Icon(Icons.photo_camera_outlined),
-                        label: Text(
-                          _photo != null ||
-                                  _video != null ||
-                                  widget.pending?.reportPhoto != null
-                              ? 'Replace photo or video'
-                              : 'Add photo or video',
-                        ),
+                        label: const Text('Add photo or video'),
                       ),
                       correctiveGap(8),
-                      Text(
-                        widget.administrator
-                            ? 'Optional. Videos must be MP4 or MOV, up to 30 seconds and 10 MB.'
-                            : 'One attachment, up to 10 MB. Videos must be MP4 or MOV and no longer than 30 seconds.',
-                        style: const TextStyle(color: AppColors.muted),
+                      const Text(
+                        'Up to 5 photos and 2 videos, 10 MB each. MP4 or MOV videos can be up to 30 seconds.',
                       ),
                       if (_error case final error?) ...[
                         correctiveGap(),
@@ -912,5 +1266,69 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
         ),
       ),
     ),
+  );
+}
+
+class _ReportDialog extends StatelessWidget {
+  const _ReportDialog({
+    required this.title,
+    required this.icon,
+    required this.content,
+    required this.actions,
+  });
+
+  final String title;
+  final IconData icon;
+  final Widget content;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return AlertDialog(
+      icon: Icon(icon, color: colors.primary, size: 32),
+      title: Text(title),
+      scrollable: true,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480),
+        child: content,
+      ),
+      actionsOverflowButtonSpacing: 8,
+      actions: actions,
+    );
+  }
+}
+
+class _ReportReceipt extends StatelessWidget {
+  const _ReportReceipt({
+    required this.reference,
+    required this.details,
+    required this.nextStep,
+  });
+
+  final String? reference;
+  final List<String> details;
+  final String nextStep;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    spacing: 12,
+    children: [
+      if (reference != null)
+        CorrectiveDetailSection(
+          title: 'Report reference',
+          icon: Icons.confirmation_number_outlined,
+          children: [
+            CorrectiveBadge(reference!),
+            for (final detail in details) Text(detail),
+          ],
+        )
+      else
+        const Text('Your report has been saved.'),
+      Text(nextStep),
+    ],
   );
 }

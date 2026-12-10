@@ -144,7 +144,7 @@ class _WorkOrderResultState extends State<WorkOrderResult> {
                 const SizedBox(height: 14),
                 Text('Date · ${dateLabel(recordedAt)}'),
                 Text(
-                  'Time · ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(recordedAt), alwaysUse24HourFormat: false)} Malaysia time',
+                  'Time · ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(recordedAt), alwaysUse24HourFormat: false)}',
                 ),
               ],
               const SizedBox(height: 12),

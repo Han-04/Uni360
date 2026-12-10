@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -19,6 +20,9 @@ import 'corrective_facility_scanner.dart';
 import 'corrective_notifications.dart';
 import 'corrective_repository.dart';
 import 'corrective_widgets.dart';
+import 'corrective_voice_recorder.dart' show CorrectiveVoiceButton;
+import 'corrective_voice_stub.dart'
+    if (dart.library.js_interop) 'corrective_voice_web.dart';
 import 'incident_report_screen.dart';
 
 enum CorrectiveMobileTab {
@@ -267,6 +271,7 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
         context,
         builder: (_) => _display(
           CorrectiveJobScreen(
+            darkAppearance: widget.darkAppearance,
             repository: widget.repository,
             account: widget.account,
             id: id,
@@ -294,6 +299,7 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
           IncidentReportScreen(
             widget.repository,
             recentLocation: ownReports.firstOrNull,
+            darkAppearance: widget.darkAppearance,
           ),
         ),
       ),
@@ -326,7 +332,6 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
   Widget build(BuildContext context) {
     final showingUpdates = _tab == CorrectiveMobileTab.updates;
     final showingProfile = _tab == CorrectiveMobileTab.profile;
-    final compact = MediaQuery.sizeOf(context).width < 375;
     if (showingProfile) {
       return _display(
         NeomorphicPage(
@@ -344,12 +349,19 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
         ),
       );
     }
-    final title = showingUpdates
-        ? (compact ? 'Updates' : 'Corrective updates')
-        : (compact ? 'Corrective' : 'Corrective Maintenance');
+    final title = switch (_tab) {
+      CorrectiveMobileTab.assigned => 'Task Assigned',
+      CorrectiveMobileTab.reports => 'My Reports',
+      CorrectiveMobileTab.updates => 'Updates',
+      _ => 'Corrective Maintenance',
+    };
     return _display(
       NeomorphicPage(
         title: title,
+        titleStyle: TextStyle(
+          fontSize: MediaQuery.sizeOf(context).width < 390 ? 15 : 18,
+          fontWeight: FontWeight.w800,
+        ),
         darkAppearance: widget.darkAppearance,
         actions: [
           IconButton(
@@ -430,7 +442,7 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
     final actor = widget.account.id;
     final all = (_items ?? []).where((incident) {
       return assigned
-          ? incident.workerId == actor
+          ? incident.workerId == actor || incident.helperIds.contains(actor)
           : incident.reporterId == actor;
     }).toList();
     final items = all.where((incident) {
@@ -489,7 +501,7 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
           ),
         ),
       ],
-      SectionHeading(assigned ? 'Assigned incidents' : 'Report history'),
+      SectionHeading(assigned ? 'Assigned incidents' : 'Your reports'),
       if (_loading && _items == null) const LinearProgressIndicator(),
       if (_error != null) ...[
         CorrectiveMessage(
@@ -586,126 +598,6 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
   );
 }
 
-class _ReportProgress extends StatelessWidget {
-  const _ReportProgress({required this.detail, required this.actor});
-
-  final CorrectiveDetail detail;
-  final String actor;
-
-  @override
-  Widget build(BuildContext context) {
-    final incident = detail.incident;
-    final assigned = incident.workerId == actor;
-    final (stage, next) = switch (incident.status) {
-      _ when incident.withdrawn => (null, 'The reporter withdrew this report.'),
-      'reported' => (1, 'Campus operations will review the report.'),
-      'needs_info' when incident.reporterId == actor => (
-        1,
-        'Use Send requested information below to help the reviewer.',
-      ),
-      'needs_info' => (1, 'The reviewer is waiting for more information.'),
-      'inspection' => (1, 'Campus operations requested an inspection.'),
-      'approved' => (2, 'Campus operations will arrange a worker.'),
-      'escalated' ||
-      'external' => (2, 'Campus operations is arranging further help.'),
-      'assigned' when assigned => (
-        2,
-        'Acknowledge the assignment to get started.',
-      ),
-      'assigned' => (2, 'The assigned worker will acknowledge the job.'),
-      'acknowledged' when assigned => (
-        2,
-        'Check in at the facility when you arrive.',
-      ),
-      'checked_in' when assigned => (2, 'Start the work timer when you begin.'),
-      'in_progress' || 'rework' when assigned => (
-        2,
-        'Complete the checklist and submit your repair evidence.',
-      ),
-      'acknowledged' ||
-      'checked_in' ||
-      'in_progress' ||
-      'rework' => (2, 'The worker is handling the repair.'),
-      'submitted' => (3, 'An administrator will check the completed work.'),
-      'resolved' => (3, 'Campus operations verified the completed work.'),
-      'merged' => (null, 'Follow the linked case for further updates.'),
-      'dismissed' || 'rejected' => (
-        null,
-        'Campus operations closed this case. See Incident history for the decision.',
-      ),
-      _ => (null, 'See Incident history for the latest changes.'),
-    };
-    final note = incident.status == 'resolved'
-        ? (detail.events
-                  .where((event) => event['event'] == 'Work approved')
-                  .firstOrNull?['note']
-              as String?)
-        : null;
-    final color = Theme.of(context).colorScheme.primary;
-    return CorrectivePanel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          CorrectiveHeading(incident.closed ? 'Outcome' : 'What happens next'),
-          const SizedBox(height: 6),
-          Text(next),
-          if (note != null && note.trim().isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text(note),
-          ],
-          if (stage != null) ...[
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final (index, label) in const [
-                  'Reported',
-                  'Review',
-                  'Repair',
-                  'Outcome',
-                ].indexed)
-                  Semantics(
-                    label:
-                        '$label, ${index == stage
-                            ? 'current step'
-                            : index < stage
-                            ? 'completed'
-                            : 'upcoming'}',
-                    excludeSemantics: true,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: index == stage
-                            ? color.withValues(alpha: .12)
-                            : Colors.transparent,
-                        border: Border.all(
-                          color: color.withValues(
-                            alpha: index == stage ? .5 : .22,
-                          ),
-                        ),
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 5,
-                        ),
-                        child: Text(
-                          index < stage ? '✓ $label' : label,
-                          style: Theme.of(context).textTheme.labelSmall,
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
 class _IncidentOverview extends StatelessWidget {
   const _IncidentOverview({
     required this.title,
@@ -759,11 +651,13 @@ class _IncidentOverview extends StatelessWidget {
 class CorrectiveJobScreen extends StatefulWidget {
   const CorrectiveJobScreen({
     super.key,
+    this.darkAppearance,
     required this.repository,
     required this.account,
     required this.id,
   });
   final CorrectiveRepository repository;
+  final ValueNotifier<bool>? darkAppearance;
   final Account account;
   final String id;
 
@@ -777,8 +671,8 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
   late Future<CorrectiveDetail> _details = widget.repository.detail(widget.id);
   String? _error;
   bool _busy = false;
-  bool _confirmed = false;
   int? _draftAttempt;
+  int? _resumedAttempt;
 
   bool get _nativeMobile =>
       !kIsWeb &&
@@ -916,20 +810,43 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
     return position;
   }
 
-  Future<void> _askDispatch({bool escalate = false}) async {
+  Future<void> _askDispatch({
+    bool escalate = false,
+    List<String> evidence = const [],
+  }) async {
     var message = '';
+    final form = GlobalKey<FormState>();
     final note = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Contact dispatch'),
-        content: TextField(
-          maxLength: 2000,
-          minLines: 2,
-          maxLines: 5,
-          decoration: const InputDecoration(
-            labelText: 'How can the administrator help?',
+        title: Text(
+          escalate ? 'Escalate repair for review' : 'Request assistance',
+        ),
+        content: SingleChildScrollView(
+          child: Form(
+            key: form,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (escalate)
+                  Text(
+                    '${evidence.length} saved attachment(s) will be included in the review.',
+                  ),
+                TextFormField(
+                  maxLength: 2000,
+                  minLines: 2,
+                  maxLines: 5,
+                  decoration: const InputDecoration(
+                    labelText: 'How can the administrator help?',
+                  ),
+                  onChanged: (value) => message = value.trim(),
+                  validator: (value) => (value?.trim().length ?? 0) < 3
+                      ? 'Explain what help you need.'
+                      : null,
+                ),
+              ],
+            ),
           ),
-          onChanged: (value) => message = value.trim(),
         ),
         actions: [
           TextButton(
@@ -937,7 +854,11 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(context, message),
+            onPressed: () {
+              if (form.currentState!.validate()) {
+                Navigator.pop(context, message);
+              }
+            },
             child: Text(
               escalate ? 'Escalate with captured evidence' : 'Send in Uni360',
             ),
@@ -1040,8 +961,11 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
     final updated = await Navigator.of(context).push<IncidentReportResult>(
       correctivePage<IncidentReportResult>(
         context,
-        builder: (_) =>
-            IncidentReportScreen(widget.repository, pending: incident),
+        builder: (_) => IncidentReportScreen(
+          widget.repository,
+          pending: incident,
+          darkAppearance: widget.darkAppearance,
+        ),
       ),
     );
     if (mounted && updated != null) _reload();
@@ -1086,170 +1010,209 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
     );
   }
 
-  Future<void> _capture() => _run(() async {
-    final XFile? photo;
-    try {
-      photo = await ImagePicker().pickImage(
-        source: ImageSource.camera,
-        maxWidth: 1600,
-        imageQuality: 82,
-      );
-    } on Exception {
-      throw const CorrectiveException(
-        'The camera could not open. Check the camera permission and try again.',
-      );
+  String _evidenceDraftKey(int attempt) =>
+      'corrective.evidence.${widget.account.id}.${widget.id}.$attempt';
+
+  Future<void> _syncEvidence(int attempt) async {
+    final preferences = await SharedPreferences.getInstance();
+    final key = _evidenceDraftKey(attempt);
+    final saved = preferences.getString(key);
+    if (saved == null) return;
+    final draft = jsonDecode(saved) as Map<String, dynamic>;
+    final path =
+        draft['path'] as String? ??
+        await widget.repository.upload(
+          widget.id,
+          base64Decode(draft['bytes'] as String),
+          report: false,
+          video: draft['kind'] == 'video',
+          voice: draft['kind'] == 'voice',
+        );
+    if (draft['path'] == null) {
+      await preferences.setString(key, jsonEncode({...draft, 'path': path}));
     }
-    if (photo == null) return;
-    final path = await widget.repository.upload(
+    await widget.repository.action(
       widget.id,
-      await photo.readAsBytes(),
-      report: false,
+      'add_evidence',
+      payload: {'path': path, 'attempt': attempt},
     );
-    try {
-      await widget.repository.action(
-        widget.id,
-        'photo',
-        payload: {'photo': path},
-      );
-    } on Exception {
-      await widget.repository.discardDraft(path);
-      rethrow;
+    await preferences.remove(key);
+  }
+
+  Future<void> _saveEvidence(int attempt, String kind, Uint8List bytes) async {
+    if (bytes.isEmpty || bytes.length > 10485760) {
+      throw const CorrectiveException('Capture a file up to 10 MB.');
     }
+    final preferences = await SharedPreferences.getInstance();
+    final key = _evidenceDraftKey(attempt);
+    await _syncEvidence(attempt);
+    final stored = await preferences.setString(
+      key,
+      jsonEncode({'kind': kind, 'bytes': base64Encode(bytes)}),
+    );
+    if (!stored) {
+      throw const CorrectiveException('Could not save the evidence draft.');
+    }
+    await _syncEvidence(attempt);
+  }
+
+  Future<void> _capture(int attempt, {bool video = false}) => _run(() async {
+    await _syncEvidence(attempt);
+    if (!mounted) return;
+    final picker = ImagePicker();
+    while (mounted) {
+      final file = video
+          ? await picker.pickVideo(
+              source: ImageSource.camera,
+              maxDuration: const Duration(seconds: 30),
+            )
+          : await picker.pickImage(
+              source: ImageSource.camera,
+              maxWidth: 1600,
+              imageQuality: 82,
+            );
+      if (file == null || !mounted) return;
+      final bytes = await file.readAsBytes();
+      if (!mounted) return;
+      if (!video) {
+        final choice = await showDialog<String>(
+          context: context,
+          builder: (dialog) => AlertDialog(
+            title: const Text('Check your photo'),
+            content: Image.memory(bytes, fit: BoxFit.contain),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog),
+                child: const Text('Discard'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(dialog, 'retake'),
+                child: const Text('Retake'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialog, 'keep'),
+                child: const Text('Keep photo'),
+              ),
+            ],
+          ),
+        );
+        if (choice == 'retake') continue;
+        if (choice != 'keep') return;
+      }
+      await _saveEvidence(attempt, video ? 'video' : 'photo', bytes);
+      return;
+    }
+  });
+
+  Future<void> _recordUpdate(int attempt) => _run(() async {
+    await _syncEvidence(attempt);
+    if (!mounted) return;
+    final voice = await recordCorrectiveVoice(context);
+    if (voice != null) await _saveEvidence(attempt, 'voice', voice.bytes);
+  });
+
+  Future<void> _removeEvidence(int attempt, String path) => _run(() async {
+    await widget.repository.action(
+      widget.id,
+      'remove_evidence',
+      payload: {'path': path, 'attempt': attempt},
+    );
+    await widget.repository.discardDraft(path);
   });
 
   Widget _work(CorrectiveDetail detail, {required bool disabled}) {
     final incident = detail.incident;
+    final attempt = incident.attempt;
     final visit = detail.visit;
-    if (_draftAttempt != incident.attempt) {
-      _draftAttempt = incident.attempt;
-      _notes.text = visit?['notes'] as String? ?? '';
-      _confirmed = false;
+    if (_draftAttempt != attempt) {
+      _draftAttempt = attempt;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        final preferences = await SharedPreferences.getInstance();
+        if (mounted && preferences.containsKey(_evidenceDraftKey(attempt))) {
+          await _run(() => _syncEvidence(attempt));
+        }
+      });
     }
-    final checked = (visit?['checklist_checked'] as List? ?? const [])
-        .cast<int>()
-        .toSet();
-    final photos = detail.photos
-        .where((photo) => photo['attempt'] == incident.attempt)
-        .toList();
+    final paths = [
+      for (final item in detail.photos)
+        if (item['attempt'] == attempt) item['path'] as String,
+    ];
+    final videos = paths.where(correctiveIsVideo).length;
+    final voices = paths.where(correctiveIsVoice).length;
+    final photos = paths.length - videos - voices;
     return CorrectivePanel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const CorrectiveHeading('Complete the site visit'),
+          const CorrectiveHeading('Repair evidence'),
           if (visit?['started_at'] case final String started) ...[
             correctiveGap(6),
             _WorkTimer(DateTime.parse(started)),
           ],
-          correctiveGap(8),
-          for (final (index, label) in incident.checklist.indexed)
-            CheckboxListTile(
-              value: checked.contains(index),
-              contentPadding: EdgeInsets.zero,
-              controlAffinity: ListTileControlAffinity.leading,
-              title: Text(label),
-              onChanged: disabled
-                  ? null
-                  : (value) {
-                      final next = {...checked};
-                      if (value == true) {
-                        next.add(index);
-                      } else {
-                        next.remove(index);
-                      }
-                      _run(
-                        () => widget.repository.action(
-                          widget.id,
-                          'checklist',
-                          payload: {'checked': next.toList()},
-                        ),
-                      );
-                    },
-            ),
           correctiveGap(),
-          Text('Completion photographs · ${photos.length}/5'),
-          if (photos.isNotEmpty) ...[
+          Text(
+            'Photos $photos/5  •  Video $videos/1  •  Voice update $voices/1',
+          ),
+          if (_nativeMobile) ...[
             correctiveGap(8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final (index, photo) in photos.indexed)
-                  CorrectivePhoto(
-                    key: ValueKey(photo['path']),
-                    widget.repository,
-                    photo['path'] as String,
-                    label: 'View photograph ${index + 1}',
-                    thumbnail: true,
-                  ),
-              ],
+            OutlinedButton.icon(
+              onPressed: disabled || photos >= 5
+                  ? null
+                  : () => _capture(attempt),
+              icon: const Icon(Icons.photo_camera_outlined),
+              label: const Text('Take photo'),
+            ),
+            correctiveGap(10),
+            OutlinedButton.icon(
+              onPressed: disabled || videos >= 1
+                  ? null
+                  : () => _capture(attempt, video: true),
+              icon: const Icon(Icons.videocam_outlined),
+              label: const Text('Record video'),
+            ),
+          ],
+          if (_nativeMobile && correctiveVoiceAvailable) ...[
+            correctiveGap(10),
+            CorrectiveVoiceButton(
+              onPressed: disabled || voices >= 1
+                  ? null
+                  : () => _recordUpdate(attempt),
+            ),
+          ],
+          if (paths.isNotEmpty) ...[
+            correctiveGap(12),
+            CorrectiveEvidenceGallery(
+              repository: widget.repository,
+              paths: paths,
+              onRemove: disabled
+                  ? null
+                  : (path) => _removeEvidence(attempt, path),
             ),
           ],
           correctiveGap(),
-          if (_nativeMobile)
-            OutlinedButton.icon(
-              onPressed: disabled || photos.length >= 5 ? null : _capture,
-              icon: const Icon(Icons.photo_camera_outlined),
-              label: const Text('Capture completion photo'),
-            )
-          else
-            const Text(
-              'Use the Android or iOS app to capture completion evidence.',
-            ),
-          correctiveGap(),
-          TextField(
-            controller: _notes,
-            enabled: !disabled,
-            maxLength: 2000,
-            minLines: 2,
-            maxLines: 5,
-            decoration: const InputDecoration(
-              labelText: 'Completion notes',
-              alignLabelWithHint: true,
-            ),
+          const Text(
+            'Evidence saves automatically. Add a photo and voice update to submit.',
           ),
+          correctiveGap(12),
           OutlinedButton.icon(
             onPressed: disabled
                 ? null
-                : () => _run(
-                    () => widget.repository.action(
-                      widget.id,
-                      'draft',
-                      payload: {'notes': _notes.text.trim()},
-                    ),
-                  ),
+                : () => _run(() => _syncEvidence(attempt)),
             icon: const Icon(Icons.save_outlined),
             label: const Text('Save draft'),
           ),
-          CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
-            controlAffinity: ListTileControlAffinity.leading,
-            value: _confirmed,
-            title: const Text(
-              'I confirm all checklist items were completed correctly.',
-            ),
-            onChanged: disabled
-                ? null
-                : (value) => setState(() => _confirmed = value ?? false),
-          ),
+          correctiveGap(8),
           FilledButton.icon(
-            onPressed:
-                disabled ||
-                    !_confirmed ||
-                    checked.length != incident.checklist.length ||
-                    photos.isEmpty
+            onPressed: disabled || photos == 0 || voices == 0
                 ? null
-                : () {
-                    _run(
-                      () => widget.repository.action(
-                        widget.id,
-                        'submit',
-                        payload: {
-                          'notes': _notes.text.trim(),
-                          'confirmed': _confirmed,
-                        },
-                      ),
+                : () => _run(() async {
+                    await _syncEvidence(attempt);
+                    await widget.repository.action(
+                      widget.id,
+                      'submit_evidence',
+                      payload: {'attempt': attempt},
                     );
-                  },
+                  }),
             icon: const Icon(Icons.fact_check_outlined),
             label: const Text('Submit for review'),
           ),
@@ -1259,11 +1222,45 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) {
+    final appearance = widget.darkAppearance;
+    if (appearance == null) return _page(null);
+    final base = buildWorkerTheme(Theme.of(context));
+    return ValueListenableBuilder<bool>(
+      valueListenable: appearance,
+      builder: (_, dark, _) {
+        final palette = NeomorphicPalette(dark);
+        final theme = palette.applyTo(base);
+        return Theme(
+          data: dark
+              ? theme.copyWith(
+                  scaffoldBackgroundColor: theme.colorScheme.surface,
+                  appBarTheme: theme.appBarTheme.copyWith(
+                    backgroundColor: theme.colorScheme.surface,
+                    foregroundColor: theme.colorScheme.onSurface,
+                  ),
+                  inputDecorationTheme: theme.inputDecorationTheme.copyWith(
+                    fillColor: theme.colorScheme.surfaceContainerHigh,
+                  ),
+                )
+              : theme,
+          child: _page(
+            NeomorphicAppearanceButton(
+              darkAppearance: appearance,
+              palette: palette,
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _page(Widget? themeSwitch) => Scaffold(
     appBar: AppBar(
       leading: CurvedBackButton.forRoute(context),
       title: const Text('Incident details'),
       actions: [
+        ?themeSwitch,
         IconButton(
           tooltip: 'Refresh incident',
           onPressed: _busy ? null : _reload,
@@ -1289,7 +1286,23 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
           }
           final detail = snapshot.data!;
           final incident = detail.incident;
+          final savedEvidence = [
+            for (final photo in detail.photos)
+              if (photo['attempt'] == incident.attempt) photo['path'] as String,
+          ];
           final assignedToMe = incident.workerId == widget.account.id;
+          if (assignedToMe &&
+              incident.status == 'checked_in' &&
+              _resumedAttempt != incident.attempt) {
+            _resumedAttempt = incident.attempt;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) {
+                unawaited(
+                  _run(() => widget.repository.action(widget.id, 'start')),
+                );
+              }
+            });
+          }
           final updating =
               _busy || snapshot.connectionState != ConnectionState.done;
           return ListView(
@@ -1297,7 +1310,7 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
             children: [
               IncidentSummary(incident, widget.repository),
               correctiveGap(),
-              _ReportProgress(detail: detail, actor: widget.account.id),
+              CorrectiveStage(incident),
               if (incident.reporterId == widget.account.id &&
                   incident.priorReportPhotos.isNotEmpty) ...[
                 correctiveGap(),
@@ -1311,7 +1324,8 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
               ],
               if (incident.canEditReport(widget.account.id)) ...[
                 Wrap(
-                  spacing: 8,
+                  spacing: 12,
+                  runSpacing: 12,
                   children: [
                     OutlinedButton.icon(
                       onPressed: updating ? null : () => _editPending(incident),
@@ -1352,7 +1366,15 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
                 ),
                 correctiveGap(),
               ],
+              if (incident.helperIds.contains(widget.account.id))
+                CorrectiveMessage(
+                  'You are assisting ${incident.worker ?? 'the assigned worker'} on this incident.',
+                ),
               if (assignedToMe) ...[
+                if (incident.helperNames.isNotEmpty)
+                  CorrectiveMessage(
+                    'Assigned helpers: ${incident.helperNames.join(', ')}',
+                  ),
                 if (incident.status == 'rework') ...[
                   for (final event
                       in detail.events
@@ -1402,42 +1424,22 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
                   ),
                   correctiveGap(),
                 ],
-                if (incident.status == 'checked_in') ...[
-                  CorrectivePanel(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const CorrectiveHeading('Check-in verified'),
-                        correctiveGap(8),
-                        for (final item in incident.checklist)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 5),
-                            child: Text('• $item'),
-                          ),
-                        correctiveGap(10),
-                        FilledButton.icon(
-                          onPressed: updating
-                              ? null
-                              : () => _run(
-                                  () => widget.repository.action(
-                                    widget.id,
-                                    'start',
-                                  ),
-                                ),
-                          icon: const Icon(Icons.timer_outlined),
-                          label: const Text('Start work timer'),
-                        ),
-                      ],
-                    ),
+                if (incident.status == 'checked_in')
+                  const CorrectiveMessage('Check-in verified. Starting work…'),
+                if (incident.status == 'escalated')
+                  const CorrectiveMessage(
+                    'Escalation review is pending. An administrator will decide what happens next.',
                   ),
-                  correctiveGap(),
-                ],
                 if (incident.status == 'in_progress') ...[
                   _work(detail, disabled: updating),
+                  correctiveGap(),
                   OutlinedButton.icon(
-                    onPressed: updating
+                    onPressed: updating || savedEvidence.isEmpty
                         ? null
-                        : () => _askDispatch(escalate: true),
+                        : () => _askDispatch(
+                            escalate: true,
+                            evidence: savedEvidence,
+                          ),
                     icon: const Icon(Icons.flag_outlined),
                     label: const Text('Escalate repair with evidence'),
                   ),
@@ -1448,10 +1450,26 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
                   CorrectiveVisits(detail, widget.repository),
                 if (!closedCorrectiveStatuses.contains(incident.status)) ...[
                   OutlinedButton.icon(
-                    onPressed: updating ? null : () => _askDispatch(),
+                    onPressed:
+                        updating ||
+                            incident.assistanceRequestedAt != null ||
+                            !const {
+                              'assigned',
+                              'acknowledged',
+                              'checked_in',
+                              'in_progress',
+                              'rework',
+                            }.contains(incident.status)
+                        ? null
+                        : () => _askDispatch(),
                     icon: const Icon(Icons.support_agent),
-                    label: const Text('Contact dispatch'),
+                    label: Text(
+                      incident.assistanceRequestedAt == null
+                          ? 'Request assistance'
+                          : 'Assistance awaiting admin review',
+                    ),
                   ),
+                  correctiveGap(14),
                   OutlinedButton.icon(
                     onPressed: updating
                         ? null
@@ -1461,6 +1479,7 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
                               builder: (_) => IncidentReportScreen(
                                 widget.repository,
                                 initialFacility: incident.facilityId,
+                                darkAppearance: widget.darkAppearance,
                               ),
                             ),
                           ),
@@ -1470,7 +1489,6 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
                   correctiveGap(),
                 ],
               ],
-              CorrectiveHistory(detail.events),
             ],
           );
         },

@@ -118,7 +118,7 @@ class _CampusWorkspaceState extends State<CampusWorkspace> {
   @override
   Widget build(BuildContext context) {
     final appearance = widget.darkAppearance;
-    if (!_worker || appearance == null) return _workspace(context);
+    if (appearance == null) return _workspace(context);
     final theme = buildWorkerTheme(Theme.of(context));
     return ValueListenableBuilder<bool>(
       valueListenable: appearance,
@@ -142,8 +142,8 @@ class _CampusWorkspaceState extends State<CampusWorkspace> {
             ? 'Report a campus fault and track your requests.'
             : 'Report a fault, respond to an assignment or track a repair.',
         icon: Icons.handyman_outlined,
-        color: correctiveAccent,
-        tint: correctiveTint,
+        color: WorkerColors.blue,
+        tint: WorkerColors.tint,
         onOpen: _corrective,
         palette: palette,
       ),

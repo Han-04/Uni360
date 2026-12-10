@@ -6,6 +6,9 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../preventive/admin/admin_widgets.dart';
+import '../preventive/admin/admin_location_picker.dart' show ModernAdminPalette;
+import '../preventive/admin/modern_admin_theme.dart';
+import 'corrective_case_pdf.dart';
 import 'corrective_pdf_download_stub.dart'
     if (dart.library.js_interop) 'corrective_pdf_download_web.dart';
 import 'corrective_repository.dart';
@@ -27,6 +30,59 @@ class CorrectiveAnalyticsScreen extends StatefulWidget {
 
 class _CorrectiveAnalyticsState extends State<CorrectiveAnalyticsScreen> {
   int? _period;
+  DateTimeRange? _dates;
+
+  static DateTime _day(DateTime value) {
+    final myt = value.toUtc().add(const Duration(hours: 8));
+    return DateTime(myt.year, myt.month, myt.day);
+  }
+
+  Future<void> _pickPeriod(int mode) async {
+    final today = _day(DateTime.now());
+    final earliest = widget.incidents.fold(today, (first, incident) {
+      final day = _day(incident.created);
+      return day.isBefore(first) ? day : first;
+    });
+    final day = await showDatePicker(
+      context: context,
+      firstDate: DateTime(earliest.year),
+      lastDate: today,
+      initialDate: today,
+      initialDatePickerMode: mode <= -2 && mode >= -3
+          ? DatePickerMode.year
+          : DatePickerMode.day,
+      helpText: switch (mode) {
+        -2 => 'Choose a date in the month',
+        -3 => 'Choose a date in the year',
+        -4 => 'Choose the start date',
+        _ => 'Choose the report date',
+      },
+    );
+    if (!mounted || day == null) return;
+    final start = switch (mode) {
+      -2 => DateTime(day.year, day.month),
+      -3 => DateTime(day.year),
+      _ => day,
+    };
+    final end = switch (mode) {
+      -2 => DateTime(day.year, day.month + 1, 0),
+      -3 => DateTime(day.year, 12, 31),
+      -4 => await showDatePicker(
+        context: context,
+        firstDate: start,
+        lastDate: today,
+        initialDate: start,
+        helpText: 'Choose the end date',
+      ),
+      _ => day,
+    };
+    if (!mounted || end == null) return;
+    setState(() {
+      _period = mode;
+      _dates = DateTimeRange(start: start, end: end);
+    });
+  }
+
   bool _exporting = false;
 
   Future<void> _export(_Analytics analytics, String period) async {
@@ -36,13 +92,42 @@ class _CorrectiveAnalyticsState extends State<CorrectiveAnalyticsScreen> {
       pdf.addPage(
         pw.MultiPage(
           pageFormat: PdfPageFormat.a4,
+          header: (_) =>
+              uni360PdfHeader('Campus Operations / Corrective Maintenance'),
+          footer: (context) => pw.Align(
+            alignment: pw.Alignment.centerRight,
+            child: pw.Text('Page ${context.pageNumber}'),
+          ),
           build: (_) => [
-            pw.Header(level: 0, text: 'Uni360 corrective maintenance summary'),
+            pw.Header(level: 0, text: 'Management summary'),
             pw.Text('Reports submitted: $period'),
             pw.Text('Generated ${correctiveTime(DateTime.now())}'),
             pw.SizedBox(height: 12),
-            for (final metric in analytics.metrics)
-              pw.Text('${metric.label}  ${metric.value}'),
+            pw.Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              children: [
+                for (final metric in analytics.metrics)
+                  pw.Container(
+                    width: 155,
+                    padding: const pw.EdgeInsets.all(8),
+                    color: PdfColor.fromInt(0xffe8eef4),
+                    child: pw.Column(
+                      crossAxisAlignment: pw.CrossAxisAlignment.start,
+                      children: [
+                        pw.Text(
+                          metric.value,
+                          style: pw.TextStyle(
+                            fontSize: 16,
+                            fontWeight: pw.FontWeight.bold,
+                          ),
+                        ),
+                        pw.Text(metric.label),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
             for (final (label, counts) in analytics.groups) ...[
               pw.Header(level: 1, text: label),
               if (counts.isEmpty) pw.Text('No reports in this period.'),
@@ -69,23 +154,40 @@ class _CorrectiveAnalyticsState extends State<CorrectiveAnalyticsScreen> {
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
-    final cutoff = _period == null
-        ? null
-        : now.subtract(Duration(days: _period!));
-    final periodRows = widget.incidents.where(
-      (incident) => cutoff == null || !incident.created.isBefore(cutoff),
-    );
+    final today = _day(now);
+    final days = _period ?? 0;
+    final start =
+        _dates?.start ??
+        (days > 0
+            ? DateTime(today.year, today.month, today.day - days + 1)
+            : null);
+    final end = _dates?.end ?? today;
+    DateTime midnight(DateTime day) =>
+        DateTime.utc(day.year, day.month, day.day, -8);
     final analytics = _Analytics(
-      periodRows.where((incident) => !incident.isDemo).toList(),
-      since: cutoff,
+      widget.incidents.where((incident) {
+        final day = _day(incident.created);
+        return !incident.isDemo &&
+            (start == null || !day.isBefore(start)) &&
+            !day.isAfter(end);
+      }).toList(),
+      since: start == null ? null : midnight(start),
+      until: midnight(end),
       now: now,
     );
-    final period = _period == null ? 'All time' : 'Last $_period days';
+    final formatter = MaterialLocalizations.of(context);
+    final period = start == null
+        ? 'All time'
+        : _dates == null
+        ? 'Last $days days'
+        : start == end
+        ? formatter.formatMediumDate(start)
+        : '${formatter.formatMediumDate(start)} – ${formatter.formatMediumDate(end)}';
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 1280),
         child: ListView(
-          padding: const EdgeInsets.all(20),
+          padding: modernAdminPagePadding(context),
           children: [
             AdminHeading(
               'Corrective analytics',
@@ -113,21 +215,58 @@ class _CorrectiveAnalyticsState extends State<CorrectiveAnalyticsScreen> {
               children: [
                 SizedBox(
                   width: 230,
-                  child: DropdownButtonFormField<int>(
-                    initialValue: _period ?? 0,
-                    isExpanded: true,
+                  child: InputDecorator(
                     decoration: const InputDecoration(
                       labelText: 'Report submission period',
                     ),
-                    items: const [
-                      DropdownMenuItem(value: 0, child: Text('All time')),
-                      DropdownMenuItem(value: 30, child: Text('Last 30 days')),
-                      DropdownMenuItem(value: 90, child: Text('Last 90 days')),
-                    ],
-                    onChanged: (value) =>
-                        setState(() => _period = value == 0 ? null : value),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<int>(
+                        value: _period ?? 0,
+                        isDense: true,
+                        isExpanded: true,
+                        items: const [
+                          DropdownMenuItem(value: 0, child: Text('All time')),
+                          DropdownMenuItem(
+                            value: 30,
+                            child: Text('Last 30 days'),
+                          ),
+                          DropdownMenuItem(
+                            value: 90,
+                            child: Text('Last 90 days'),
+                          ),
+                          DropdownMenuItem(
+                            value: -1,
+                            child: Text('Specific date'),
+                          ),
+                          DropdownMenuItem(
+                            value: -2,
+                            child: Text('Specific month'),
+                          ),
+                          DropdownMenuItem(
+                            value: -3,
+                            child: Text('Specific year'),
+                          ),
+                          DropdownMenuItem(
+                            value: -4,
+                            child: Text('Custom date range'),
+                          ),
+                        ],
+                        onChanged: (value) {
+                          if (value == null) return;
+                          if (value < 0) {
+                            _pickPeriod(value);
+                          } else {
+                            setState(() {
+                              _period = value == 0 ? null : value;
+                              _dates = null;
+                            });
+                          }
+                        },
+                      ),
+                    ),
                   ),
                 ),
+                if (_dates != null) Text(period),
               ],
             ),
             correctiveGap(),
@@ -175,16 +314,16 @@ class _CorrectiveAnalyticsState extends State<CorrectiveAnalyticsScreen> {
   }
 }
 
-const _teal = Color(0xFF007F79);
-const _navy = Color(0xFF162A45);
-const _blue = Color(0xFF305CA5);
-const _green = Color(0xFF23744D);
-const _orange = Color(0xFFBD570C);
-const _red = Color(0xFFBE3934);
-const _track = Color(0xFFE8EEF4);
+const _indigo = ModernAdminPalette.indigo;
+const _navy = ModernAdminPalette.ink;
+const _blue = ModernAdminPalette.indigoDark;
+const _green = ModernAdminPalette.emeraldDark;
+const _orange = ModernAdminPalette.amberDark;
+const _red = ModernAdminPalette.rose;
+const _track = ModernAdminPalette.border;
 
 const _priorityColors = {
-  'Low': _teal,
+  'Low': _indigo,
   'Medium': _orange,
   'High': _red,
   'Critical': Color(0xFF823C76),
@@ -197,7 +336,7 @@ Color _statusColor(String status) => switch (status) {
   'Inspection requested' => _orange,
   'Evidence submitted' => _blue,
   'Escalated' || 'Withdrawn' || 'Rejected' => _red,
-  _ => _teal,
+  _ => _indigo,
 };
 
 typedef _Metric = ({String label, String value, IconData icon, Color color});
@@ -330,7 +469,7 @@ class _MonthlyChart extends StatelessWidget {
     final start = localizations.formatMonthYear(months.first.month);
     final end = localizations.formatMonthYear(months.last.month);
     final labelStyle = Theme.of(context).textTheme.labelSmall
-        ?.copyWith(color: const Color(0xFF52647B));
+        ?.copyWith(color: ModernAdminPalette.inkMuted);
     return CorrectivePanel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -396,8 +535,8 @@ class _MonthlyChart extends StatelessWidget {
                                           begin: Alignment.topCenter,
                                           end: Alignment.bottomCenter,
                                           colors: [
-                                            _teal,
-                                            _teal.withValues(alpha: .75),
+                                            _indigo,
+                                            _indigo.withValues(alpha: .75),
                                           ],
                                         ),
                                       ),
@@ -608,12 +747,14 @@ class _RankedChart extends StatelessWidget {
               color: _track,
               child: FractionallySizedBox(
                 alignment: Alignment.centerLeft,
-                widthFactor: entry.value / entries.first.value,
+                widthFactor:
+                    math.max(0, entry.value) /
+                    entries.fold(1, (peak, item) => math.max(peak, item.value)),
                 child: SizedBox(
                   height: 8,
                   child: DecoratedBox(
                     decoration: BoxDecoration(
-                      color: color?.call(entry.key) ?? _teal,
+                      color: color?.call(entry.key) ?? _indigo,
                       borderRadius: BorderRadius.circular(4),
                     ),
                   ),
@@ -628,10 +769,16 @@ class _RankedChart extends StatelessWidget {
 }
 
 class _Analytics {
-  _Analytics(this.incidents, {required this.since, required this.now});
+  _Analytics(
+    this.incidents, {
+    required this.since,
+    required this.until,
+    required this.now,
+  });
 
   final List<CorrectiveIncident> incidents;
   final DateTime? since;
+  final DateTime until;
   final DateTime now;
 
   List<_Metric> get metrics {
@@ -680,7 +827,7 @@ class _Analytics {
             ? '—'
             : '${(resolved.length * 100 / incidents.length).round()}%',
         icon: Icons.donut_small_outlined,
-        color: _teal,
+        color: _indigo,
       ),
       (
         label: 'Mean resolution time',
@@ -743,7 +890,7 @@ class _Analytics {
     final reportedMonths = counts.keys.toList()..sort();
     final cutoff = since;
     final last = cutoff != null || reportedMonths.isEmpty
-        ? monthOf(now)
+        ? monthOf(until)
         : reportedMonths.last;
     final DateTime first;
     if (cutoff != null || reportedMonths.isEmpty) {

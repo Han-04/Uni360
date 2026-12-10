@@ -41,6 +41,21 @@
     For more details:
     * https://docs.flutter.dev/platform-integration/web/initialization
   -->
+  <script>
+    // Uni360 keeps Supabase sessions in sessionStorage. Disable the SDK's
+    // cross-tab auth channel so an admin tab cannot switch a worker tab's user.
+    if (typeof window.BroadcastChannel === 'function') {
+      const BrowserBroadcastChannel = window.BroadcastChannel;
+      window.BroadcastChannel = class extends BrowserBroadcastChannel {
+        constructor(name) {
+          if (/^sb-[^-]+-auth-token$/.test(name)) {
+            throw new DOMException('Uni360 auth sessions are tab-scoped.', 'NotSupportedError');
+          }
+          super(name);
+        }
+      };
+    }
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

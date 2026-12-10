@@ -12,11 +12,16 @@ class LoginScreen extends StatefulWidget {
     required this.controller,
     required this.darkAppearance,
     this.openAccess,
+    this.openGuestReport,
+    this.onFailedLogin,
   });
 
   final AccountController controller;
   final ValueNotifier<bool> darkAppearance;
   final void Function(BuildContext context, bool register)? openAccess;
+  final void Function(BuildContext context)? openGuestReport;
+  final Future<void> Function(BuildContext context, String email)?
+  onFailedLogin;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -45,6 +50,12 @@ class _LoginScreenState extends State<LoginScreen> {
       await widget.controller.signIn(_email.text, _password.text);
     } on AccountException catch (error) {
       if (mounted) setState(() => _error = error.message);
+      if (mounted) {
+        await widget.onFailedLogin?.call(
+          context,
+          _email.text.trim().toLowerCase(),
+        );
+      }
     } on Exception {
       if (mounted) {
         setState(() {
@@ -117,6 +128,14 @@ class _LoginScreenState extends State<LoginScreen> {
           label: const Text('Sign Up'),
         ),
       ),
+      if (widget.openGuestReport case final openReport?) ...[
+        const SizedBox(height: 32),
+        TextButton.icon(
+          onPressed: () => openReport(context),
+          icon: const Icon(Icons.qr_code_scanner),
+          label: const Text('Report an incident'),
+        ),
+      ],
     ],
   );
 

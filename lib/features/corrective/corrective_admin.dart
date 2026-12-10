@@ -2,33 +2,31 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../core/widgets/facility_qr_painter.dart';
 import '../../core/widgets/worker_bottom_navigation.dart';
 import '../preventive/admin/admin_widgets.dart';
+import '../preventive/admin/modern_admin_theme.dart';
 import '../preventive/data/campus_position.dart';
 import '../preventive/presentation/widgets/campus_map.dart';
 import 'corrective_analytics.dart';
 import 'corrective_assistant.dart';
 import 'corrective_assistant_avatar.dart';
 import 'corrective_case_pdf.dart';
-import 'corrective_categories_screen.dart';
+import 'corrective_facility_qr_screen.dart';
 import 'corrective_notifications.dart';
 import 'corrective_repository.dart';
 import 'corrective_widgets.dart';
 import 'incident_report_screen.dart';
 
 enum CorrectiveAdminPage {
-  incidents('All incidents', Icons.list_alt_outlined),
-  intake('Review reports', Icons.fact_check_outlined),
+  incidents('Review Incident', Icons.fact_check_outlined),
   dispatch('Assign work', Icons.assignment_ind_outlined),
   assigned('Assigned staff', Icons.groups_outlined),
   evidence('Check completed work', Icons.verified_outlined),
   analytics('Analytics', Icons.bar_chart_outlined),
-  settings('Settings', Icons.tune_outlined);
+  settings('Facility QR', Icons.qr_code_2_outlined);
 
   const CorrectiveAdminPage(this.label, this.icon);
   final String label;
@@ -195,7 +193,7 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
     }
     final topic = action?.topic;
     final page = switch (topic) {
-      CorrectiveHelpTopic.review => CorrectiveAdminPage.intake,
+      CorrectiveHelpTopic.review => CorrectiveAdminPage.incidents,
       CorrectiveHelpTopic.dispatch => CorrectiveAdminPage.dispatch,
       CorrectiveHelpTopic.completion => CorrectiveAdminPage.evidence,
       _ => null,
@@ -205,7 +203,7 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
   }
 
   static const _workQueueStatuses = {
-    CorrectiveAdminPage.intake: {'reported', 'needs_info', 'inspection'},
+    CorrectiveAdminPage.incidents: {'reported', 'needs_info', 'inspection'},
     CorrectiveAdminPage.dispatch: {'approved', 'escalated', 'external'},
     CorrectiveAdminPage.evidence: {'submitted'},
   };
@@ -216,12 +214,13 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
   ) =>
       !incident.archived &&
       !incident.closed &&
+      (page != CorrectiveAdminPage.dispatch || incident.workerId == null) &&
       (_workQueueStatuses[page]?.contains(incident.status) ?? false);
 
   Widget _workSummary(List<CorrectiveIncident> rows) {
     final cards = [
       for (final (page, label) in const [
-        (CorrectiveAdminPage.intake, 'Reports to review'),
+        (CorrectiveAdminPage.incidents, 'Reports to review'),
         (CorrectiveAdminPage.dispatch, 'Repairs to assign'),
         (CorrectiveAdminPage.evidence, 'Completed work to check'),
       ])
@@ -229,7 +228,13 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
           label,
           rows.where((incident) => _matchesWorkQueue(incident, page)).length,
           page.icon,
-          () => widget.onNavigate?.call(page),
+          () {
+            if (page == CorrectiveAdminPage.incidents) {
+              setState(() => _scope = 'review');
+            } else {
+              widget.onNavigate?.call(page);
+            }
+          },
         ),
       (
         'Overdue incidents',
@@ -265,21 +270,33 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
                       horizontal: 12,
                       vertical: 12,
                     ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    backgroundColor: Colors.white,
+                    minimumSize: const Size(0, 64),
+                    backgroundColor: Theme.of(context).colorScheme.surface,
                   ),
                   onPressed: open,
                   child: Row(
                     children: [
-                      Icon(icon, size: 19),
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.primaryContainer,
+                          borderRadius: BorderRadius.circular(9),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(8),
+                          child: Icon(
+                            icon,
+                            size: 18,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                        ),
+                      ),
                       const SizedBox(width: 8),
                       Expanded(child: Text(label)),
                       const SizedBox(width: 8),
                       Text(
                         '$count',
-                        style: const TextStyle(fontWeight: FontWeight.w800),
+                        style: Theme.of(context).textTheme.titleLarge
+                            ?.copyWith(fontWeight: FontWeight.w800),
                       ),
                     ],
                   ),
@@ -327,14 +344,17 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
       }
       final status = incident.status;
       final matches = switch (widget.page) {
-        CorrectiveAdminPage.intake ||
-        CorrectiveAdminPage.dispatch ||
-        CorrectiveAdminPage.evidence => _matchesWorkQueue(
+        CorrectiveAdminPage.dispatch => _matchesWorkQueue(
           incident,
           widget.page,
         ),
+        CorrectiveAdminPage.evidence =>
+          _matchesWorkQueue(incident, widget.page) ||
+              (status == 'resolved' &&
+                  !incident.archived &&
+                  !incident.withdrawn),
         CorrectiveAdminPage.assigned =>
-          incident.worker != null && !incident.closed,
+          incident.worker != null && !incident.closed && !incident.archived,
         _ when _scope == 'all' => true,
         _ when _scope == 'archive' => incident.archived,
         _ when _scope == 'withdrawn' => incident.withdrawn,
@@ -349,6 +369,12 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
                   'in_progress',
                   'rework',
                 }.contains(status),
+          _ when _scope.startsWith('status:') =>
+            !incident.withdrawn && status == _scope.substring(7),
+          'review' => _matchesWorkQueue(
+            incident,
+            CorrectiveAdminPage.incidents,
+          ),
           'overdue' => incident.overdue,
           'closed' => incident.closed,
           _ => !incident.closed,
@@ -376,9 +402,38 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
         incident.title,
         incident.facility,
         incident.worker ?? '',
+        ...incident.helperNames,
         incident.reporter,
       ].join(' ').toLowerCase().contains(search);
     }).toList()..sort((a, b) {
+      if (widget.page == CorrectiveAdminPage.evidence) {
+        final reviewOrder = (a.status == 'resolved' ? 1 : 0).compareTo(
+          b.status == 'resolved' ? 1 : 0,
+        );
+        if (reviewOrder != 0) return reviewOrder;
+        if (a.status == 'resolved') {
+          return (b.resolved ?? b.created).compareTo(a.resolved ?? a.created);
+        }
+      }
+      if (widget.page == CorrectiveAdminPage.assigned) {
+        final escalations = (b.status == 'escalated' ? 1 : 0).compareTo(
+          a.status == 'escalated' ? 1 : 0,
+        );
+        if (escalations != 0) return escalations;
+        final requested = (b.assistanceRequestedAt == null ? 0 : 1).compareTo(
+          a.assistanceRequestedAt == null ? 0 : 1,
+        );
+        if (requested != 0) return requested;
+      }
+      if (widget.page == CorrectiveAdminPage.incidents) {
+        int reviewRank(CorrectiveIncident incident) =>
+            _matchesWorkQueue(incident, CorrectiveAdminPage.incidents) &&
+                incident.status == 'reported'
+            ? 1
+            : 0;
+        final reviewOrder = reviewRank(b).compareTo(reviewRank(a));
+        if (reviewOrder != 0) return reviewOrder;
+      }
       final priority = correctiveUrgencies
           .indexOf(b.urgency)
           .compareTo(correctiveUrgencies.indexOf(a.urgency));
@@ -394,17 +449,13 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
         'Track the staff members currently responsible for repairs.',
         'There are no active staff assignments.',
       ),
-      CorrectiveAdminPage.intake => (
-        'Confirm the fault and priority, request more information, or approve it for repair.',
-        'No reports are waiting for review. Reports that need your decision will appear here.',
-      ),
       CorrectiveAdminPage.dispatch => (
         'Assign approved repairs to a worker or arrange help for escalated cases.',
         'No repairs need assignment. Approved reports and escalated cases will appear here.',
       ),
       CorrectiveAdminPage.evidence => (
-        'Check the worker’s submitted notes and evidence, then resolve the incident or request rework.',
-        'No completed repairs are waiting for a check. Worker submissions will appear here.',
+        'Review submitted repairs and revisit resolved incidents.',
+        'No submitted repairs or resolved incidents are available.',
       ),
       _ => (
         'Search all reports you can access, including closed, withdrawn and archived cases.',
@@ -429,33 +480,48 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
     );
     final scope = page == CorrectiveAdminPage.incidents
         ? DropdownButtonFormField<String>(
+            key: ValueKey(_scope),
             initialValue: _scope,
             isExpanded: true,
             decoration: const InputDecoration(labelText: 'Show incidents'),
-            items: const [
-              DropdownMenuItem(value: 'all', child: Text('All statuses')),
-              DropdownMenuItem(
+            menuMaxHeight: 420,
+            items: [
+              const DropdownMenuItem(value: 'all', child: Text('All statuses')),
+              const DropdownMenuItem(
                 value: 'active',
                 child: Text('Active incidents'),
               ),
-              DropdownMenuItem(value: 'field', child: Text('Field work')),
-              DropdownMenuItem(value: 'overdue', child: Text('Overdue')),
-              DropdownMenuItem(value: 'closed', child: Text('Closed')),
-              DropdownMenuItem(value: 'withdrawn', child: Text('Withdrawn')),
-              DropdownMenuItem(value: 'archive', child: Text('Archive')),
+              const DropdownMenuItem(
+                value: 'review',
+                child: Text('Needs a review decision'),
+              ),
+              for (final status in correctiveStatuses.entries)
+                if (status.key != 'merged')
+                  DropdownMenuItem(
+                    value: 'status:${status.key}',
+                    child: Text(status.value),
+                  ),
+              const DropdownMenuItem(value: 'field', child: Text('Field work')),
+              const DropdownMenuItem(value: 'overdue', child: Text('Overdue')),
+              const DropdownMenuItem(value: 'closed', child: Text('Closed')),
+              const DropdownMenuItem(
+                value: 'withdrawn',
+                child: Text('Withdrawn'),
+              ),
+              const DropdownMenuItem(value: 'archive', child: Text('Archive')),
             ],
             onChanged: (value) => setState(() => _scope = value ?? 'all'),
           )
         : null;
-    final filters = FilledButton.icon(
+    final filters = FilledButton.tonalIcon(
       onPressed: () => setState(() => _filtersOpen = !_filtersOpen),
       icon: Icon(_filtersOpen ? Icons.expand_less : Icons.filter_list),
       label: Text(filterCount == 0 ? 'Filters' : 'Filters ($filterCount)'),
     );
     return LayoutBuilder(
       builder: (context, size) => ListView(
-        key: ValueKey(page),
-        padding: EdgeInsets.all(size.maxWidth >= 820 ? 28 : 16),
+        key: PageStorageKey(('corrective-queue', page)),
+        padding: modernAdminPagePadding(context),
         children: [
           AdminHeading(
             page.label,
@@ -491,7 +557,7 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
             correctiveGap(),
           ],
           CorrectivePanel(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(18),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -545,7 +611,17 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
                 for (final incident in visible)
                   [
                     if (page == CorrectiveAdminPage.assigned)
-                      Text(incident.worker!),
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(incident.worker!),
+                          if (incident.helperNames.isNotEmpty)
+                            Text(incident.helperNames.join(', ')),
+                          if (incident.assistanceRequestedAt != null)
+                            const Text('Assistance requested'),
+                        ],
+                      ),
                     SizedBox(
                       width: 220,
                       child: Column(
@@ -672,9 +748,10 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
     final content = _content();
     final navigate = widget.onNavigate;
     if (navigate == null || _reportOpen) return content;
+    if (MediaQuery.sizeOf(context).width >= 1000) return content;
     const pages = [
-      (CorrectiveAdminPage.incidents, 'Incidents'),
-      (CorrectiveAdminPage.intake, 'Review'),
+      (CorrectiveAdminPage.incidents, 'Review'),
+      (CorrectiveAdminPage.assigned, 'Staff'),
       (CorrectiveAdminPage.dispatch, 'Assign'),
       (CorrectiveAdminPage.evidence, 'Verify'),
       (CorrectiveAdminPage.analytics, 'Analytics'),
@@ -719,19 +796,14 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
           key: ValueKey(id),
           repository: widget.repository,
           id: id,
+          openEvidence: widget.page == CorrectiveAdminPage.evidence,
           onChange: _refresh,
           onBack: () => setState(() => _selected = null),
           onEdit: _report,
         );
       }
       if (widget.page == CorrectiveAdminPage.settings) {
-        return CorrectiveCategoriesScreen(
-          widget.repository,
-          onConfigureSite: () => showDialog<void>(
-            context: context,
-            builder: (_) => _SiteDialog(widget.repository),
-          ),
-        );
+        return CorrectiveFacilityQrScreen(widget.repository);
       }
       if (snapshot.hasError) {
         return Padding(
@@ -799,12 +871,14 @@ class _AdminIncident extends StatefulWidget {
     required this.onChange,
     required this.onBack,
     required this.onEdit,
+    required this.openEvidence,
   });
   final CorrectiveRepository repository;
   final String id;
   final VoidCallback onChange;
   final VoidCallback onBack;
   final ValueChanged<CorrectiveIncident> onEdit;
+  final bool openEvidence;
 
   @override
   State<_AdminIncident> createState() => _AdminIncidentState();
@@ -877,8 +951,9 @@ class _AdminIncidentState extends State<_AdminIncident> {
       context: context,
       builder: (dialog) => AlertDialog(
         title: const Text('Reporter location'),
+        scrollable: true,
         content: SizedBox(
-          width: 500,
+          width: 580,
           child: FutureBuilder(
             future: request,
             builder: (context, snapshot) {
@@ -914,6 +989,24 @@ class _AdminIncidentState extends State<_AdminIncident> {
                     label: 'Reporter’s shared location',
                     aspectRatio: 1.6,
                     position: point,
+                    panMargin: 280,
+                    fitPosition: CampusProjection.covers(
+                      point.latitude,
+                      point.longitude,
+                    ),
+                  ),
+                  if (!CampusProjection.covers(point.latitude, point.longitude))
+                    const Text('The shared pin is outside the campus map.'),
+                  TextButton.icon(
+                    icon: const Icon(Icons.open_in_new),
+                    label: const Text('Open pin in Google Maps'),
+                    onPressed: () => launchUrl(
+                      Uri.https('www.google.com', '/maps/search/', {
+                        'api': '1',
+                        'query': '${point.latitude},${point.longitude}',
+                      }),
+                      mode: LaunchMode.externalApplication,
+                    ),
                   ),
                 ],
               );
@@ -1078,7 +1171,7 @@ class _AdminIncidentState extends State<_AdminIncident> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const CorrectiveHeading('Report review'),
+          const CorrectiveHeading('Review decision'),
           correctiveGap(8),
           Text(
             'Suggested category · ${triage['category'] ?? incident.category}',
@@ -1117,21 +1210,6 @@ class _AdminIncidentState extends State<_AdminIncident> {
                       },
                 icon: const Icon(Icons.fact_check_outlined),
                 label: const Text('Review and approve'),
-              ),
-              OutlinedButton(
-                onPressed: disabled
-                    ? null
-                    : () => _withNote(
-                        'request_information',
-                        'Request more information',
-                      ),
-                child: const Text('Request information'),
-              ),
-              OutlinedButton(
-                onPressed: disabled
-                    ? null
-                    : () => _withNote('inspect', 'Request physical inspection'),
-                child: const Text('Request inspection'),
               ),
               TextButton(
                 onPressed: disabled
@@ -1221,10 +1299,13 @@ class _AdminIncidentState extends State<_AdminIncident> {
         children: [
           const CorrectiveHeading('Assign approved work'),
           TextButton.icon(
-            onPressed: () => showDialog<void>(
-              context: context,
-              builder: (_) => _SiteDialog(widget.repository),
-            ),
+            onPressed: disabled
+                ? null
+                : () => configureFacilityQr(
+                    context,
+                    widget.repository,
+                    onSaved: _refresh,
+                  ),
             icon: const Icon(Icons.qr_code),
             label: const Text('Set up facility check-in'),
           ),
@@ -1255,7 +1336,7 @@ class _AdminIncidentState extends State<_AdminIncident> {
             ),
           if (workers.isEmpty)
             const CorrectiveMessage(
-              'No eligible worker is available for the next hour. Check skills, on-duty shifts and conflicting work.',
+              'No worker meets the assignment requirements right now. Check clock-in, required role and skill, approved leave, and overlapping work.',
               icon: Icons.person_search_outlined,
             ),
           for (final (index, worker) in workers.indexed)
@@ -1298,12 +1379,6 @@ class _AdminIncidentState extends State<_AdminIncident> {
               OutlinedButton(
                 onPressed: disabled ? null : () => _escalate(incident),
                 child: const Text('Escalate'),
-              ),
-              OutlinedButton(
-                onPressed: disabled
-                    ? null
-                    : () => _withNote('external', 'Record external assistance'),
-                child: const Text('External assistance'),
               ),
               TextButton(
                 onPressed: disabled
@@ -1355,6 +1430,122 @@ class _AdminIncidentState extends State<_AdminIncident> {
     );
   }
 
+  Widget _assistance(
+    CorrectiveIncident incident,
+    CorrectiveDetail detail,
+    CorrectiveRow options,
+    bool disabled,
+  ) {
+    final request = incident.assistanceRequestedAt;
+    final candidates = correctiveRows(options['candidates'])
+        .where(
+          (worker) =>
+              worker['worker_id'] != incident.workerId &&
+              !incident.helperIds.contains(worker['worker_id']),
+        )
+        .toList();
+    final capacity = (5 - incident.helperIds.length).clamp(
+      0,
+      candidates.length,
+    );
+    return CorrectivePanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const CorrectiveHeading('Assigned staff'),
+          correctiveGap(6),
+          Text('Lead worker: ${incident.worker}'),
+          if (incident.status == 'escalated') ...[
+            correctiveGap(),
+            const CorrectiveHeading('Escalation review'),
+            for (final event
+                in detail.events
+                    .where((event) => event['event'] == 'Escalated')
+                    .take(1))
+              if (event['note'] case final String note) Text(note),
+            correctiveGap(),
+            CorrectiveEvidenceGallery(
+              repository: widget.repository,
+              paths: [
+                for (final photo in detail.photos)
+                  if (photo['attempt'] == incident.attempt)
+                    photo['path'] as String,
+              ],
+            ),
+            correctiveGap(),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                FilledButton(
+                  onPressed: disabled
+                      ? null
+                      : () => _withNote(
+                          'review_escalation_resume',
+                          'Resume repair',
+                        ),
+                  child: const Text('Resume with current worker'),
+                ),
+                OutlinedButton(
+                  onPressed: disabled
+                      ? null
+                      : () => _withNote(
+                          'review_escalation_reassign',
+                          'Return to dispatch',
+                        ),
+                  child: const Text('Return to dispatch'),
+                ),
+              ],
+            ),
+          ],
+          if (incident.helperNames.isNotEmpty)
+            Text('Helpers: ${incident.helperNames.join(', ')}'),
+          if (request != null) ...[
+            correctiveGap(),
+            const Text('The lead worker requested assistance.'),
+            for (final event
+                in detail.events
+                    .where(
+                      (event) =>
+                          event['event'] == 'Worker requested assistance',
+                    )
+                    .take(1))
+              if (event['note'] case final String note) Text(note),
+            correctiveGap(),
+            TextButton(
+              onPressed: disabled
+                  ? null
+                  : () => _withNote('decline_assistance', 'Decline assistance'),
+              child: const Text('Decline assistance'),
+            ),
+            if (capacity == 0)
+              const Text('No available helpers match this incident.')
+            else
+              FilledButton.icon(
+                icon: const Icon(Icons.group_add_outlined),
+                label: const Text('Choose helpers'),
+                onPressed: disabled
+                    ? null
+                    : () async {
+                        final selected = await showDialog<List<String>>(
+                          context: context,
+                          builder: (_) =>
+                              _ChooseCorrectiveHelpers(candidates, capacity),
+                        );
+                        if (mounted && selected != null) {
+                          await _act('assign_helpers', {
+                            'worker_ids': selected,
+                            'requested_at': request,
+                          });
+                        }
+                      },
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Center(
     child: ConstrainedBox(
@@ -1368,13 +1559,13 @@ class _AdminIncidentState extends State<_AdminIncident> {
           final incident = detail?.incident;
           final panel =
               _panel ??
-              (incident?.status == 'submitted'
+              (widget.openEvidence || incident?.status == 'submitted'
                   ? _IncidentPanel.evidence
                   : _IncidentPanel.report);
           final disabled =
               _busy || snapshot.connectionState != ConnectionState.done;
           return ListView(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+            padding: modernAdminPagePadding(context),
             children: [
               Align(
                 alignment: Alignment.centerLeft,
@@ -1438,15 +1629,46 @@ class _AdminIncidentState extends State<_AdminIncident> {
                     widget.repository,
                     showHeading: false,
                   ),
-                  OutlinedButton.icon(
-                    icon: const Icon(Icons.map_outlined),
-                    label: const Text('View reporter location'),
-                    onPressed: () => _reporterMap(incident),
+                  correctiveGap(),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 8,
+                    children: [
+                      CorrectiveStage(incident),
+                      if (options != null)
+                        Chip(
+                          avatar: Icon(
+                            options['gps_tracked'] == true
+                                ? Icons.location_on_outlined
+                                : Icons.location_off_outlined,
+                            size: 18,
+                          ),
+                          label: Text(
+                            options['gps_tracked'] == true
+                                ? 'GPS Tracked'
+                                : 'No GPS detected',
+                          ),
+                        ),
+                    ],
                   ),
-                  TextButton.icon(
-                    icon: const Icon(Icons.link),
-                    label: const Text('View linked reports'),
-                    onPressed: () => _linkedReports(incident),
+                  correctiveGap(8),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.map_outlined),
+                        label: const Text('View reporter location'),
+                        onPressed: options?['gps_tracked'] == true
+                            ? () => _reporterMap(incident)
+                            : null,
+                      ),
+                      TextButton.icon(
+                        icon: const Icon(Icons.link),
+                        label: const Text('View linked reports'),
+                        onPressed: () => _linkedReports(incident),
+                      ),
+                    ],
                   ),
                   correctiveGap(),
                   if (incident.canEditReport(widget.repository.actorId))
@@ -1465,7 +1687,7 @@ class _AdminIncidentState extends State<_AdminIncident> {
                         'resolved',
                         'rejected',
                         'dismissed',
-                      }.contains(incident.status))
+                      }.contains(incident.status)) ...[
                     Align(
                       alignment: Alignment.centerLeft,
                       child: OutlinedButton.icon(
@@ -1487,6 +1709,8 @@ class _AdminIncidentState extends State<_AdminIncident> {
                         ),
                       ),
                     ),
+                    correctiveGap(),
+                  ],
                   if (options != null && incident.priorReportPhotos.isNotEmpty)
                     CorrectiveAttachmentHistory(incident, widget.repository),
                   if (options != null &&
@@ -1496,15 +1720,14 @@ class _AdminIncidentState extends State<_AdminIncident> {
                         'inspection',
                       }.contains(incident.status))
                     _review(incident, options, disabled),
+                  if (options != null && incident.workerId != null)
+                    _assistance(incident, detail, options, disabled),
                   if (options != null &&
+                      incident.workerId == null &&
                       const {
                         'approved',
                         'escalated',
-                        'assigned',
-                        'acknowledged',
-                        'checked_in',
                         'external',
-                        'rework',
                       }.contains(incident.status))
                     _dispatch(incident, options, disabled),
                 ],
@@ -1842,6 +2065,78 @@ class _NoteDialogState extends State<_NoteDialog> {
   );
 }
 
+class _ChooseCorrectiveHelpers extends StatefulWidget {
+  const _ChooseCorrectiveHelpers(this.candidates, this.capacity);
+
+  final List<CorrectiveRow> candidates;
+  final int capacity;
+
+  @override
+  State<_ChooseCorrectiveHelpers> createState() =>
+      _ChooseCorrectiveHelpersState();
+}
+
+class _ChooseCorrectiveHelpersState extends State<_ChooseCorrectiveHelpers> {
+  int _count = 1;
+  final _selected = <String>{};
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Assign helpers'),
+    scrollable: true,
+    content: SizedBox(
+      width: 400,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          DropdownButtonFormField<int>(
+            initialValue: _count,
+            decoration: const InputDecoration(labelText: 'Number of helpers'),
+            items: [
+              for (var count = 1; count <= widget.capacity; count++)
+                DropdownMenuItem(value: count, child: Text('$count')),
+            ],
+            onChanged: (count) => setState(() {
+              _count = count ?? 1;
+              _selected.clear();
+            }),
+          ),
+          for (final worker in widget.candidates)
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(worker['worker_name'] as String),
+              value: _selected.contains(worker['worker_id']),
+              onChanged:
+                  !_selected.contains(worker['worker_id']) &&
+                      _selected.length >= _count
+                  ? null
+                  : (checked) => setState(() {
+                      final id = worker['worker_id'] as String;
+                      if (checked == true) {
+                        _selected.add(id);
+                      } else {
+                        _selected.remove(id);
+                      }
+                    }),
+            ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: _selected.length == _count
+            ? () => Navigator.pop(context, _selected.toList())
+            : null,
+        child: const Text('Assign helpers'),
+      ),
+    ],
+  );
+}
+
 class _RequirementsDialog extends StatefulWidget {
   const _RequirementsDialog(this.repository, this.incident);
   final CorrectiveRepository repository;
@@ -1853,7 +2148,9 @@ class _RequirementsDialog extends StatefulWidget {
 
 class _RequirementsDialogState extends State<_RequirementsDialog> {
   late final Future<CorrectiveRow> _catalog = widget.repository.catalog();
-  late String _role = widget.incident.data['required_role'] as String? ?? '';
+  late String _role = (widget.incident.data['required_role'] as String? ?? '')
+      .trim()
+      .toLowerCase();
   late String _skill =
       widget.incident.data['required_skill_id'] as String? ?? '';
   late String _urgency = widget.incident.urgency;
@@ -1947,338 +2244,4 @@ class _RequirementsDialogState extends State<_RequirementsDialog> {
       ),
     ],
   );
-}
-
-class _SiteDialog extends StatefulWidget {
-  const _SiteDialog(this.repository);
-  final CorrectiveRepository repository;
-
-  @override
-  State<_SiteDialog> createState() => _SiteDialogState();
-}
-
-typedef _CheckInFacility = ({String id, String label, String searchText});
-
-class _SiteDialogState extends State<_SiteDialog> {
-  late final Future<List<_CheckInFacility>> _facilities = widget.repository
-      .catalog()
-      .then(
-        (catalog) => [
-          for (final row in correctiveRows(catalog['facilities']))
-            if (row['can_manage'] == true && row['type'] != 'asset')
-              (
-                id: row['id'] as String,
-                label: row['label'] as String,
-                searchText: (row['label'] as String).toLowerCase(),
-              ),
-        ],
-      );
-  final _form = GlobalKey<FormState>();
-  final _mapPin = TextEditingController();
-  final _radius = TextEditingController(text: '60');
-  _CheckInFacility? _facility;
-  String? _error, _qr, _locationSource;
-  ({double latitude, double longitude})? _point;
-  bool _busy = false;
-  bool _rotate = false;
-
-  @override
-  void dispose() {
-    _mapPin.dispose();
-    _radius.dispose();
-    super.dispose();
-  }
-
-  Future<void> _select(_CheckInFacility facility) async {
-    if (_busy || _facility?.id == facility.id) return;
-    FocusScope.of(context).unfocus();
-    setState(() {
-      _facility = facility;
-      _busy = true;
-      _error = null;
-      _qr = null;
-      _rotate = false;
-      _mapPin.clear();
-      _point = null;
-      _locationSource = null;
-      _radius.text = '60';
-    });
-    try {
-      final site = await widget.repository.site(facility.id);
-      if (mounted && site != null) _setSite(site);
-    } on Exception catch (error) {
-      if (mounted) setState(() => _error = correctiveError(error));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  void _setSite(CorrectiveRow site) => setState(() {
-    _point = (
-      latitude: (site['latitude'] as num).toDouble(),
-      longitude: (site['longitude'] as num).toDouble(),
-    );
-    _mapPin.clear();
-    _locationSource = 'Saved check-in location';
-    _radius.text = '${site['radius_m']}';
-    _qr = 'uni360:${site['qr_token']}';
-    _rotate = false;
-  });
-
-  Future<void> _useCurrentLocation() async {
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      final position = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 15),
-        ),
-      );
-      if (!mounted) return;
-      if (position.isMocked || position.accuracy > 100) {
-        throw const FormatException(
-          'This location reading is too imprecise. Try outdoors or use a map pin.',
-        );
-      }
-      setState(() {
-        _point = (latitude: position.latitude, longitude: position.longitude);
-        _mapPin.clear();
-        _locationSource =
-            'Current location captured (accuracy ±${position.accuracy.round()} m)';
-      });
-    } on FormatException catch (error) {
-      if (mounted) setState(() => _error = error.message);
-    } on Exception {
-      if (mounted) {
-        setState(
-          () => _error = 'Location is unavailable. Allow location access in your browser, or use a map pin.',
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _openMap(String facilityName) async {
-    final url = Uri.https('www.google.com', '/maps/search/', {
-      'api': '1',
-      'query': 'TAR UMT $facilityName',
-    });
-    if (!await launchUrl(url, mode: LaunchMode.externalApplication) &&
-        mounted) {
-      setState(
-        () => _error = 'Open Google Maps and find the selected facility.',
-      );
-    }
-  }
-
-  Future<void> _save() async {
-    if (_facility == null || !(_form.currentState?.validate() ?? false)) return;
-    final input = _mapPin.text.trim();
-    final point = input.isEmpty ? _point : _parseMapPin(input);
-    if (point == null) {
-      setState(
-        () => _error =
-            'Use your current location or paste a map pin to continue.',
-      );
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      final site = await widget.repository.saveSite(_facility!.id, {
-        'latitude': point.latitude,
-        'longitude': point.longitude,
-        'radius_m': int.parse(_radius.text),
-        'rotate': _rotate,
-      });
-      if (mounted) _setSite(site);
-    } on Exception catch (error) {
-      if (mounted) setState(() => _error = correctiveError(error));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Widget _radiusField() => TextFormField(
-    controller: _radius,
-    enabled: !_busy,
-    keyboardType: TextInputType.number,
-    decoration: const InputDecoration(
-      labelText: 'Allowed check-in distance (metres)',
-      helperText: 'How far a worker can be from the pin. Start with 60 m.',
-    ),
-    validator: (value) {
-      final parsed = int.tryParse(value ?? '');
-      return parsed != null && parsed >= 15 && parsed <= 500
-          ? null
-          : 'Enter a distance from 15 to 500 metres.';
-    },
-  );
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Facility check-in settings'),
-    content: SizedBox(
-      width: 490,
-      child: FutureBuilder(
-        future: _facilities,
-        builder: (context, snapshot) {
-          if (snapshot.hasError) return Text(correctiveError(snapshot.error!));
-          if (!snapshot.hasData) return const LinearProgressIndicator();
-          final sites = snapshot.data!;
-          if (sites.isEmpty) {
-            return const Text(
-              'No active facilities are available for check-in.',
-            );
-          }
-          return SingleChildScrollView(
-            child: Form(
-              key: _form,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Autocomplete<_CheckInFacility>(
-                    displayStringForOption: (facility) => facility.label,
-                    optionsMaxHeight: 240,
-                    optionsViewOpenDirection:
-                        OptionsViewOpenDirection.mostSpace,
-                    optionsBuilder: (input) {
-                      final query = input.text.trim().toLowerCase();
-                      if (query.isEmpty) return const [];
-                      final terms = query.split(RegExp(r'[\s/]+'));
-                      return sites
-                          .where(
-                            (site) => terms.every(site.searchText.contains),
-                          )
-                          .take(20)
-                          .toList();
-                    },
-                    fieldViewBuilder: (context, controller, focus, submit) =>
-                        TextField(
-                          controller: controller,
-                          focusNode: focus,
-                          enabled: !_busy,
-                          onSubmitted: (_) => submit(),
-                          decoration: const InputDecoration(
-                            labelText: 'Search for a facility',
-                            prefixIcon: Icon(Icons.search),
-                            helperText: 'Type a building, floor, or room name.',
-                          ),
-                        ),
-                    onSelected: _select,
-                  ),
-                  if (_facility case final facility?) ...[
-                    correctiveGap(),
-                    Text('Selected facility: ${facility.label}'),
-                    correctiveGap(8),
-                    const Text(
-                      'Set the check-in point from the facility or drop a pin on the map.',
-                    ),
-                    correctiveGap(8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        OutlinedButton.icon(
-                          onPressed: _busy ? null : _useCurrentLocation,
-                          icon: const Icon(Icons.my_location),
-                          label: const Text('Use current location'),
-                        ),
-                        TextButton.icon(
-                          onPressed: _busy
-                              ? null
-                              : () => _openMap(facility.label),
-                          icon: const Icon(Icons.open_in_new),
-                          label: const Text('Open Google Maps'),
-                        ),
-                      ],
-                    ),
-                    if (_locationSource case final source?) ...[
-                      correctiveGap(8),
-                      Text(source),
-                    ],
-                    correctiveGap(),
-                    TextFormField(
-                      controller: _mapPin,
-                      enabled: !_busy,
-                      decoration: const InputDecoration(
-                        labelText: 'Paste a map pin',
-                        helperText: 'In Google Maps, right-click the check-in spot, click the coordinate pair to copy it, then paste here.',
-                        helperMaxLines: 3,
-                      ),
-                      validator: (value) {
-                        final pin = value?.trim() ?? '';
-                        return pin.isEmpty || _parseMapPin(pin) != null
-                            ? null
-                            : 'Paste the coordinate pair copied from the map.';
-                      },
-                    ),
-                    correctiveGap(),
-                    _radiusField(),
-                  ],
-                  if (_busy) const LinearProgressIndicator(),
-                  if (_error case final error?) ...[
-                    correctiveGap(),
-                    Text(
-                      error,
-                      style: const TextStyle(color: correctiveAccent),
-                    ),
-                  ],
-                  if (_qr case final qr?) ...[
-                    correctiveGap(),
-                    Center(
-                      child: CustomPaint(
-                        size: const Size.square(192),
-                        painter: FacilityQrPainter(qr),
-                      ),
-                    ),
-                    const Text(
-                      'Display this QR code at the selected facility.',
-                    ),
-                    CheckboxListTile(
-                      value: _rotate,
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Replace QR code when saving'),
-                      subtitle: const Text(
-                        'Print or display the new code after replacing the previous one.',
-                      ),
-                      onChanged: _busy
-                          ? null
-                          : (value) => setState(() => _rotate = value!),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Close'),
-      ),
-      FilledButton(
-        onPressed: _busy || _facility == null ? null : _save,
-        child: const Text('Save site'),
-      ),
-    ],
-  );
-}
-
-({double latitude, double longitude})? _parseMapPin(String text) {
-  final match = RegExp(r'^([+-]?\d+(?:\.\d+)?),\s*([+-]?\d+(?:\.\d+)?)$')
-      .firstMatch(text);
-  if (match == null) return null;
-  final latitude = double.parse(match[1]!);
-  final longitude = double.parse(match[2]!);
-  if (latitude.abs() > 90 || longitude.abs() > 180) return null;
-  return (latitude: latitude, longitude: longitude);
 }

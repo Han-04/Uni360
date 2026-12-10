@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/utils/formatters.dart';
+
 import 'admin_data.dart';
 import 'admin_location_picker.dart';
 import 'admin_widgets.dart';
@@ -116,10 +118,7 @@ class _AdminEventScheduleState extends State<AdminEventSchedule> {
     String formatClock(Object? value) {
       final parts = value.toString().split(':');
       if (parts.length < 2) return value.toString();
-      return TimeOfDay(
-        hour: int.parse(parts[0]),
-        minute: int.parse(parts[1]),
-      ).format(context);
+      return clockLabel(int.parse(parts[0]), int.parse(parts[1]));
     }
 
     return await showDialog<bool>(
@@ -742,7 +741,7 @@ class _AdminEventScheduleState extends State<AdminEventSchedule> {
                                           ),
                                           const SizedBox(width: 6),
                                           Text(
-                                            time.format(context),
+                                            clockLabel(time.hour, time.minute),
                                             style: const TextStyle(
                                               fontSize: 13,
                                               fontWeight: FontWeight.w700,

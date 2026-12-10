@@ -103,7 +103,11 @@ class TestWorkActions implements AssignedWorkActions {
   Future<List<FacilityCheck>> facilityChecks(String orderId) async => qrChecks;
 
   @override
-  Future<List<FacilityCheck>> scanFacility(String orderId, String code) async {
+  Future<List<FacilityCheck>> scanFacility(
+    String orderId,
+    String code,
+    CampusPosition position,
+  ) async {
     expect(orderId, initial.id);
     scannedCode = code;
     qrChecks = [
@@ -509,7 +513,7 @@ void main() {
     expect(map, findsNothing);
     expect(find.widgetWithText(NeomorphicPrimaryButton, 'OK'), findsOneWidget);
     expect(find.text('Date · 17 Nov 2026'), findsOneWidget);
-    expect(find.text('Time · 8:00 AM Malaysia time'), findsOneWidget);
+    expect(find.text('Time · 8:00 AM'), findsOneWidget);
     await tester.ensureVisible(find.text('OK'));
     await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
@@ -829,7 +833,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Date · 17 Nov 2026'), findsOneWidget);
-    expect(find.text('Time · 4:45 PM Malaysia time'), findsOneWidget);
+    expect(find.text('Time · 4:45 PM'), findsOneWidget);
     expect(map, findsNothing);
     expect(find.widgetWithText(NeomorphicPrimaryButton, 'OK'), findsOneWidget);
     await tester.ensureVisible(find.text('OK'));

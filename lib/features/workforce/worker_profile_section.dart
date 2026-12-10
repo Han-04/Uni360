@@ -13,6 +13,7 @@ class WorkerProfileSection extends StatefulWidget {
     required this.details,
     required this.palette,
     this.darkAppearance,
+    this.showCredentials = true,
   });
 
   final String workerId;
@@ -20,6 +21,7 @@ class WorkerProfileSection extends StatefulWidget {
   final Widget Function(String jobRole) details;
   final NeomorphicPalette palette;
   final ValueNotifier<bool>? darkAppearance;
+  final bool showCredentials;
 
   @override
   State<WorkerProfileSection> createState() => _WorkerProfileSectionState();
@@ -57,6 +59,7 @@ class _WorkerProfileSectionState extends State<WorkerProfileSection> {
           : snapshot.hasError
           ? 'Unavailable'
           : profile?.jobRole ?? 'Not assigned';
+      if (!widget.showCredentials) return widget.details(jobRole);
       final palette = widget.palette;
       final dark = palette.dark;
       final innerBg = dark
@@ -516,9 +519,7 @@ class _CredentialList extends StatelessWidget {
                             vertical: 3.5,
                           ),
                           decoration: BoxDecoration(
-                            color: emerald.withValues(
-                              alpha: dark ? 0.2 : 0.12,
-                            ),
+                            color: emerald.withValues(alpha: dark ? 0.2 : 0.12),
                             borderRadius: BorderRadius.circular(999),
                           ),
                           child: Row(
@@ -803,9 +804,7 @@ class _CertificationCard extends StatelessWidget {
                           width: 42,
                           height: 42,
                           decoration: BoxDecoration(
-                            color: emerald.withValues(
-                              alpha: dark ? 0.2 : 0.13,
-                            ),
+                            color: emerald.withValues(alpha: dark ? 0.2 : 0.13),
                             borderRadius: BorderRadius.circular(13),
                             border: Border.all(
                               color: emerald.withValues(
@@ -886,9 +885,8 @@ class _CertificationCard extends StatelessWidget {
                                       : const Color(0xFFFEF2F2),
                                   borderRadius: BorderRadius.circular(14),
                                   border: Border.all(
-                                    color: const Color(
-                                      0xFFEF4444,
-                                    ).withValues(alpha: 0.35),
+                                    color: const Color(0xFFEF4444)
+                                        .withValues(alpha: 0.35),
                                   ),
                                 ),
                                 child: Row(
@@ -1023,8 +1021,7 @@ class _CertificationCard extends StatelessWidget {
                               documentReadyCard(
                                 icon: Icons.picture_as_pdf_rounded,
                                 heading: 'PDF certificate ready',
-                                subtitle:
-                                    'Tap below to open the full PDF document in your browser or viewer.',
+                                subtitle: 'Tap below to open the full PDF document in your browser or viewer.',
                               )
                             else
                               Container(
@@ -1046,30 +1043,27 @@ class _CertificationCard extends StatelessWidget {
                                         child: Image.network(
                                           link,
                                           fit: BoxFit.contain,
-                                          loadingBuilder: (
-                                            context,
-                                            child,
-                                            progress,
-                                          ) {
-                                            if (progress == null) return child;
-                                            return SizedBox(
-                                              height: 180,
-                                              child: Center(
-                                                child:
-                                                    CircularProgressIndicator(
-                                                      color: palette.link,
-                                                    ),
-                                              ),
-                                            );
-                                          },
+                                          loadingBuilder:
+                                              (context, child, progress) {
+                                                if (progress == null) {
+                                                  return child;
+                                                }
+                                                return SizedBox(
+                                                  height: 180,
+                                                  child: Center(
+                                                    child:
+                                                        CircularProgressIndicator(
+                                                          color: palette.link,
+                                                        ),
+                                                  ),
+                                                );
+                                              },
                                           errorBuilder: (_, _, _) =>
                                               documentReadyCard(
                                                 icon:
                                                     Icons.description_outlined,
-                                                heading:
-                                                    'Certificate document ready',
-                                                subtitle:
-                                                    'Tap below to open the uploaded certificate file.',
+                                                heading: 'Certificate document ready',
+                                                subtitle: 'Tap below to open the uploaded certificate file.',
                                               ),
                                         ),
                                       ),
@@ -1125,7 +1119,9 @@ class _CertificationCard extends StatelessWidget {
                     // Frosted close pill
                     Material(
                       color: innerBg,
-                      shape: StadiumBorder(side: BorderSide(color: innerBorder)),
+                      shape: StadiumBorder(
+                        side: BorderSide(color: innerBorder),
+                      ),
                       child: InkWell(
                         customBorder: const StadiumBorder(),
                         onTap: () => Navigator.pop(dialogContext),

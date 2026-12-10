@@ -38,7 +38,8 @@ class AccountProfileScreen extends StatelessWidget {
     builder: (context, _) {
       final profile = controller.account;
       if (profile == null) return const SizedBox.shrink();
-      if (profile.role == AccountRole.worker) {
+      if (profile.role == AccountRole.worker ||
+          profile.role == AccountRole.reporter) {
         if (darkAppearance != null) {
           final palette = NeomorphicPalette(
             Theme.of(context).brightness == Brightness.dark,
@@ -510,7 +511,9 @@ class AccountProfileScreen extends StatelessWidget {
                     title,
                     style: TextStyle(
                       color: destructive
-                          ? (dark ? const Color(0xFFFCA5A5) : const Color(0xFFDC2626))
+                          ? (dark
+                                ? const Color(0xFFFCA5A5)
+                                : const Color(0xFFDC2626))
                           : palette.ink,
                       fontSize: 14.5,
                       fontWeight: FontWeight.w700,
@@ -519,10 +522,7 @@ class AccountProfileScreen extends StatelessWidget {
                   const SizedBox(height: 2),
                   Text(
                     subtitle,
-                    style: TextStyle(
-                      color: palette.muted,
-                      fontSize: 12,
-                    ),
+                    style: TextStyle(color: palette.muted, fontSize: 12),
                   ),
                 ],
               ),
@@ -657,6 +657,7 @@ class AccountProfileScreen extends StatelessWidget {
           // Personal Details & Credentials
           WorkerProfileSection(
             workerId: profile.id,
+            showCredentials: profile.role == AccountRole.worker,
             load: loadWorkerProfile,
             palette: palette,
             darkAppearance: darkAppearance,
@@ -678,7 +679,9 @@ class AccountProfileScreen extends StatelessWidget {
                   const SizedBox(height: 12),
                   detailTile(
                     icon: Icons.badge_outlined,
-                    label: 'Employee ID',
+                    label: profile.role == AccountRole.reporter
+                        ? 'Campus ID'
+                        : 'Employee ID',
                     value: profile.employeeId,
                   ),
                   const SizedBox(height: 8),
@@ -688,11 +691,18 @@ class AccountProfileScreen extends StatelessWidget {
                     value: profile.phone.isEmpty ? 'Not added' : profile.phone,
                   ),
                   const SizedBox(height: 8),
-                  detailTile(
-                    icon: Icons.work_outline_rounded,
-                    label: 'Job role',
-                    value: jobRole,
-                  ),
+                  if (profile.role == AccountRole.worker)
+                    detailTile(
+                      icon: Icons.work_outline_rounded,
+                      label: 'Job role',
+                      value: jobRole,
+                    ),
+                  if (profile.role == AccountRole.reporter)
+                    detailTile(
+                      icon: Icons.mail_outline,
+                      label: 'Email',
+                      value: profile.email,
+                    ),
                   const SizedBox(height: 12),
                   SizedBox(
                     height: 44,
@@ -1029,9 +1039,7 @@ class _EditProfileState extends State<_EditProfile> {
     final ink = palette?.ink ?? const Color(0xFF0F172A);
     final muted = palette?.muted ?? const Color(0xFF64748B);
     final accent = dark ? const Color(0xFF60A5FA) : const Color(0xFF2563EB);
-    final accentSoft = dark
-        ? const Color(0x333B82F6)
-        : const Color(0xFFEFF6FF);
+    final accentSoft = dark ? const Color(0x333B82F6) : const Color(0xFFEFF6FF);
 
     Widget surfaceCard({
       required EdgeInsets padding,
@@ -1334,9 +1342,8 @@ class _EditProfileState extends State<_EditProfile> {
                           validator: (value) {
                             final phone = value?.trim() ?? '';
                             return phone.isEmpty ||
-                                    RegExp(
-                                      r'^\+?[0-9 ()-]{8,20}$',
-                                    ).hasMatch(phone)
+                                    RegExp(r'^\+?[0-9 ()-]{8,20}$')
+                                        .hasMatch(phone)
                                 ? null
                                 : 'Enter a valid phone number.';
                           },
@@ -1609,9 +1616,7 @@ class _PasswordScreenState extends State<_PasswordScreen> {
     final ink = palette.ink;
     final muted = palette.muted;
     final accent = dark ? const Color(0xFF60A5FA) : const Color(0xFF2563EB);
-    final accentSoft = dark
-        ? const Color(0x2B3B82F6)
-        : const Color(0xFFEFF6FF);
+    final accentSoft = dark ? const Color(0x2B3B82F6) : const Color(0xFFEFF6FF);
     final accentBorder = dark
         ? const Color(0x4D60A5FA)
         : const Color(0xFFBFDBFE);

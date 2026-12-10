@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../corrective/corrective_facility_qr_screen.dart';
 import '../../corrective/corrective_room_qr.dart';
 import 'admin_data.dart';
 import 'admin_location_picker.dart' show ModernAdminPalette;
@@ -116,8 +117,7 @@ class _AdminFacilitiesState extends State<AdminFacilities> {
           trail: trail,
           open: (id) =>
               navigator.currentState!.push<void>(facilityRoute([...trail, id])),
-          openHistory: () =>
-              navigator.currentState!.push<void>(historyRoute()),
+          openHistory: () => navigator.currentState!.push<void>(historyRoute()),
         ),
       ),
     ),
@@ -273,28 +273,15 @@ class _FacilityPageState extends State<_FacilityPage> {
     }
   }
 
-  Future<void> _openWorkQr(
-    AdminRow facility,
-    Map<dynamic, AdminRow> byId,
-  ) async {
-    final id = facility['id'] as String;
-    try {
-      final code = await data.facilityWorkQr(id);
-      if (!mounted) return;
-      if (code == null) {
-        adminMessage(context, 'This facility has no work QR code.');
-        return;
-      }
-      showFacilityWorkQr(
+  Future<void> _openWorkQr(AdminRow facility, Map<dynamic, AdminRow> byId) =>
+      configureFacilityQr(
         context,
-        facilityId: id,
-        facilityPath: pathFor(facility, byId),
-        code: code,
+        data.facilityQrRepository,
+        facility: (
+          id: facility['id'] as String,
+          label: pathFor(facility, byId),
+        ),
       );
-    } catch (error) {
-      if (mounted) adminMessage(context, adminError(error));
-    }
-  }
 
   Widget _workQrButton(
     AdminRow facility,
@@ -318,7 +305,7 @@ class _FacilityPageState extends State<_FacilityPage> {
       color: ModernAdminPalette.indigo,
     ),
     label: const Text(
-      'Work QR',
+      'Set up / view QR',
       style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
     ),
   );
@@ -489,132 +476,134 @@ class _FacilityPageState extends State<_FacilityPage> {
     );
   }
 
-  Widget _breadcrumbs(AdminRow parent, Map<dynamic, AdminRow> byId) => Container(
-    margin: const EdgeInsets.only(bottom: 16),
-    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-    decoration: BoxDecoration(
-      color: ModernAdminPalette.surface,
-      borderRadius: BorderRadius.circular(12),
-      border: Border.all(color: ModernAdminPalette.border),
-    ),
-    child: Wrap(
-      spacing: 4,
-      runSpacing: 6,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        _BreadcrumbChip(
-          label: 'Facilities',
-          icon: Icons.apartment_rounded,
-          onTap: () => backTo('/'),
+  Widget _breadcrumbs(AdminRow parent, Map<dynamic, AdminRow> byId) =>
+      Container(
+        margin: const EdgeInsets.only(bottom: 16),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: ModernAdminPalette.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: ModernAdminPalette.border),
         ),
-        for (final id in trail.take(trail.length - 1))
-          if (byId[id] case final node?) ...[
+        child: Wrap(
+          spacing: 4,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            _BreadcrumbChip(
+              label: 'Facilities',
+              icon: Icons.apartment_rounded,
+              onTap: () => backTo('/'),
+            ),
+            for (final id in trail.take(trail.length - 1))
+              if (byId[id] case final node?) ...[
+                const Icon(
+                  Icons.chevron_right_rounded,
+                  size: 16,
+                  color: ModernAdminPalette.inkFaint,
+                ),
+                _BreadcrumbChip(
+                  label: (node['name'] ?? '').toString(),
+                  onTap: () => backTo(id),
+                ),
+              ],
             const Icon(
               Icons.chevron_right_rounded,
               size: 16,
               color: ModernAdminPalette.inkFaint,
             ),
-            _BreadcrumbChip(
-              label: (node['name'] ?? '').toString(),
-              onTap: () => backTo(id),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: ModernAdminPalette.indigoSoft,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                (parent['name'] ?? '').toString(),
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: ModernAdminPalette.indigoDark,
+                ),
+              ),
             ),
           ],
-        const Icon(
-          Icons.chevron_right_rounded,
-          size: 16,
-          color: ModernAdminPalette.inkFaint,
         ),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-          decoration: BoxDecoration(
-            color: ModernAdminPalette.indigoSoft,
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Text(
-            (parent['name'] ?? '').toString(),
-            style: const TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: ModernAdminPalette.indigoDark,
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
+      );
 
-  Widget _buildAssetDetailCard(
-    AdminRow asset,
-    Map<dynamic, AdminRow> byId,
-  ) => Container(
-    decoration: BoxDecoration(
-      color: ModernAdminPalette.surface,
-      borderRadius: BorderRadius.circular(18),
-      border: Border.all(color: ModernAdminPalette.border),
-      boxShadow: ModernAdminPalette.cardShadow,
-    ),
-    clipBehavior: Clip.antiAlias,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Container(
-          color: ModernAdminPalette.canvas,
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
-          child: const Row(
-            children: [
-              Expanded(child: _FacilityHeader('TYPE')),
-              SizedBox(width: 140, child: _FacilityHeader('STATUS')),
-              SizedBox(
-                width: 368,
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: _FacilityHeader('ACTIONS'),
-                ),
-              ),
-            ],
-          ),
+  Widget _buildAssetDetailCard(AdminRow asset, Map<dynamic, AdminRow> byId) =>
+      Container(
+        decoration: BoxDecoration(
+          color: ModernAdminPalette.surface,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: ModernAdminPalette.border),
+          boxShadow: ModernAdminPalette.cardShadow,
         ),
-        const Divider(height: 1, color: ModernAdminPalette.border),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-          child: Row(
-            children: [
-              Expanded(
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: _typePill(asset),
-                ),
-              ),
-              SizedBox(
-                width: 140,
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: _statusPill(asset),
-                ),
-              ),
-              SizedBox(
-                width: 368,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    _editButton(
-                      () => edit(row: asset, parent: byId[asset['parent_id']]),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              color: ModernAdminPalette.canvas,
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
+              child: const Row(
+                children: [
+                  Expanded(child: _FacilityHeader('TYPE')),
+                  SizedBox(width: 140, child: _FacilityHeader('STATUS')),
+                  SizedBox(
+                    width: 368,
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: _FacilityHeader('ACTIONS'),
                     ),
-                    if (asset['is_active'] == true) ...[
-                      const SizedBox(width: 8),
-                      _deactivateButton(() => _deactivateRecord(asset)),
-                    ],
-                    const SizedBox(width: 8),
-                    _deleteButton(() => _deleteRecord(asset)),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+            const Divider(height: 1, color: ModernAdminPalette.border),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: _typePill(asset),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 140,
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: _statusPill(asset),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 368,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        _editButton(
+                          () => edit(
+                            row: asset,
+                            parent: byId[asset['parent_id']],
+                          ),
+                        ),
+                        if (asset['is_active'] == true) ...[
+                          const SizedBox(width: 8),
+                          _deactivateButton(() => _deactivateRecord(asset)),
+                        ],
+                        const SizedBox(width: 8),
+                        _deleteButton(() => _deleteRecord(asset)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
-      ],
-    ),
-  );
+      );
 
   Widget body(FacilityPage result) {
     final byId = {for (final row in result.trail) row['id']: row};
@@ -735,29 +724,6 @@ class _FacilityPageState extends State<_FacilityPage> {
                         ),
                       ],
                     ),
-                    if (parent == null)
-                      FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: ModernAdminPalette.indigo,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 20,
-                            vertical: 15,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                        onPressed: edit,
-                        icon: const Icon(Icons.add_business_rounded, size: 19),
-                        label: const Text(
-                          'Create facility',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 14,
-                          ),
-                        ),
-                      ),
                   ],
                 ),
                 Wrap(
@@ -767,7 +733,12 @@ class _FacilityPageState extends State<_FacilityPage> {
                   children: [
                     if (parent != null && currentType != 'asset')
                       _workQrButton(parent, byId, header: true),
-                    if (parent != null && currentType == 'room')
+                    if (parent != null &&
+                        const {
+                          'building',
+                          'floor',
+                          'room',
+                        }.contains(currentType))
                       _roomQrButton(parent, byId, header: true),
                     if (parent != null && currentType != 'asset')
                       _editButton(
@@ -795,15 +766,12 @@ class _FacilityPageState extends State<_FacilityPage> {
                             ),
                             onPressed: () =>
                                 edit(parent: parent, childType: childTypes[i]),
-                            icon: Icon(
-                              switch (childTypes[i]) {
-                                'floor' => Icons.layers_outlined,
-                                'room' => Icons.meeting_room_outlined,
-                                'asset' => Icons.inventory_2_outlined,
-                                _ => Icons.add_location_alt_outlined,
-                              },
-                              size: 18,
-                            ),
+                            icon: Icon(switch (childTypes[i]) {
+                              'floor' => Icons.layers_outlined,
+                              'room' => Icons.meeting_room_outlined,
+                              'asset' => Icons.inventory_2_outlined,
+                              _ => Icons.add_location_alt_outlined,
+                            }, size: 18),
                             label: Text(
                               _addLabels[childTypes[i]] ?? 'Add sub-location',
                               style: const TextStyle(
@@ -830,15 +798,12 @@ class _FacilityPageState extends State<_FacilityPage> {
                             ),
                             onPressed: () =>
                                 edit(parent: parent, childType: childTypes[i]),
-                            icon: Icon(
-                              switch (childTypes[i]) {
-                                'floor' => Icons.layers_outlined,
-                                'room' => Icons.meeting_room_outlined,
-                                'asset' => Icons.inventory_2_outlined,
-                                _ => Icons.add_location_alt_outlined,
-                              },
-                              size: 18,
-                            ),
+                            icon: Icon(switch (childTypes[i]) {
+                              'floor' => Icons.layers_outlined,
+                              'room' => Icons.meeting_room_outlined,
+                              'asset' => Icons.inventory_2_outlined,
+                              _ => Icons.add_location_alt_outlined,
+                            }, size: 18),
                             label: Text(
                               _addLabels[childTypes[i]] ?? 'Add sub-location',
                               style: const TextStyle(
@@ -1048,8 +1013,7 @@ class _FacilityPageState extends State<_FacilityPage> {
                               search.isNotEmpty
                                   ? 'No locations match "$search"'
                                   : switch (currentType) {
-                                      'building' =>
-                                        'No levels, spaces or properties added yet',
+                                      'building' => 'No levels, spaces or properties added yet',
                                       'floor' =>
                                         'No spaces or properties added yet',
                                       'room' => 'No properties added yet',
@@ -1193,7 +1157,9 @@ class _FacilityPageState extends State<_FacilityPage> {
     AdminRow? parent,
     Map<dynamic, AdminRow> byId,
   ) {
-    final hasRoom = rows.any((r) => r['facility_type'] == 'room');
+    final hasReportingQr = rows.any(
+      (r) => const {'building', 'floor', 'room'}.contains(r['facility_type']),
+    );
     final hasNonAsset = rows.any((r) => r['facility_type'] != 'asset');
     final hasDelete = rows.any(
       (r) => const {'floor', 'room', 'asset'}.contains(r['facility_type']),
@@ -1204,10 +1170,10 @@ class _FacilityPageState extends State<_FacilityPage> {
 
     const typeWidth = 118.0;
     final statusWidth = hasParentInactive ? 128.0 : 94.0;
-    final qrWidth = hasRoom
-        ? 290.0
+    final qrWidth = hasReportingQr
+        ? 330.0
         : hasNonAsset
-        ? 136.0
+        ? 174.0
         : 84.0;
     final actionsWidth = hasDelete ? 368.0 : 246.0;
     const minFacilityWidth = 160.0;
@@ -1302,7 +1268,7 @@ class _FacilityPageState extends State<_FacilityPage> {
     final toilet = isToilet(row);
     final canDelete = const {'floor', 'room', 'asset'}.contains(rowType);
     final hasWorkQr = rowType != 'asset';
-    final hasRoomQr = rowType == 'room';
+    final hasRoomQr = const {'building', 'floor', 'room'}.contains(rowType);
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -1383,17 +1349,17 @@ class _FacilityPageState extends State<_FacilityPage> {
               ),
             ),
           ),
-          // QR Code Column (Work QR + Reporting QR)
+          // Facility check-in and public reporting.
           SizedBox(
             width: qrWidth,
             child: Padding(
               padding: const EdgeInsets.only(right: 8),
               child: hasWorkQr || hasRoomQr
-                  ? Row(
-                      mainAxisSize: MainAxisSize.min,
+                  ? Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
                       children: [
                         if (hasWorkQr) _workQrButton(row, byId),
-                        if (hasWorkQr && hasRoomQr) const SizedBox(width: 8),
                         if (hasRoomQr) _roomQrButton(row, byId),
                       ],
                     )
@@ -1511,7 +1477,8 @@ class _FacilityEditorDialogState extends State<_FacilityEditorDialog> {
   String? _error;
 
   bool get _isEdit => widget.row != null;
-  String? get _createType => widget.parent == null ? 'building' : widget.childType;
+  String? get _createType =>
+      widget.parent == null ? 'building' : widget.childType;
   String get _addLabel => widget.parent == null
       ? 'Create facility'
       : _addLabels[_createType] ?? 'Add sub-location';
@@ -1613,10 +1580,7 @@ class _FacilityEditorDialogState extends State<_FacilityEditorDialog> {
         'metadata': updatedMetadata,
         if (!_isEdit) 'parent_id': widget.parent?['id'],
       };
-      await widget.data.saveFacility(
-        payload,
-        id: widget.row?['id'] as String?,
-      );
+      await widget.data.saveFacility(payload, id: widget.row?['id'] as String?);
       if (mounted) Navigator.pop(context, true);
     } catch (error) {
       if (mounted) {
@@ -1970,9 +1934,7 @@ class _FacilityEditorDialogState extends State<_FacilityEditorDialog> {
                               ),
                             )
                           : Icon(
-                              _isEdit
-                                  ? Icons.check_rounded
-                                  : Icons.add_rounded,
+                              _isEdit ? Icons.check_rounded : Icons.add_rounded,
                               size: 18,
                             ),
                       label: Text(
@@ -1999,10 +1961,7 @@ class _FacilityEditorDialogState extends State<_FacilityEditorDialog> {
 }
 
 class _DeactivateFacilityDialog extends StatefulWidget {
-  const _DeactivateFacilityDialog({
-    required this.row,
-    required this.onConfirm,
-  });
+  const _DeactivateFacilityDialog({required this.row, required this.onConfirm});
 
   final AdminRow row;
   final Future<void> Function() onConfirm;
@@ -2484,7 +2443,9 @@ IconData _templateIcon(String category, String title) {
     return Icons.shield_outlined;
   }
   if (text.contains('toilet')) return Icons.wc_rounded;
-  if (text.contains('clean') || text.contains('mop') || text.contains('sweep')) {
+  if (text.contains('clean') ||
+      text.contains('mop') ||
+      text.contains('sweep')) {
     return Icons.cleaning_services_outlined;
   }
   if (text.contains('air-conditioner') || text.contains('aircon')) {
@@ -2677,11 +2638,7 @@ class _AdminTaskTemplatesState extends State<AdminTaskTemplates> {
         label,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w700,
-          color: fg,
-        ),
+        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: fg),
       ),
     );
   }
@@ -2945,11 +2902,8 @@ class _AdminTaskTemplatesState extends State<AdminTaskTemplates> {
                       borderRadius: BorderRadius.circular(10),
                     ),
                   ),
-                  onPressed: () => showTaskTemplateDetails(
-                    context,
-                    row,
-                    category: category,
-                  ),
+                  onPressed: () =>
+                      showTaskTemplateDetails(context, row, category: category),
                   icon: const Icon(
                     Icons.visibility_outlined,
                     size: 17,
@@ -3474,7 +3428,10 @@ class _AdminTaskTemplatesState extends State<AdminTaskTemplates> {
                   children: [
                     _buildTemplateTable(visibleRows),
                     if (page > 0 || hasNext) ...[
-                      const Divider(height: 1, color: ModernAdminPalette.border),
+                      const Divider(
+                        height: 1,
+                        color: ModernAdminPalette.border,
+                      ),
                       Container(
                         color: ModernAdminPalette.canvas,
                         padding: const EdgeInsets.symmetric(
@@ -3844,7 +3801,9 @@ class _FacilityHistoryPageState extends State<_FacilityHistoryPage> {
   AdminData get data => widget.data;
   int page = 0;
   String search = '';
-  late Future<({List<AdminRow> rows, Map<dynamic, AdminRow> byId, bool hasNext})>
+  late Future<
+    ({List<AdminRow> rows, Map<dynamic, AdminRow> byId, bool hasNext})
+  >
   listing = data.deactivatedFacilities(search, page);
 
   @override

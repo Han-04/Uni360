@@ -1,5 +1,15 @@
-String timeLabel(DateTime value) =>
-    '${value.hour.toString().padLeft(2, '0')}:${value.minute.toString().padLeft(2, '0')}';
+String clockLabel(int hour, int minute, {int? second}) {
+  final displayHour = hour % 12 == 0 ? 12 : hour % 12;
+  final minutes = minute.toString().padLeft(2, '0');
+  final seconds = second == null ? '' : ':${second.toString().padLeft(2, '0')}';
+  return '$displayHour:$minutes$seconds ${hour < 12 ? 'AM' : 'PM'}';
+}
+
+String timeLabel(DateTime value, {bool includeSeconds = false}) => clockLabel(
+  value.hour,
+  value.minute,
+  second: includeSeconds ? value.second : null,
+);
 String dateLabel(DateTime value) {
   const months = [
     'Jan',

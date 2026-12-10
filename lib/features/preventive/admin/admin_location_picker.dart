@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/utils/formatters.dart';
+
 import 'admin_data.dart';
 import 'admin_widgets.dart';
 
@@ -1615,7 +1617,7 @@ class _DraftDayCardState extends State<_DraftDayCard> {
   }
 
   String _time(int minutes) =>
-      TimeOfDay(hour: minutes ~/ 60 % 24, minute: minutes % 60).format(context);
+      clockLabel(minutes ~/ 60 % 24, minutes % 60);
 
   String _initials(String name) {
     final parts = name.trim().split(RegExp(r'\s+'));
@@ -1739,7 +1741,7 @@ class _DraftDayCardState extends State<_DraftDayCard> {
                 children: [
                   Expanded(flex: 2, child: _TableHeaderLabel('TASK')),
                   Expanded(flex: 3, child: _TableHeaderLabel('LOCATION')),
-                  Expanded(flex: 2, child: _TableHeaderLabel('TIME (MYT)')),
+                  Expanded(flex: 2, child: _TableHeaderLabel('TIME')),
                   Expanded(flex: 2, child: _TableHeaderLabel('WORKER')),
                 ],
               ),
