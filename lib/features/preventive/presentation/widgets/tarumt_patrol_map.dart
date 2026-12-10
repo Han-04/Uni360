@@ -1,10 +1,76 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../../core/utils/formatters.dart';
 import '../../../../core/widgets/facility_qr_painter.dart';
 import '../../data/assigned_work_repository.dart' show malaysiaTime;
+
+class PatrolFacilityOption {
+  const PatrolFacilityOption({
+    required this.id,
+    required this.name,
+    this.qrCode,
+    this.radiusM,
+    this.hasQr = false,
+  });
+
+  final String id;
+  final String name;
+  final String? qrCode;
+  final int? radiusM;
+  final bool hasQr;
+
+  factory PatrolFacilityOption.fromJson(Map<String, dynamic> row) =>
+      PatrolFacilityOption(
+        id: row['id'].toString(),
+        name: (row['name'] ?? '').toString(),
+        qrCode: row['qr_code']?.toString(),
+        radiusM: (row['radius_m'] as num?)?.toInt(),
+        hasQr: row['has_qr'] == true || row['qr_code'] != null,
+      );
+}
+
+Future<List<PatrolFacilityOption>> loadPatrolFacilityOptions() async {
+  try {
+    final raw = await Supabase.instance.client.rpc<dynamic>(
+      'patrol_checkpoint_facilities',
+    );
+    if (raw is! List) return const [];
+    return [
+      for (final item in raw)
+        if (item is Map)
+          PatrolFacilityOption.fromJson(item.cast<String, dynamic>()),
+    ];
+  } catch (_) {
+    return const [];
+  }
+}
+
+List<PatrolCheckpoint> linkPatrolCheckpointsToFacilities(
+  List<PatrolCheckpoint> checkpoints,
+  List<PatrolFacilityOption> facilities,
+) {
+  if (checkpoints.isEmpty || facilities.isEmpty) return checkpoints;
+  final byId = {for (final f in facilities) f.id: f};
+  final byName = {
+    for (final f in facilities) f.name.trim().toLowerCase(): f,
+  };
+  return [
+    for (final cp in checkpoints)
+      () {
+        final match =
+            (cp.facilityId != null ? byId[cp.facilityId!] : null) ??
+            byName[cp.label.trim().toLowerCase()];
+        if (match == null) return cp;
+        return cp.copyWith(
+          facilityId: match.id,
+          qrCode: match.qrCode ?? cp.qrCode,
+        );
+      }(),
+  ];
+}
 
 const tarumtCampusMapAsset = 'assets/tasks/tar-umt-campus-location-map.png';
 const tarumtCampusMapAspectRatio = 2992 / 1926;
@@ -110,100 +176,100 @@ List<PatrolCheckpoint> parsePatrolCheckpoints(Object? raw) {
 
 List<PatrolCheckpoint> defaultTarumtPatrolCheckpoints() => const [
   PatrolCheckpoint(
-    id: 'cp-gate-1',
+    id: 'cp-arena',
     order: 1,
-    label: 'Main Entrance (Gate 1)',
-    x: 0.365,
-    y: 0.640,
-    qrCode: 'uni360:patrol-checkpoint:cp-gate-1',
+    label: 'TARUMT Arena',
+    x: 0.375,
+    y: 0.520,
+    qrCode: 'uni360:patrol-checkpoint:cp-arena',
   ),
   PatrolCheckpoint(
-    id: 'cp-block-a-b',
+    id: 'cp-block-a',
     order: 2,
-    label: 'Block A & Block B (Khaw Kai Boh)',
+    label: 'Block A',
     x: 0.205,
     y: 0.595,
-    qrCode: 'uni360:patrol-checkpoint:cp-block-a-b',
+    qrCode: 'uni360:patrol-checkpoint:cp-block-a',
   ),
   PatrolCheckpoint(
-    id: 'cp-citc-gate-2',
+    id: 'cp-block-b',
     order: 3,
-    label: 'CITC & Gate 2',
-    x: 0.185,
-    y: 0.805,
-    qrCode: 'uni360:patrol-checkpoint:cp-citc-gate-2',
+    label: 'Block B',
+    x: 0.225,
+    y: 0.655,
+    qrCode: 'uni360:patrol-checkpoint:cp-block-b',
   ),
   PatrolCheckpoint(
-    id: 'cp-red-bricks-gate-3',
+    id: 'cp-red-bricks',
     order: 4,
-    label: 'Red Bricks Cafeteria & Gate 3',
+    label: 'Red Bricks Cafeteria',
     x: 0.095,
     y: 0.515,
-    qrCode: 'uni360:patrol-checkpoint:cp-red-bricks-gate-3',
+    qrCode: 'uni360:patrol-checkpoint:cp-red-bricks',
   ),
   PatrolCheckpoint(
-    id: 'cp-block-d-p',
+    id: 'cp-block-d',
     order: 5,
-    label: 'Block D & Block P',
+    label: 'Block D',
     x: 0.195,
-    y: 0.335,
-    qrCode: 'uni360:patrol-checkpoint:cp-block-d-p',
+    y: 0.365,
+    qrCode: 'uni360:patrol-checkpoint:cp-block-d',
   ),
   PatrolCheckpoint(
-    id: 'cp-block-q-r',
+    id: 'cp-block-p',
     order: 6,
-    label: 'Block Q & Block R (FSSH & FCCI)',
+    label: 'Block P',
+    x: 0.195,
+    y: 0.305,
+    qrCode: 'uni360:patrol-checkpoint:cp-block-p',
+  ),
+  PatrolCheckpoint(
+    id: 'cp-block-q',
+    order: 7,
+    label: 'Block Q',
     x: 0.265,
     y: 0.220,
-    qrCode: 'uni360:patrol-checkpoint:cp-block-q-r',
+    qrCode: 'uni360:patrol-checkpoint:cp-block-q',
   ),
   PatrolCheckpoint(
     id: 'cp-library',
-    order: 7,
-    label: 'Library & Block M / N',
+    order: 8,
+    label: 'Library',
     x: 0.295,
     y: 0.340,
     qrCode: 'uni360:patrol-checkpoint:cp-library',
   ),
   PatrolCheckpoint(
     id: 'cp-sports-complex',
-    order: 8,
-    label: 'Sports Complex & Club House',
+    order: 9,
+    label: 'Block UA (Sports Complex)',
     x: 0.495,
     y: 0.285,
     qrCode: 'uni360:patrol-checkpoint:cp-sports-complex',
   ),
   PatrolCheckpoint(
-    id: 'cp-hostel-gate-5',
-    order: 9,
-    label: 'TAR UMT Hostel (Gate 5)',
+    id: 'cp-hostel-courtyard',
+    order: 10,
+    label: 'Hostel Courtyard',
     x: 0.745,
     y: 0.195,
-    qrCode: 'uni360:patrol-checkpoint:cp-hostel-gate-5',
+    qrCode: 'uni360:patrol-checkpoint:cp-hostel-courtyard',
   ),
   PatrolCheckpoint(
-    id: 'cp-east-campus',
-    order: 10,
-    label: 'East Campus (Block SA-SE & Gate 7)',
+    id: 'cp-block-sa',
+    order: 11,
+    label: 'Block SA',
     x: 0.840,
     y: 0.460,
-    qrCode: 'uni360:patrol-checkpoint:cp-east-campus',
+    qrCode: 'uni360:patrol-checkpoint:cp-block-sa',
   ),
   PatrolCheckpoint(
-    id: 'cp-dtar',
-    order: 11,
-    label: 'Dewan Tunku Abdul Rahman (DTAR)',
+    id: 'cp-tan-siew-sin',
+    order: 12,
+    label: 'Bangunan Tan Siew Sin',
     x: 0.465,
     y: 0.440,
-    qrCode: 'uni360:patrol-checkpoint:cp-dtar',
-  ),
-  PatrolCheckpoint(
-    id: 'cp-arena',
-    order: 12,
-    label: 'TAR UMT Arena',
-    x: 0.375,
-    y: 0.520,
-    qrCode: 'uni360:patrol-checkpoint:cp-arena',
+    qrCode: 'uni360:patrol-checkpoint:cp-tan-siew-sin',
   ),
 ];
 
@@ -526,108 +592,133 @@ class _PatrolOverlayPainter extends CustomPainter {
       oldDelegate.replayOrderedScanned != replayOrderedScanned;
 }
 
-/// Dialog displaying printable / scannable QR codes for every patrol checkpoint.
+/// Dialog displaying printable / scannable QR codes for every patrol checkpoint,
+/// resolving live Facility QR codes and check-in radii for linked facilities.
 Future<void> showPatrolQrCodesDialog(
   BuildContext context,
   List<PatrolCheckpoint> checkpoints, {
   String title = 'Patrol Checkpoint QR Codes',
-}) => showDialog<void>(
-  context: context,
-  builder: (dialogContext) => Dialog(
-    backgroundColor: Colors.white,
-    surfaceTintColor: Colors.transparent,
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-    insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 740, maxHeight: 680),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 20, 16, 16),
-            child: Row(
-              children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFEEF2FF),
-                    borderRadius: BorderRadius.circular(13),
-                    border: Border.all(color: const Color(0xFFC7D2FE)),
+}) {
+  final facilitiesFuture = loadPatrolFacilityOptions();
+  return showDialog<void>(
+    context: context,
+    builder: (dialogContext) => Dialog(
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 780, maxHeight: 700),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 20, 16, 16),
+              child: Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEEF2FF),
+                      borderRadius: BorderRadius.circular(13),
+                      border: Border.all(color: const Color(0xFFC7D2FE)),
+                    ),
+                    child: const Icon(
+                      Icons.qr_code_2_rounded,
+                      color: Color(0xFF4F46E5),
+                      size: 22,
+                    ),
                   ),
-                  child: const Icon(
-                    Icons.qr_code_2_rounded,
-                    color: Color(0xFF4F46E5),
-                    size: 22,
-                  ),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: const TextStyle(
-                          fontSize: 19,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.3,
-                          color: Color(0xFF0F172A),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: const TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.3,
+                            color: Color(0xFF0F172A),
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${checkpoints.length} patrol checkpoint${checkpoints.length == 1 ? '' : 's'} ready to print and place on site.',
-                        style: const TextStyle(
-                          fontSize: 13,
-                          color: Color(0xFF64748B),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Close',
-                  onPressed: () => Navigator.pop(dialogContext),
-                  icon: const Icon(
-                    Icons.close_rounded,
-                    size: 20,
-                    color: Color(0xFF64748B),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const Divider(height: 1, color: Color(0xFFE2E8F0)),
-          Flexible(
-            child: ColoredBox(
-              color: const Color(0xFFF8FAFC),
-              child: checkpoints.isEmpty
-                  ? const Center(
-                      child: Padding(
-                        padding: EdgeInsets.all(32),
-                        child: Text(
-                          'No checkpoints configured yet.',
-                          style: TextStyle(
-                            fontSize: 14,
+                        const SizedBox(height: 2),
+                        Text(
+                          '${checkpoints.length} patrol checkpoint${checkpoints.length == 1 ? '' : 's'} linked 1-to-1 with Facility QR codes & check-in radii.',
+                          style: const TextStyle(
+                            fontSize: 13,
                             color: Color(0xFF64748B),
                           ),
                         ),
-                      ),
-                    )
-                  : GridView.builder(
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Close',
+                    onPressed: () => Navigator.pop(dialogContext),
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      size: 20,
+                      color: Color(0xFF64748B),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1, color: Color(0xFFE2E8F0)),
+            Flexible(
+              child: ColoredBox(
+                color: const Color(0xFFF8FAFC),
+                child: FutureBuilder<List<PatrolFacilityOption>>(
+                  future: facilitiesFuture,
+                  builder: (context, snapshot) {
+                    final byId = <String, PatrolFacilityOption>{
+                      for (final f in snapshot.data ?? const []) f.id: f,
+                    };
+                    final byName = <String, PatrolFacilityOption>{
+                      for (final f in snapshot.data ?? const [])
+                        f.name.trim().toLowerCase(): f,
+                    };
+                    if (checkpoints.isEmpty) {
+                      return const Center(
+                        child: Padding(
+                          padding: EdgeInsets.all(32),
+                          child: Text(
+                            'No checkpoints configured yet.',
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: Color(0xFF64748B),
+                            ),
+                          ),
+                        ),
+                      );
+                    }
+                    return GridView.builder(
                       padding: const EdgeInsets.all(20),
                       gridDelegate:
                           const SliverGridDelegateWithMaxCrossAxisExtent(
-                            maxCrossAxisExtent: 230,
+                            maxCrossAxisExtent: 245,
                             mainAxisSpacing: 14,
                             crossAxisSpacing: 14,
-                            childAspectRatio: 0.76,
+                            childAspectRatio: 0.72,
                           ),
                       itemCount: checkpoints.length,
                       itemBuilder: (context, index) {
                         final cp = checkpoints[index];
+                        final facility =
+                            (cp.facilityId != null
+                                ? byId[cp.facilityId!]
+                                : null) ??
+                            byName[cp.label.trim().toLowerCase()];
+                        final liveQr = facility?.qrCode ?? cp.qrCode;
+                        final hasFacilityQr =
+                            facility?.hasQr == true ||
+                            (liveQr.startsWith('uni360:') &&
+                                !liveQr.startsWith('uni360:patrol-checkpoint:'));
+                        final radiusM = facility?.radiusM;
                         return Container(
                           decoration: BoxDecoration(
                             color: Colors.white,
@@ -671,7 +762,7 @@ Future<void> showPatrolQrCodesDialog(
                                   const SizedBox(width: 6),
                                   Flexible(
                                     child: Text(
-                                      cp.label,
+                                      facility?.name ?? cp.label,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
@@ -683,7 +774,39 @@ Future<void> showPatrolQrCodesDialog(
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 10),
+                              const SizedBox(height: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: hasFacilityQr
+                                      ? const Color(0xFFECFDF5)
+                                      : const Color(0xFFFFFBEB),
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(
+                                    color: hasFacilityQr
+                                        ? const Color(0xFFA7F3D0)
+                                        : const Color(0xFFFDE68A),
+                                  ),
+                                ),
+                                child: Text(
+                                  hasFacilityQr
+                                      ? (radiusM != null
+                                            ? 'Facility QR · $radiusM m radius'
+                                            : 'Facility QR linked')
+                                      : 'Set up in Facility QR',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: hasFacilityQr
+                                        ? const Color(0xFF047857)
+                                        : const Color(0xFFB45309),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
                               Container(
                                 padding: const EdgeInsets.all(8),
                                 decoration: BoxDecoration(
@@ -694,10 +817,10 @@ Future<void> showPatrolQrCodesDialog(
                                   ),
                                 ),
                                 child: SizedBox(
-                                  width: 124,
-                                  height: 124,
+                                  width: 118,
+                                  height: 118,
                                   child: CustomPaint(
-                                    painter: FacilityQrPainter(cp.qrCode),
+                                    painter: FacilityQrPainter(liveQr),
                                   ),
                                 ),
                               ),
@@ -712,9 +835,10 @@ Future<void> showPatrolQrCodesDialog(
                                   borderRadius: BorderRadius.circular(7),
                                 ),
                                 child: SelectableText(
-                                  cp.qrCode,
+                                  liveQr,
+                                  maxLines: 2,
                                   style: const TextStyle(
-                                    fontSize: 10,
+                                    fontSize: 9.5,
                                     fontWeight: FontWeight.w500,
                                     color: Color(0xFF475569),
                                   ),
@@ -725,41 +849,44 @@ Future<void> showPatrolQrCodesDialog(
                           ),
                         );
                       },
-                    ),
-            ),
-          ),
-          const Divider(height: 1, color: Color(0xFFE2E8F0)),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                FilledButton(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFF4F46E5),
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 22,
-                      vertical: 13,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                  onPressed: () => Navigator.pop(dialogContext),
-                  child: const Text(
-                    'Close',
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
+                    );
+                  },
                 ),
-              ],
+              ),
             ),
-          ),
-        ],
+            const Divider(height: 1, color: Color(0xFFE2E8F0)),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF4F46E5),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 22,
+                        vertical: 13,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    onPressed: () => Navigator.pop(dialogContext),
+                    child: const Text(
+                      'Close',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     ),
-  ),
-);
+  );
+}
 
 /// Interactive patrol route & checkpoint editor embedded in Task Template form.
 class PatrolCheckpointEditor extends StatelessWidget {
@@ -767,10 +894,12 @@ class PatrolCheckpointEditor extends StatelessWidget {
     super.key,
     required this.checkpoints,
     required this.onChanged,
+    this.facilities = const [],
   });
 
   final List<PatrolCheckpoint> checkpoints;
   final ValueChanged<List<PatrolCheckpoint>> onChanged;
+  final List<PatrolFacilityOption> facilities;
 
   List<PatrolCheckpoint> _renumber(List<PatrolCheckpoint> list) => [
     for (var i = 0; i < list.length; i++) list[i].copyWith(order: i + 1),
@@ -814,129 +943,190 @@ class PatrolCheckpointEditor extends StatelessWidget {
         ),
       );
 
-  Future<String?> _showPinNameDialog(
+  Future<({String label, PatrolFacilityOption? facility})?> _showPinDialog(
     BuildContext context, {
     required String title,
     required String subtitle,
     required String actionLabel,
     String initialValue = '',
+    String? initialFacilityId,
     String? hint,
   }) {
     final controller = TextEditingController(text: initialValue);
-    return showDialog<String>(
+    PatrolFacilityOption? selectedFacility = initialFacilityId == null
+        ? null
+        : facilities.where((f) => f.id == initialFacilityId).firstOrNull;
+    return showDialog<({String label, PatrolFacilityOption? facility})>(
       context: context,
-      builder: (dialogContext) => Dialog(
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Padding(
-            padding: const EdgeInsets.all(22),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFEEF2FF),
-                        borderRadius: BorderRadius.circular(11),
-                        border: Border.all(color: const Color(0xFFC7D2FE)),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => Dialog(
+          backgroundColor: Colors.white,
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 20,
+            vertical: 24,
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: Padding(
+              padding: const EdgeInsets.all(22),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEEF2FF),
+                          borderRadius: BorderRadius.circular(11),
+                          border: Border.all(color: const Color(0xFFC7D2FE)),
+                        ),
+                        child: const Icon(
+                          Icons.add_location_alt_outlined,
+                          color: Color(0xFF4F46E5),
+                          size: 20,
+                        ),
                       ),
-                      child: const Icon(
-                        Icons.add_location_alt_outlined,
-                        color: Color(0xFF4F46E5),
-                        size: 20,
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              title,
+                              style: const TextStyle(
+                                fontSize: 17.5,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF0F172A),
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              subtitle,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                color: Color(0xFF64748B),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            title,
-                            style: const TextStyle(
-                              fontSize: 17.5,
-                              fontWeight: FontWeight.w800,
-                              color: Color(0xFF0F172A),
+                    ],
+                  ),
+                  if (facilities.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    DropdownButtonFormField<String>(
+                      initialValue: selectedFacility?.id,
+                      isExpanded: true,
+                      decoration: _pinFieldDecoration(
+                        'Linked facility (1 facility per QR)',
+                      ).copyWith(
+                        prefixIcon: const Icon(
+                          Icons.apartment_rounded,
+                          size: 19,
+                          color: Color(0xFF64748B),
+                        ),
+                      ),
+                      items: [
+                        for (final f in facilities)
+                          DropdownMenuItem<String>(
+                            value: f.id,
+                            child: Text(
+                              f.hasQr
+                                  ? '${f.name}  ·  ${f.radiusM ?? 60} m QR'
+                                  : '${f.name}  (No Facility QR yet)',
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 13.5),
                             ),
                           ),
-                          const SizedBox(height: 2),
-                          Text(
-                            subtitle,
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              color: Color(0xFF64748B),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: controller,
-                  autofocus: true,
-                  maxLength: 80,
-                  decoration: _pinFieldDecoration(
-                    'Checkpoint name',
-                    hint: hint,
-                  ).copyWith(counterText: ''),
-                  onSubmitted: (_) {
-                    final text = controller.text.trim();
-                    if (text.isNotEmpty) Navigator.pop(dialogContext, text);
-                  },
-                ),
-                const SizedBox(height: 20),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    TextButton(
-                      style: TextButton.styleFrom(
-                        foregroundColor: const Color(0xFF64748B),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
-                        ),
-                      ),
-                      onPressed: () => Navigator.pop(dialogContext),
-                      child: const Text(
-                        'Cancel',
-                        style: TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF4F46E5),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 18,
-                          vertical: 12,
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                      onPressed: () {
-                        final text = controller.text.trim();
-                        if (text.isNotEmpty) Navigator.pop(dialogContext, text);
+                      ],
+                      onChanged: (value) {
+                        final match = facilities
+                            .where((f) => f.id == value)
+                            .firstOrNull;
+                        setDialogState(() {
+                          selectedFacility = match;
+                          if (match != null) {
+                            controller.text = match.name;
+                          }
+                        });
                       },
-                      child: Text(
-                        actionLabel,
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
                     ),
                   ],
-                ),
-              ],
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: controller,
+                    autofocus: facilities.isEmpty,
+                    maxLength: 80,
+                    decoration: _pinFieldDecoration(
+                      'Checkpoint name',
+                      hint: hint,
+                    ).copyWith(counterText: ''),
+                    onSubmitted: (_) {
+                      final text = controller.text.trim();
+                      if (text.isNotEmpty) {
+                        Navigator.pop(dialogContext, (
+                          label: text,
+                          facility: selectedFacility,
+                        ));
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 20),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          foregroundColor: const Color(0xFF64748B),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 12,
+                          ),
+                        ),
+                        onPressed: () => Navigator.pop(dialogContext),
+                        child: const Text(
+                          'Cancel',
+                          style: TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF4F46E5),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 18,
+                            vertical: 12,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        onPressed: () {
+                          final text = controller.text.trim();
+                          if (text.isNotEmpty) {
+                            Navigator.pop(dialogContext, (
+                              label: text,
+                              facility: selectedFacility,
+                            ));
+                          }
+                        },
+                        child: Text(
+                          actionLabel,
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -945,14 +1135,16 @@ class PatrolCheckpointEditor extends StatelessWidget {
   }
 
   Future<void> _addAt(BuildContext context, double x, double y) async {
-    final label = await _showPinNameDialog(
+    final result = await _showPinDialog(
       context,
       title: 'Add checkpoint #${checkpoints.length + 1}',
-      subtitle: 'Name this patrol stop on the TAR UMT campus map.',
+      subtitle: 'Link a single campus facility to this patrol checkpoint.',
       actionLabel: 'Add pin',
-      hint: 'e.g. Main Entrance Gate 1',
+      hint: 'e.g. Block A',
     );
-    if (label == null || label.isEmpty) return;
+    if (result == null || result.label.isEmpty) return;
+    final label = result.label;
+    final facility = result.facility;
     final slug = label
         .toLowerCase()
         .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
@@ -968,7 +1160,8 @@ class PatrolCheckpointEditor extends StatelessWidget {
           label: label,
           x: x,
           y: y,
-          qrCode: 'uni360:patrol-checkpoint:$id',
+          facilityId: facility?.id,
+          qrCode: facility?.qrCode ?? 'uni360:patrol-checkpoint:$id',
         ),
       ]),
     );
@@ -976,16 +1169,22 @@ class PatrolCheckpointEditor extends StatelessWidget {
 
   Future<void> _rename(BuildContext context, int index) async {
     final cp = checkpoints[index];
-    final label = await _showPinNameDialog(
+    final result = await _showPinDialog(
       context,
-      title: 'Rename checkpoint #${cp.order}',
-      subtitle: 'Update the display label for this checkpoint pin.',
-      actionLabel: 'Save name',
+      title: 'Edit checkpoint #${cp.order}',
+      subtitle: 'Link a facility or update the display label for this pin.',
+      actionLabel: 'Save checkpoint',
       initialValue: cp.label,
+      initialFacilityId: cp.facilityId,
     );
-    if (label == null || label.isEmpty) return;
+    if (result == null || result.label.isEmpty) return;
     final next = [...checkpoints];
-    next[index] = cp.copyWith(label: label);
+    final facility = result.facility;
+    next[index] = cp.copyWith(
+      label: result.label,
+      facilityId: facility?.id ?? cp.facilityId,
+      qrCode: facility?.qrCode ?? cp.qrCode,
+    );
     onChanged(next);
   }
 
@@ -1082,8 +1281,12 @@ class PatrolCheckpointEditor extends StatelessWidget {
                           borderRadius: BorderRadius.circular(10),
                         ),
                       ),
-                      onPressed: () =>
-                          onChanged(defaultTarumtPatrolCheckpoints()),
+                      onPressed: () => onChanged(
+                        linkPatrolCheckpointsToFacilities(
+                          defaultTarumtPatrolCheckpoints(),
+                          facilities,
+                        ),
+                      ),
                       icon: const Icon(Icons.auto_awesome_rounded, size: 17),
                       label: const Text(
                         'Load recommended TAR UMT route',

@@ -427,12 +427,14 @@ class WorkOrderPatrolCheckpointsPanel extends StatefulWidget {
     required this.palette,
     required this.canScan,
     this.openScanner,
+    this.readPosition = readCampusPosition,
   });
 
   final AssignedWork order;
   final NeomorphicPalette palette;
   final bool canScan;
   final Future<String?> Function(BuildContext)? openScanner;
+  final Future<CampusPosition> Function() readPosition;
 
   @override
   State<WorkOrderPatrolCheckpointsPanel> createState() =>
@@ -478,9 +480,23 @@ class _WorkOrderPatrolCheckpointsPanelState
                 ),
               ));
       if (!mounted || code == null) return;
+      CampusPosition? position;
+      try {
+        position = await widget.readPosition();
+      } catch (_) {
+        // Let the backend decide if the scanned checkpoint requires GPS geofencing.
+      }
       final raw = await Supabase.instance.client.rpc<dynamic>(
         'scan_patrol_checkpoint_qr',
-        params: {'target_order': widget.order.id, 'scanned_code': code},
+        params: {
+          'target_order': widget.order.id,
+          'scanned_code': code,
+          if (position != null) ...{
+            'latitude': position.latitude,
+            'longitude': position.longitude,
+            'accuracy': position.accuracy,
+          },
+        },
       );
       if (mounted) {
         setState(() {

@@ -722,12 +722,14 @@ class _TaskTemplateEditorDialogState extends State<_TaskTemplateEditorDialog> {
 
   bool _busy = false;
   String? _error;
+  List<PatrolFacilityOption> _patrolFacilities = const [];
 
   bool get _isEdit => widget.template != null;
 
   @override
   void initState() {
     super.initState();
+    _loadPatrolFacilities();
     _catalog = Map.of(widget.categories);
     _spaces = (widget.template?['cleaning_space_types'] as List? ?? [])
         .cast<String>()
@@ -779,6 +781,18 @@ class _TaskTemplateEditorDialogState extends State<_TaskTemplateEditorDialog> {
     _equipmentController = TextEditingController(
       text: (widget.template?['cleaning_equipment'] ?? '').toString(),
     );
+  }
+
+  Future<void> _loadPatrolFacilities() async {
+    final items = await loadPatrolFacilityOptions();
+    if (mounted && items.isNotEmpty) {
+      setState(() {
+        _patrolFacilities = items;
+        if (_checkpoints.isNotEmpty) {
+          _checkpoints = linkPatrolCheckpointsToFacilities(_checkpoints, items);
+        }
+      });
+    }
   }
 
   @override
@@ -1306,7 +1320,10 @@ class _TaskTemplateEditorDialogState extends State<_TaskTemplateEditorDialog> {
                                   if (_enablePatrolRoute &&
                                       _checkpoints.isEmpty) {
                                     _checkpoints =
-                                        defaultTarumtPatrolCheckpoints();
+                                        linkPatrolCheckpointsToFacilities(
+                                          defaultTarumtPatrolCheckpoints(),
+                                          _patrolFacilities,
+                                        );
                                   }
                                 }),
                           child: AnimatedContainer(
@@ -1369,7 +1386,10 @@ class _TaskTemplateEditorDialogState extends State<_TaskTemplateEditorDialog> {
                                           _enablePatrolRoute = value;
                                           if (value && _checkpoints.isEmpty) {
                                             _checkpoints =
-                                                defaultTarumtPatrolCheckpoints();
+                                                linkPatrolCheckpointsToFacilities(
+                                                  defaultTarumtPatrolCheckpoints(),
+                                                  _patrolFacilities,
+                                                );
                                           }
                                         }),
                                 ),
@@ -1381,6 +1401,7 @@ class _TaskTemplateEditorDialogState extends State<_TaskTemplateEditorDialog> {
                           const SizedBox(height: 12),
                           PatrolCheckpointEditor(
                             checkpoints: _checkpoints,
+                            facilities: _patrolFacilities,
                             onChanged: (next) =>
                                 setState(() => _checkpoints = next),
                           ),

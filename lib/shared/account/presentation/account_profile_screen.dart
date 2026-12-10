@@ -1927,6 +1927,136 @@ class _PasswordScreenState extends State<_PasswordScreen> {
     );
   }
 
+  Future<void> _showPasswordUpdatedDialog() async {
+    final palette = NeomorphicPalette(
+      Theme.of(context).brightness == Brightness.dark,
+    );
+    final dark = palette.dark;
+    final innerBg = dark
+        ? Colors.white.withValues(alpha: 0.06)
+        : Colors.white.withValues(alpha: 0.56);
+    final innerBorder = dark
+        ? Colors.white.withValues(alpha: 0.1)
+        : Colors.white.withValues(alpha: 0.85);
+    final emerald = dark
+        ? const Color(0xFF34D399)
+        : const Color(0xFF059669);
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => Dialog(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 360),
+          child: NeomorphicPanel(
+            palette: palette,
+            padding: const EdgeInsets.fromLTRB(24, 28, 24, 22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 66,
+                  height: 66,
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: emerald.withValues(alpha: dark ? 0.16 : 0.12),
+                    border: Border.all(
+                      color: emerald.withValues(alpha: dark ? 0.35 : 0.25),
+                      width: 1.5,
+                    ),
+                  ),
+                  child: Container(
+                    decoration: const BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [Color(0xFF34D399), Color(0xFF059669)],
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Color(0x4D10B981),
+                          blurRadius: 12,
+                          offset: Offset(0, 4),
+                        ),
+                      ],
+                    ),
+                    child: const Icon(
+                      Icons.check_rounded,
+                      size: 30,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Password updated',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: palette.ink,
+                    fontSize: 19,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Your sign-in password has been changed successfully. Use your new password next time you sign in.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: palette.muted,
+                    fontSize: 13,
+                    height: 1.45,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  decoration: BoxDecoration(
+                    color: innerBg,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: innerBorder),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.verified_user_outlined,
+                        size: 17,
+                        color: emerald,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Account security updated',
+                        style: TextStyle(
+                          color: palette.ink,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 20),
+                NeomorphicPrimaryButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  label: 'Done',
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _updatePassword(BuildContext context) async {
     if (!_form.currentState!.validate()) return;
     FocusScope.of(context).unfocus();
@@ -1936,9 +2066,9 @@ class _PasswordScreenState extends State<_PasswordScreen> {
     });
     try {
       await widget.controller.changePassword(_current.text, _next.text);
-      if (context.mounted) {
-        Navigator.pop(context);
-        showMessage(context, 'Password updated.');
+      if (mounted) {
+        await _showPasswordUpdatedDialog();
+        if (mounted) Navigator.pop(this.context);
       }
     } on AccountException catch (error) {
       if (mounted) setState(() => _error = error.message);

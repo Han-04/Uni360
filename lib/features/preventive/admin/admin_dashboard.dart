@@ -743,16 +743,16 @@ class _Workspace extends StatefulWidget {
 }
 
 enum _AdminSection {
-  overview('Overview', Icons.dashboard_outlined),
-  accounts('Account management', Icons.manage_accounts_outlined),
-  workforce('Workforce management', Icons.groups_outlined),
+  overview('Schedule Task Overview', Icons.dashboard_outlined),
+  accounts('Account Management', Icons.manage_accounts_outlined),
+  workforce('Workforce Management', Icons.groups_outlined),
   facilities('Facilities', Icons.apartment_outlined),
   scheduling('Task Template', Icons.fact_check_outlined),
   autoSchedule('Auto Schedule Task', Icons.event_available_outlined),
-  approvals('Task approvals', Icons.fact_check_outlined),
-  leave('Leave requests', Icons.event_busy_outlined),
-  overdue('Overdue tasks', Icons.warning_amber_rounded),
-  attendance('Staff attendance & performance', Icons.punch_clock_outlined);
+  approvals('Task Approvals', Icons.fact_check_outlined),
+  leave('Leave Request', Icons.event_busy_outlined),
+  overdue('Overdue Tasks', Icons.warning_amber_rounded),
+  attendance('Staff Attendance & Performance', Icons.punch_clock_outlined);
 
   const _AdminSection(this.label, this.icon);
 
@@ -761,7 +761,7 @@ enum _AdminSection {
 }
 
 class _WorkspaceState extends State<_Workspace> {
-  _AdminSection selected = _AdminSection.overview;
+  _AdminSection selected = _AdminSection.accounts;
   AdminOverviewDestination? overviewSchedule;
   CorrectiveAdminPage? correctivePage;
   int _correctiveSelection = 0;
@@ -1088,16 +1088,80 @@ class _WorkspaceState extends State<_Workspace> {
                   const Padding(
                     padding: EdgeInsets.fromLTRB(10, 2, 10, 8),
                     child: Text(
-                      'PREVENTIVE & WORKFORCE',
+                      'GENERAL',
                       style: TextStyle(
-                        color: Color(0xFF64748B),
+                        color: Color(0xFF818CF8),
                         fontSize: 10.5,
                         fontWeight: FontWeight.w700,
                         letterSpacing: 0.9,
                       ),
                     ),
                   ),
-                  for (final section in _AdminSection.values)
+                  for (final section in const [
+                    _AdminSection.accounts,
+                    _AdminSection.workforce,
+                    _AdminSection.facilities,
+                  ])
+                    _SidebarNavItem(
+                      key: ValueKey(('admin-nav', section.label)),
+                      label: section.label,
+                      icon: section.icon,
+                      selected: correctivePage == null && section == selected,
+                      onTap: () {
+                        select(section);
+                        if (compact) Navigator.of(context).pop();
+                      },
+                    ),
+                  if (widget.corrective != null)
+                    _SidebarNavItem(
+                      key: const ValueKey(
+                        ('corrective-nav', CorrectiveAdminPage.settings),
+                      ),
+                      label: CorrectiveAdminPage.settings.label,
+                      icon: CorrectiveAdminPage.settings.icon,
+                      selected: correctivePage == CorrectiveAdminPage.settings,
+                      onTap: () {
+                        _openCorrective(CorrectiveAdminPage.settings);
+                        if (compact) Navigator.of(context).pop();
+                      },
+                    ),
+                  for (final section in const [
+                    _AdminSection.leave,
+                    _AdminSection.attendance,
+                  ])
+                    _SidebarNavItem(
+                      key: ValueKey(('admin-nav', section.label)),
+                      label: section.label,
+                      icon: section.icon,
+                      selected: correctivePage == null && section == selected,
+                      onTap: () {
+                        select(section);
+                        if (compact) Navigator.of(context).pop();
+                      },
+                    ),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+                    child: Divider(height: 1, color: Color(0xFF1E293B)),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(10, 2, 10, 8),
+                    child: Text(
+                      'PREVENTIVE MAINTENANCE',
+                      style: TextStyle(
+                        color: Color(0xFF818CF8),
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.9,
+                      ),
+                    ),
+                  ),
+                  for (final section in const [
+                    _AdminSection.overview,
+                    _AdminSection.scheduling,
+                    _AdminSection.autoSchedule,
+                    _AdminSection.approvals,
+                    _AdminSection.overdue,
+                  ])
                     _SidebarNavItem(
                       key: ValueKey(('admin-nav', section.label)),
                       label: section.label,
@@ -1131,7 +1195,13 @@ class _WorkspaceState extends State<_Workspace> {
                         ),
                       ),
                     ),
-                    for (final page in CorrectiveAdminPage.values)
+                    for (final page in const [
+                      CorrectiveAdminPage.incidents,
+                      CorrectiveAdminPage.dispatch,
+                      CorrectiveAdminPage.assigned,
+                      CorrectiveAdminPage.evidence,
+                      CorrectiveAdminPage.analytics,
+                    ])
                       _SidebarNavItem(
                         key: ValueKey(('corrective-nav', page)),
                         label: page.label,

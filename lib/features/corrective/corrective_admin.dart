@@ -22,9 +22,9 @@ import 'incident_report_screen.dart';
 
 enum CorrectiveAdminPage {
   incidents('Review Incident', Icons.fact_check_outlined),
-  dispatch('Assign work', Icons.assignment_ind_outlined),
-  assigned('Assigned staff', Icons.groups_outlined),
-  evidence('Check completed work', Icons.verified_outlined),
+  dispatch('Assign Work', Icons.assignment_ind_outlined),
+  assigned('Assigned Staff', Icons.groups_outlined),
+  evidence('Check Completed Work', Icons.verified_outlined),
   analytics('Analytics', Icons.bar_chart_outlined),
   settings('Facility QR', Icons.qr_code_2_outlined);
 
