@@ -74,6 +74,7 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
   PatrolRecorder? _patrol;
   late Future<List<FacilityCheck>>? _facilityChecks = _loadFacilityChecks();
   late Future<bool>? _campusPatrolMap = _loadCampusPatrolMap();
+  bool _hasPatrolCheckpoints = false;
 
   Future<List<FacilityCheck>>? _loadFacilityChecks() =>
       widget.actions?.facilityChecks(_order.id);
@@ -577,7 +578,15 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
     );
     final patrol = _patrol;
     if (patrol == null) return page;
-    return PopScope(canPop: !patrol.recording && !patrol.busy, child: page);
+    return PopScope(
+      canPop: !patrol.busy,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop && patrol.recording) {
+          patrol.pause();
+        }
+      },
+      child: page,
+    );
   }
 
   Widget _details(
@@ -698,21 +707,35 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
             order: _order,
             palette: palette,
             canScan: canUseMobileActions,
-            openScanner: widget.openFacilityScanner,
-          ),
-          WorkOrderFacilityChecks(
-            readPosition: widget.readPosition,
-            order: _order,
             actions: actions,
-            palette: palette,
-            canScan: canUseMobileActions,
-            checks: checks,
-            onRetry: _refreshFacilityChecks,
-            onScanned: (updated) => setState(() {
+            readPosition: widget.readPosition,
+            onFacilityScanned: (updated) => setState(() {
               _facilityChecks = Future.value(updated);
             }),
+            onCheckpointsLoaded: (hasCheckpoints) {
+              if (!mounted || _hasPatrolCheckpoints == hasCheckpoints) return;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted && _hasPatrolCheckpoints != hasCheckpoints) {
+                  setState(() => _hasPatrolCheckpoints = hasCheckpoints);
+                }
+              });
+            },
             openScanner: widget.openFacilityScanner,
           ),
+          if (!_hasPatrolCheckpoints)
+            WorkOrderFacilityChecks(
+              readPosition: widget.readPosition,
+              order: _order,
+              actions: actions,
+              palette: palette,
+              canScan: canUseMobileActions,
+              checks: checks,
+              onRetry: _refreshFacilityChecks,
+              onScanned: (updated) => setState(() {
+                _facilityChecks = Future.value(updated);
+              }),
+              openScanner: widget.openFacilityScanner,
+            ),
         ],
         if (_order.checklist.isNotEmpty ||
             inProgress ||
@@ -1003,82 +1026,390 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
   Widget _patrolControls(bool phoneApp, NeomorphicPalette palette) {
     final patrol = _patrol;
     final available = !_busy && patrol != null && !patrol.busy;
+    final dark = palette.dark;
+    final accent = palette.link;
+    final emerald = dark ? const Color(0xFF34D399) : const Color(0xFF059669);
+    final amber = dark ? const Color(0xFFFBBF24) : const Color(0xFFD97706);
+    final rose = dark ? const Color(0xFFF87171) : const Color(0xFFDC2626);
+    final innerBg = dark
+        ? Colors.white.withValues(alpha: 0.06)
+        : Colors.white.withValues(alpha: 0.56);
+    final innerBorder = dark
+        ? Colors.white.withValues(alpha: 0.1)
+        : Colors.white.withValues(alpha: 0.85);
+
+    final (statusLabel, statusColor) = switch (patrol) {
+      final p? when p.saved => ('Synced', emerald),
+      final p? when p.recording => ('Recording', emerald),
+      final p? when p.hasDraft => ('Paused', amber),
+      _ => ('Ready', accent),
+    };
+
     return NeomorphicPanel(
       palette: palette,
+      padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: dark ? 0.2 : 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  patrol?.saved == true
+                      ? Icons.cloud_done_rounded
+                      : Icons.gps_fixed_rounded,
+                  size: 20,
+                  color: statusColor,
+                ),
+              ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Text(
+                  'GPS route tracking',
+                  style: TextStyle(
+                    color: palette.ink,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.2,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: dark ? 0.2 : 0.14),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: statusColor,
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      statusLabel,
+                      style: TextStyle(
+                        color: statusColor,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+
           if (patrol?.saved == true)
-            const Text(
-              'Route synced. Your administrator can replay it after submission.',
+            Container(
+              padding: const EdgeInsets.all(13),
+              decoration: BoxDecoration(
+                color: emerald.withValues(alpha: dark ? 0.14 : 0.08),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: emerald.withValues(alpha: 0.3)),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.check_circle_rounded, size: 18, color: emerald),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Route synced. Your administrator can replay it after submission.',
+                      style: TextStyle(
+                        color: palette.ink,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        height: 1.35,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             )
           else if (!phoneApp || patrol == null)
-            const Text(
-              'Open this patrol in the Uni360 Android or iOS app to record the route.',
+            Container(
+              padding: const EdgeInsets.all(13),
+              decoration: BoxDecoration(
+                color: innerBg,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: innerBorder),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.smartphone_rounded,
+                    size: 18,
+                    color: palette.muted,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Open this patrol in the Uni360 Android or iOS app to record the route.',
+                      style: TextStyle(
+                        color: palette.muted,
+                        fontSize: 13,
+                        height: 1.35,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             )
           else if (patrol.loading)
-            LinearProgressIndicator(color: palette.link)
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: LinearProgressIndicator(color: accent),
+            )
           else ...[
             if (patrol.error case final error?) ...[
-              Text(error, style: TextStyle(color: palette.muted)),
-              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: rose.withValues(alpha: dark ? 0.18 : 0.1),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: rose.withValues(alpha: 0.35)),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.error_outline_rounded, size: 18, color: rose),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        error,
+                        style: TextStyle(
+                          color: rose,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
             ],
             if (patrol.recording) ...[
-              Text(
-                patrol.pointCount == 0
-                    ? 'Looking for an accurate GPS signal. Move to an open area.'
-                    : 'Recording · ${patrol.pointCount} GPS points saved',
+              Container(
+                padding: const EdgeInsets.all(13),
+                decoration: BoxDecoration(
+                  color: innerBg,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: innerBorder),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.my_location_rounded,
+                          size: 17,
+                          color: emerald,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            patrol.pointCount == 0
+                                ? 'Looking for an accurate GPS signal…'
+                                : '${patrol.pointCount} GPS points saved',
+                            style: TextStyle(
+                              color: palette.ink,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      patrol.pointCount == 0
+                          ? 'Move to an open area for a clearer GPS fix.'
+                          : 'Recording continues while the screen is locked.',
+                      style: TextStyle(
+                        color: palette.muted,
+                        fontSize: 12.5,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              const Text('Recording continues while the screen is locked.'),
-              FilledButton.icon(
+              const SizedBox(height: 12),
+              NeomorphicPrimaryButton(
                 onPressed: available && patrol.pointCount >= 2
                     ? patrol.finishAndSync
                     : null,
-                icon: const Icon(Icons.stop_circle_outlined),
-                label: const Text('Finish patrol'),
+                icon: Icons.stop_circle_outlined,
+                label: 'Finish patrol',
               ),
-              TextButton(
-                onPressed: available ? patrol.pause : null,
-                child: const Text('Pause recording'),
+              const SizedBox(height: 10),
+              SizedBox(
+                height: 44,
+                child: FilledButton.tonalIcon(
+                  onPressed: available ? patrol.pause : null,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: innerBg,
+                    foregroundColor: accent,
+                    side: BorderSide(color: innerBorder),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    textStyle: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  icon: const Icon(Icons.pause_circle_outline_rounded, size: 18),
+                  label: const Text('Pause recording'),
+                ),
               ),
             ] else if (patrol.finished && patrol.pointCount < 2) ...[
-              const Text(
-                'Too few GPS points for a route. Move to an open area and start a new recording.',
+              Container(
+                padding: const EdgeInsets.all(13),
+                decoration: BoxDecoration(
+                  color: innerBg,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: innerBorder),
+                ),
+                child: Text(
+                  'Too few GPS points for a route. Move to an open area and start a new recording.',
+                  style: TextStyle(
+                    color: palette.muted,
+                    fontSize: 13,
+                    height: 1.35,
+                  ),
+                ),
               ),
-              OutlinedButton(
-                onPressed: available ? patrol.resetIncompleteRecording : null,
-                child: const Text('Reset incomplete recording'),
+              const SizedBox(height: 12),
+              SizedBox(
+                height: 44,
+                child: FilledButton.tonalIcon(
+                  onPressed: available ? patrol.resetIncompleteRecording : null,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: innerBg,
+                    foregroundColor: accent,
+                    side: BorderSide(color: innerBorder),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    textStyle: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                  label: const Text('Reset incomplete recording'),
+                ),
               ),
             ] else ...[
-              if (patrol.hasDraft)
-                Text('${patrol.pointCount} GPS points saved on this device')
-              else
-                const Text(
-                  'Record your route for the scheduled patrol duration.',
+              Container(
+                padding: const EdgeInsets.all(13),
+                decoration: BoxDecoration(
+                  color: innerBg,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: innerBorder),
                 ),
-              if (!patrol.finished)
-                OutlinedButton.icon(
-                  onPressed: _editing && available ? patrol.start : null,
-                  icon: const Icon(Icons.gps_fixed),
-                  label: Text(
-                    patrol.hasDraft ? 'Resume recording' : 'Start recording',
+                child: Row(
+                  children: [
+                    Icon(
+                      patrol.hasDraft
+                          ? Icons.pause_circle_outline_rounded
+                          : Icons.satellite_alt_rounded,
+                      size: 18,
+                      color: patrol.hasDraft ? amber : accent,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        patrol.hasDraft
+                            ? '${patrol.pointCount} GPS points saved on this device'
+                            : 'Record your route for the scheduled patrol duration.',
+                        style: TextStyle(
+                          color: palette.ink,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (!patrol.finished) ...[
+                const SizedBox(height: 12),
+                SizedBox(
+                  height: 46,
+                  child: FilledButton.tonalIcon(
+                    onPressed: _editing && available ? patrol.start : null,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: accent.withValues(
+                        alpha: dark ? 0.24 : 0.14,
+                      ),
+                      foregroundColor: accent,
+                      disabledBackgroundColor: innerBg,
+                      disabledForegroundColor: palette.muted.withValues(
+                        alpha: 0.6,
+                      ),
+                      side: BorderSide(
+                        color: _editing && available
+                            ? accent.withValues(alpha: 0.38)
+                            : innerBorder,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      textStyle: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    icon: const Icon(Icons.gps_fixed_rounded, size: 18),
+                    label: Text(
+                      patrol.hasDraft ? 'Resume recording' : 'Start recording',
+                    ),
                   ),
                 ),
-              if (patrol.pointCount >= 2)
-                FilledButton.icon(
+              ],
+              if (patrol.pointCount >= 2) ...[
+                const SizedBox(height: 10),
+                NeomorphicPrimaryButton(
                   onPressed: available ? patrol.finishAndSync : null,
-                  icon: const Icon(Icons.cloud_upload_outlined),
-                  label: Text(
-                    patrol.finished ? 'Sync GPS route' : 'Finish patrol',
-                  ),
+                  icon: Icons.cloud_upload_outlined,
+                  label: patrol.finished ? 'Sync GPS route' : 'Finish patrol',
                 ),
-              if (patrol.error != null && !patrol.hasDraft)
+              ],
+              if (patrol.error != null && !patrol.hasDraft) ...[
+                const SizedBox(height: 8),
                 TextButton(
                   onPressed: available ? patrol.load : null,
                   child: const Text('Reload GPS recording'),
                 ),
+              ],
             ],
-            if (patrol.busy) LinearProgressIndicator(color: palette.link),
+            if (patrol.busy) ...[
+              const SizedBox(height: 10),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: LinearProgressIndicator(color: accent),
+              ),
+            ],
           ],
         ],
       ),
@@ -1489,8 +1820,7 @@ class _WorkOrderChecklist extends StatelessWidget {
                       fontSize: 13.5,
                       fontWeight: FontWeight.w600,
                       height: 1.35,
-                      decoration: checked ? TextDecoration.lineThrough : null,
-                      color: checked ? palette.muted : palette.ink,
+                      color: palette.ink,
                     ),
                   ),
                   value: checked,

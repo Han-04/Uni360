@@ -426,6 +426,9 @@ class WorkOrderPatrolCheckpointsPanel extends StatefulWidget {
     required this.order,
     required this.palette,
     required this.canScan,
+    this.actions,
+    this.onFacilityScanned,
+    this.onCheckpointsLoaded,
     this.openScanner,
     this.readPosition = readCampusPosition,
   });
@@ -433,6 +436,9 @@ class WorkOrderPatrolCheckpointsPanel extends StatefulWidget {
   final AssignedWork order;
   final NeomorphicPalette palette;
   final bool canScan;
+  final AssignedWorkActions? actions;
+  final ValueChanged<List<FacilityCheck>>? onFacilityScanned;
+  final ValueChanged<bool>? onCheckpointsLoaded;
   final Future<String?> Function(BuildContext)? openScanner;
   final Future<CampusPosition> Function() readPosition;
 
@@ -459,8 +465,11 @@ class _WorkOrderPatrolCheckpointsPanelState
         'work_order_patrol_checkpoints',
         params: {'target_order': widget.order.id},
       );
-      return parsePatrolCheckpoints(raw);
+      final parsed = parsePatrolCheckpoints(raw);
+      widget.onCheckpointsLoaded?.call(parsed.isNotEmpty);
+      return parsed;
     } catch (_) {
+      widget.onCheckpointsLoaded?.call(false);
       return const [];
     }
   }
@@ -498,9 +507,28 @@ class _WorkOrderPatrolCheckpointsPanelState
           },
         },
       );
+      // Also record the matching Facility QR check-in in one scan so the
+      // worker does not have to scan the same facility QR twice.
+      if (position != null && widget.actions != null) {
+        try {
+          final updatedChecks = await widget.actions!.scanFacility(
+            widget.order.id,
+            code,
+            position,
+          );
+          if (mounted) {
+            widget.onFacilityScanned?.call(updatedChecks);
+          }
+        } catch (_) {
+          // Checkpoint may not be the work order's primary target facility;
+          // ignore safely so checkpoint verification still completes.
+        }
+      }
       if (mounted) {
+        final parsed = parsePatrolCheckpoints(raw);
+        widget.onCheckpointsLoaded?.call(parsed.isNotEmpty);
         setState(() {
-          _checkpoints = Future.value(parsePatrolCheckpoints(raw));
+          _checkpoints = Future.value(parsed);
         });
       }
     } on PostgrestException catch (error) {
@@ -528,103 +556,319 @@ class _WorkOrderPatrolCheckpointsPanelState
             .where((c) => !c.isScanned)
             .map((c) => c.order)
             .firstOrNull;
+        final palette = widget.palette;
+        final dark = palette.dark;
+        final accent = palette.link;
+        final emerald = dark
+            ? const Color(0xFF34D399)
+            : const Color(0xFF059669);
+        final amber = dark ? const Color(0xFFFBBF24) : const Color(0xFFD97706);
+        final rose = dark ? const Color(0xFFF87171) : const Color(0xFFDC2626);
+        final innerBg = dark
+            ? Colors.white.withValues(alpha: 0.06)
+            : Colors.white.withValues(alpha: 0.56);
+        final innerBorder = dark
+            ? Colors.white.withValues(alpha: 0.1)
+            : Colors.white.withValues(alpha: 0.85);
+        final allScanned = scannedCount == checkpoints.length;
+        final scanEnabled =
+            widget.order.displayStatus == AssignedWorkStatus.inProgress &&
+            widget.canScan &&
+            !_scanning;
+
         return Padding(
           padding: const EdgeInsets.only(top: 14),
           child: NeomorphicPanel(
-            palette: widget.palette,
+            palette: palette,
+            padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  'Patrol route checkpoints ($scannedCount/${checkpoints.length})',
-                  style: Theme.of(context).textTheme.titleMedium,
+                // Header
+                Row(
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: (allScanned ? emerald : accent).withValues(
+                          alpha: dark ? 0.2 : 0.12,
+                        ),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(
+                        allScanned
+                            ? Icons.verified_rounded
+                            : Icons.route_rounded,
+                        size: 20,
+                        color: allScanned ? emerald : accent,
+                      ),
+                    ),
+                    const SizedBox(width: 11),
+                    Expanded(
+                      child: Text(
+                        'Patrol checkpoints',
+                        style: TextStyle(
+                          color: palette.ink,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.2,
+                        ),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: (allScanned ? emerald : amber).withValues(
+                          alpha: dark ? 0.2 : 0.14,
+                        ),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        allScanned
+                            ? 'All verified'
+                            : '$scannedCount/${checkpoints.length} scanned',
+                        style: TextStyle(
+                          color: allScanned ? emerald : amber,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 8),
-                TarumtPatrolMapCanvas(
-                  checkpoints: checkpoints,
-                  nextExpectedOrder: nextExpected,
+                const SizedBox(height: 14),
+
+                // Campus patrol map
+                Container(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: innerBorder),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: TarumtPatrolMapCanvas(
+                    checkpoints: checkpoints,
+                    nextExpectedOrder: nextExpected,
+                  ),
                 ),
-                const SizedBox(height: 10),
+
+                // Scan button matching Scan facility QR
                 if (nextExpected != null &&
                     (widget.order.displayStatus ==
                             AssignedWorkStatus.inProgress ||
                         widget.order.displayStatus ==
                             AssignedWorkStatus.assigned)) ...[
-                  OutlinedButton.icon(
-                    onPressed:
-                        widget.order.displayStatus ==
-                                AssignedWorkStatus.inProgress &&
-                            widget.canScan &&
-                            !_scanning
-                        ? _scan
-                        : null,
-                    icon: const Icon(Icons.qr_code_scanner),
-                    label: Text(
-                      _scanning
-                          ? 'Verifying checkpoint…'
-                          : 'Scan checkpoint #$nextExpected QR',
-                    ),
-                  ),
-                  if (widget.order.displayStatus == AssignedWorkStatus.assigned)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 6),
-                      child: Text(
-                        'Tap Start patrol below to enable the in-app QR scanner.',
-                        style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(color: widget.palette.muted),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    height: 46,
+                    child: FilledButton.tonalIcon(
+                      onPressed: scanEnabled ? _scan : null,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: accent.withValues(
+                          alpha: dark ? 0.24 : 0.14,
+                        ),
+                        foregroundColor: accent,
+                        disabledBackgroundColor: innerBg,
+                        disabledForegroundColor: palette.muted.withValues(
+                          alpha: 0.6,
+                        ),
+                        side: BorderSide(
+                          color: scanEnabled
+                              ? accent.withValues(alpha: 0.38)
+                              : innerBorder,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        textStyle: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      icon: _scanning
+                          ? SizedBox(
+                              width: 17,
+                              height: 17,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.2,
+                                color: accent,
+                              ),
+                            )
+                          : const Icon(Icons.qr_code_scanner_rounded, size: 19),
+                      label: Text(
+                        _scanning
+                            ? 'Verifying checkpoint…'
+                            : 'Scan checkpoint #$nextExpected QR',
                       ),
                     ),
+                  ),
+                  if (widget.order.displayStatus ==
+                      AssignedWorkStatus.assigned) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 9,
+                      ),
+                      decoration: BoxDecoration(
+                        color: innerBg,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: innerBorder),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.info_outline_rounded,
+                            size: 16,
+                            color: palette.muted,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Tap Start patrol below to enable the in-app QR scanner.',
+                              style: TextStyle(
+                                color: palette.muted,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ],
+
                 if (_error case final message?) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    message,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: rose.withValues(alpha: dark ? 0.18 : 0.1),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: rose.withValues(alpha: 0.35)),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.error_outline_rounded,
+                          size: 18,
+                          color: rose,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            message,
+                            style: TextStyle(
+                              color: rose,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
-                const SizedBox(height: 8),
-                for (final cp in checkpoints)
-                  ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: CircleAvatar(
-                      radius: 13,
-                      backgroundColor: !cp.isScanned
-                          ? (cp.order == nextExpected
-                                ? const Color(0xFF2563EB)
-                                : const Color(0xFF1E293B))
-                          : cp.outOfOrder
-                          ? const Color(0xFFD97706)
-                          : const Color(0xFF16A34A),
-                      foregroundColor: Colors.white,
-                      child: Text(
-                        '${cp.order}',
-                        style: const TextStyle(fontSize: 12),
+                const SizedBox(height: 12),
+
+                // Checkpoint tiles
+                for (var i = 0; i < checkpoints.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 8),
+                  () {
+                    final cp = checkpoints[i];
+                    final isNext = !cp.isScanned && cp.order == nextExpected;
+                    final badgeColor = !cp.isScanned
+                        ? (isNext ? accent : palette.muted)
+                        : (cp.outOfOrder ? amber : emerald);
+                    return Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 11,
                       ),
-                    ),
-                    title: Text(cp.label),
-                    subtitle: Text(
-                      !cp.isScanned
-                          ? (cp.order == nextExpected
-                                ? 'Next checkpoint · Awaiting QR scan'
-                                : 'Awaiting QR scan')
-                          : '${timeLabel(malaysiaTime(cp.scannedAt!))}${cp.outOfOrder ? ' · Out of order' : ''}',
-                    ),
-                    trailing: Icon(
-                      !cp.isScanned
-                          ? Icons.qr_code_2
-                          : cp.outOfOrder
-                          ? Icons.warning_amber_rounded
-                          : Icons.check_circle,
-                      color: !cp.isScanned
-                          ? null
-                          : cp.outOfOrder
-                          ? const Color(0xFFD97706)
-                          : const Color(0xFF16A34A),
-                    ),
-                  ),
+                      decoration: BoxDecoration(
+                        color: innerBg,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: isNext
+                              ? accent.withValues(alpha: 0.42)
+                              : (cp.isScanned
+                                    ? badgeColor.withValues(alpha: 0.35)
+                                    : innerBorder),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 30,
+                            height: 30,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: badgeColor,
+                            ),
+                            child: Text(
+                              '${cp.order}',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 11),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  cp.label,
+                                  style: TextStyle(
+                                    color: palette.ink,
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  !cp.isScanned
+                                      ? (isNext
+                                            ? 'Next checkpoint · Awaiting QR scan'
+                                            : 'Awaiting QR scan')
+                                      : '${timeLabel(malaysiaTime(cp.scannedAt!))}${cp.outOfOrder ? ' · Out of order' : ' · Verified'}',
+                                  style: TextStyle(
+                                    color: cp.isScanned
+                                        ? badgeColor
+                                        : palette.muted,
+                                    fontSize: 12,
+                                    fontWeight: cp.isScanned
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Icon(
+                            !cp.isScanned
+                                ? Icons.qr_code_2_rounded
+                                : cp.outOfOrder
+                                ? Icons.warning_amber_rounded
+                                : Icons.check_circle_rounded,
+                            size: 20,
+                            color: !cp.isScanned ? palette.muted : badgeColor,
+                          ),
+                        ],
+                      ),
+                    );
+                  }(),
+                ],
               ],
             ),
           ),
