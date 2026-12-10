@@ -404,6 +404,7 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
         incident.worker ?? '',
         ...incident.helperNames,
         incident.reporter,
+        incident.data['linked_search'] as String? ?? '',
       ].join(' ').toLowerCase().contains(search);
     }).toList()..sort((a, b) {
       if (widget.page == CorrectiveAdminPage.evidence) {
@@ -426,6 +427,12 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
         if (requested != 0) return requested;
       }
       if (widget.page == CorrectiveAdminPage.incidents) {
+        int groupRank(CorrectiveIncident incident) =>
+            !incident.closed && !incident.archived && incident.reportAmount > 1
+            ? incident.reportAmount
+            : 0;
+        final groups = groupRank(b).compareTo(groupRank(a));
+        if (groups != 0) return groups;
         int reviewRank(CorrectiveIncident incident) =>
             _matchesWorkQueue(incident, CorrectiveAdminPage.incidents) &&
                 incident.status == 'reported'
@@ -890,8 +897,9 @@ class _AdminIncidentState extends State<_AdminIncident> {
   Future<void> _linkedReports(CorrectiveIncident incident) async {
     final request = widget.repository.client
         .from('corrective_incident')
-        .select('reference,title,reporter_name,location_detail,description')
+        .select('id,reference,title,reporter_name,location_detail,description')
         .eq('merged_into', incident.id)
+        .isFilter('withdrawn_at', null)
         .order('reference');
     await showDialog<void>(
       context: context,
@@ -924,6 +932,13 @@ class _AdminIncidentState extends State<_AdminIncident> {
                         ),
                         subtitle: Text(
                           '${row['reporter_name']} · ${row['location_detail']}\n${row['description']}',
+                        ),
+                        trailing: TextButton(
+                          onPressed: () {
+                            Navigator.pop(dialog);
+                            unawaited(_compare(incident, row, linked: true));
+                          },
+                          child: const Text('Compare'),
                         ),
                       ),
                   ],
@@ -1101,52 +1116,126 @@ class _AdminIncidentState extends State<_AdminIncident> {
 
   Future<void> _compare(
     CorrectiveIncident incident,
-    CorrectiveRow match,
-  ) async {
+    CorrectiveRow match, {
+    bool linked = false,
+  }) async {
     final detail = widget.repository.detail(match['id'] as String);
-    final merge = await showDialog<bool>(
+    final comparison = await showDialog<(String, String)>(
       context: context,
-      builder: (dialog) => AlertDialog(
-        title: const Text('Compare possible duplicates'),
-        content: SizedBox(
-          width: 680,
-          child: SingleChildScrollView(
-            child: FutureBuilder(
-              future: detail,
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return CorrectiveMessage(correctiveError(snapshot.error!));
-                }
-                if (!snapshot.hasData) return const LinearProgressIndicator();
-                return Column(
-                  children: [
-                    IncidentSummary(incident, widget.repository),
-                    correctiveGap(12),
-                    IncidentSummary(snapshot.data!.incident, widget.repository),
-                  ],
-                );
-              },
+      builder: (dialog) => FutureBuilder(
+        future: detail,
+        builder: (context, snapshot) {
+          final other = snapshot.data?.incident;
+          final ordered = [incident, ?other]
+            ..sort((a, b) {
+              final date = a.created.compareTo(b.created);
+              return date != 0
+                  ? date
+                  : (a.data['reference'] as int).compareTo(
+                      b.data['reference'] as int,
+                    );
+            });
+          final canMerge =
+              !linked &&
+              other != null &&
+              !ordered.first.closed &&
+              !ordered.first.archived &&
+              const {
+                'reported',
+                'needs_info',
+                'inspection',
+              }.contains(ordered.last.status);
+          return AlertDialog(
+            title: Text(
+              linked ? 'Compare linked reports' : 'Compare possible duplicates',
             ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialog, false),
-            child: const Text('Keep separate'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialog, true),
-            child: const Text('Merge reports'),
-          ),
-        ],
+            content: SizedBox(
+              width: 1000,
+              child: snapshot.hasError
+                  ? CorrectiveMessage(correctiveError(snapshot.error!))
+                  : other == null
+                  ? const LinearProgressIndicator()
+                  : LayoutBuilder(
+                      builder: (context, constraints) => SingleChildScrollView(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: SizedBox(
+                            width: constraints.maxWidth
+                                .clamp(620.0, 1000.0)
+                                .toDouble(),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              spacing: 16,
+                              children: [
+                                for (final (i, report) in ordered.indexed)
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      spacing: 8,
+                                      children: [
+                                        CorrectiveHeading(
+                                          i == 0
+                                              ? 'Earlier report'
+                                              : 'Later report',
+                                        ),
+                                        Text(correctiveTime(report.created)),
+                                        IncidentSummary(
+                                          report,
+                                          widget.repository,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog),
+                child: Text(linked ? 'Close' : 'Keep separate'),
+              ),
+              if (!linked)
+                FilledButton(
+                  onPressed: canMerge
+                      ? () => Navigator.pop(dialog, (
+                          ordered.first.id,
+                          ordered.last.id,
+                        ))
+                      : null,
+                  child: const Text('Merge into earlier report'),
+                ),
+            ],
+          );
+        },
       ),
     );
-    if (mounted && merge == true) {
-      await _withNote(
-        'merge',
-        'Link to this existing case',
-        data: {'primary_id': match['id']},
+    if (!mounted || comparison == null) return;
+    final note = await showDialog<String>(
+      context: context,
+      builder: (_) => const _NoteDialog('Merge into earlier report'),
+    );
+    if (!mounted || note == null || _busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.repository.mergeComparison(
+        comparison.$1,
+        comparison.$2,
+        note,
       );
+      widget.onChange();
+      if (mounted) _refresh();
+    } on Exception catch (error) {
+      if (mounted) setState(() => _error = correctiveError(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -1156,7 +1245,6 @@ class _AdminIncidentState extends State<_AdminIncident> {
     bool disabled,
   ) {
     final triage = options['triage'] as CorrectiveRow? ?? const {};
-    final matches = correctiveRows(options['duplicates']);
     final evidenceQuality = triage['media_kind'] == 'video'
         ? 'Video duration verified.'
         : switch (triage['evidence_quality']) {
@@ -1225,27 +1313,51 @@ class _AdminIncidentState extends State<_AdminIncident> {
               ),
             ],
           ),
-          if (matches.isNotEmpty) ...[
-            correctiveGap(14),
-            const CorrectiveHeading('Possible duplicates'),
-            for (final match in matches)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(match['title'] as String),
-                subtitle: Text(
-                  [
-                    'CM-${match['reference'].toString().padLeft(4, '0')} · ${correctiveStatuses[match['status']] ?? match['status']}',
-                    '${match['text_similarity'] ?? match['similarity']}% text similarity',
-                    if (match['photo_similarity'] case final num photo)
-                      '${photo.toInt()}% photo similarity',
-                  ].join('\n'),
-                ),
-                trailing: TextButton(
-                  onPressed: disabled ? null : () => _compare(incident, match),
-                  child: const Text('Compare'),
-                ),
+        ],
+      ),
+    );
+  }
+
+  Widget _duplicateReports(
+    CorrectiveIncident incident,
+    CorrectiveRow options,
+    bool disabled,
+  ) {
+    final matches = correctiveRows(options['duplicates']);
+    final linked = options['linked_count'] as int? ?? 0;
+    if (matches.isEmpty && linked == 0) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: CorrectiveDetailSection(
+        title: 'Possible duplicates',
+        icon: Icons.link_outlined,
+        children: [
+          if (linked > 0)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text('${linked + 1} reports for this case'),
+              trailing: TextButton(
+                onPressed: disabled ? null : () => _linkedReports(incident),
+                child: const Text('View linked reports'),
               ),
-          ],
+            ),
+          for (final match in matches)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(match['title'] as String),
+              subtitle: Text(
+                [
+                  'CM-${match['reference'].toString().padLeft(4, '0')} · ${correctiveStatuses[match['status']] ?? match['status']}',
+                  '${match['text_similarity'] ?? match['similarity']}% text similarity',
+                  if (match['photo_similarity'] case final num photo)
+                    '${photo.toInt()}% photo similarity',
+                ].join('\n'),
+              ),
+              trailing: TextButton(
+                onPressed: disabled ? null : () => _compare(incident, match),
+                child: const Text('Compare'),
+              ),
+            ),
         ],
       ),
     );
@@ -1624,6 +1736,8 @@ class _AdminIncidentState extends State<_AdminIncident> {
                   correctiveGap(),
                 ],
                 if (panel == _IncidentPanel.report) ...[
+                  if (options != null && !incident.closed && !incident.archived)
+                    _duplicateReports(incident, options, disabled),
                   IncidentSummary(
                     incident,
                     widget.repository,
@@ -1730,6 +1844,10 @@ class _AdminIncidentState extends State<_AdminIncident> {
                         'external',
                       }.contains(incident.status))
                     _dispatch(incident, options, disabled),
+                  if (options != null && incident.revisions.isNotEmpty) ...[
+                    correctiveGap(),
+                    CorrectiveReportRevisions(incident, widget.repository),
+                  ],
                 ],
                 if (panel == _IncidentPanel.evidence) ...[
                   if (detail.visits.isEmpty)

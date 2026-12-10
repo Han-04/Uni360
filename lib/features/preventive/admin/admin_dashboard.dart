@@ -745,6 +745,7 @@ class _Workspace extends StatefulWidget {
 enum _AdminSection {
   overview('Schedule Task Overview', Icons.dashboard_outlined),
   accounts('Account Management', Icons.manage_accounts_outlined),
+  reporters('Reporter Management', Icons.people_outline),
   workforce('Workforce Management', Icons.groups_outlined),
   facilities('Facilities', Icons.apartment_outlined),
   scheduling('Task Template', Icons.fact_check_outlined),
@@ -1099,6 +1100,7 @@ class _WorkspaceState extends State<_Workspace> {
                   ),
                   for (final section in const [
                     _AdminSection.accounts,
+                    _AdminSection.reporters,
                     _AdminSection.workforce,
                     _AdminSection.facilities,
                   ])
@@ -1114,9 +1116,10 @@ class _WorkspaceState extends State<_Workspace> {
                     ),
                   if (widget.corrective != null)
                     _SidebarNavItem(
-                      key: const ValueKey(
-                        ('corrective-nav', CorrectiveAdminPage.settings),
-                      ),
+                      key: const ValueKey((
+                        'corrective-nav',
+                        CorrectiveAdminPage.settings,
+                      )),
                       label: CorrectiveAdminPage.settings.label,
                       icon: CorrectiveAdminPage.settings.icon,
                       selected: correctivePage == CorrectiveAdminPage.settings,
@@ -1330,10 +1333,15 @@ class _WorkspaceState extends State<_Workspace> {
             data: data,
             open: openOverviewDestination,
           ),
-          _AdminSection.accounts => DialogTheme(
+          _AdminSection.accounts || _AdminSection.reporters => DialogTheme(
             data: DialogTheme.of(context)
                 .copyWith(elevation: 28, shadowColor: const Color(0xA6142234)),
-            child: AdminAccounts(data: data, superAdmin: superAdmin),
+            child: AdminAccounts(
+              key: ValueKey(selected),
+              data: data,
+              superAdmin: superAdmin,
+              reportersOnly: selected == _AdminSection.reporters,
+            ),
           ),
           _AdminSection.workforce => AdminWorkforce(data: data),
           _AdminSection.facilities => AdminFacilities(

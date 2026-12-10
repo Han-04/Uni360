@@ -30,7 +30,9 @@ abstract interface class CorrectiveVoiceBackend {
   Future<void> resume();
   Future<Uint8List?> stop();
   Future<double?> level();
+  ValueListenable<bool> get previewPlaying;
   Future<void> play(Uint8List bytes);
+  Future<void> pausePreview();
   Future<void> close();
 }
 
@@ -49,41 +51,53 @@ Future<void> showCorrectiveVoicePreview(
   CorrectiveVoiceBackend backend,
   Uint8List bytes,
 ) async {
-  var playing = false;
+  var busy = false;
   try {
     await showDialog<void>(
       context: context,
+      barrierDismissible: false,
       builder: (dialog) => StatefulBuilder(
         builder: (context, refresh) {
           return PopScope(
-            canPop: !playing,
+            canPop: !busy,
             child: AlertDialog(
               title: const Text('Voice message'),
-              content: FilledButton.icon(
-                onPressed: playing
-                    ? null
-                    : () async {
-                        refresh(() => playing = true);
-                        try {
-                          await backend.play(bytes);
-                        } on Exception {
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Could not play the recording.'),
-                              ),
-                            );
+              content: ValueListenableBuilder<bool>(
+                valueListenable: backend.previewPlaying,
+                builder: (context, playing, _) => FilledButton.tonalIcon(
+                  onPressed: busy
+                      ? null
+                      : () async {
+                          refresh(() => busy = true);
+                          try {
+                            if (playing) {
+                              await backend.pausePreview();
+                            } else {
+                              await backend.play(bytes);
+                            }
+                          } on Exception {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Could not control the recording.',
+                                  ),
+                                ),
+                              );
+                            }
+                          } finally {
+                            if (context.mounted) refresh(() => busy = false);
                           }
-                        } finally {
-                          if (context.mounted) refresh(() => playing = false);
-                        }
-                      },
-                icon: const Icon(Icons.play_arrow),
-                label: const Text('Play voice message'),
+                        },
+                  icon: Icon(playing ? Icons.pause : Icons.play_arrow),
+                  label: Text(
+                    playing ? 'Pause voice message' : 'Play voice message',
+                  ),
+                ),
               ),
               actions: [
                 TextButton(
-                  onPressed: playing ? null : () => Navigator.pop(dialog),
+                  onPressed: busy ? null : () => Navigator.pop(dialog),
                   child: const Text('Close'),
                 ),
               ],
@@ -262,15 +276,26 @@ class _VoiceRecorderState extends State<_VoiceRecorder> {
                         icon: const Icon(Icons.stop_rounded),
                       )
                     else if (_draft case final bytes?)
-                      IconButton(
-                        tooltip: 'Play recorded message',
-                        onPressed: _busy
-                            ? null
-                            : () => _run(
-                                () => widget.backend.play(bytes),
-                                'Could not play the recording.',
-                              ),
-                        icon: const Icon(Icons.play_arrow_rounded),
+                      ValueListenableBuilder<bool>(
+                        valueListenable: widget.backend.previewPlaying,
+                        builder: (_, playing, _) => IconButton(
+                          tooltip: playing
+                              ? 'Pause recorded message'
+                              : 'Play recorded message',
+                          onPressed: _busy
+                              ? null
+                              : () => _run(
+                                  playing
+                                      ? widget.backend.pausePreview
+                                      : () => widget.backend.play(bytes),
+                                  'Could not control the recording.',
+                                ),
+                          icon: Icon(
+                            playing
+                                ? Icons.pause_rounded
+                                : Icons.play_arrow_rounded,
+                          ),
+                        ),
                       )
                     else
                       IconButton(

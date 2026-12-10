@@ -194,8 +194,12 @@ class CorrectiveBadge extends StatelessWidget {
         )
       : CorrectiveBadge(urgency, alert: correctiveHighPriority(urgency));
 
-  factory CorrectiveBadge.status(CorrectiveIncident incident) {
-    final (foreground, background) = switch (incident.status) {
+  factory CorrectiveBadge.status(
+    CorrectiveIncident incident, {
+    bool reporterView = false,
+  }) {
+    final status = reporterView ? incident.reporterStatus : incident.status;
+    final (foreground, background) = switch (status) {
       _ when incident.withdrawn => (_withdrawnInk, _withdrawnFill),
       'reported' ||
       'needs_info' ||
@@ -208,7 +212,7 @@ class CorrectiveBadge extends StatelessWidget {
       _ => (null, null),
     };
     return CorrectiveBadge(
-      incident.statusLabel,
+      reporterView ? incident.reporterStatusLabel : incident.statusLabel,
       foreground: foreground,
       background: background,
     );
@@ -252,10 +256,12 @@ class IncidentTile extends StatelessWidget {
     super.key,
     required this.onOpen,
     this.selected = false,
+    this.reporterView = false,
   });
   final CorrectiveIncident incident;
   final VoidCallback onOpen;
   final bool selected;
+  final bool reporterView;
 
   @override
   Widget build(BuildContext context) => Material(
@@ -294,7 +300,10 @@ class IncidentTile extends StatelessWidget {
                         ),
                       ),
                       CorrectiveBadge.priority(incident.urgency),
-                      CorrectiveBadge.status(incident),
+                      CorrectiveBadge.status(
+                        incident,
+                        reporterView: reporterView,
+                      ),
                       if (incident.reportAmount > 1)
                         Text('${incident.reportAmount} reports'),
                     ],
@@ -571,16 +580,61 @@ class CorrectiveAttachmentHistory extends StatelessWidget {
   );
 }
 
+class CorrectiveReportRevisions extends StatelessWidget {
+  const CorrectiveReportRevisions(this.incident, this.repository, {super.key});
+
+  final CorrectiveIncident incident;
+  final CorrectiveRepository repository;
+
+  @override
+  Widget build(BuildContext context) => CorrectiveDetailSection(
+    title: 'Report submission history',
+    icon: Icons.history,
+    children: [
+      for (final (index, revision) in incident.revisions.indexed)
+        ExpansionTile(
+          title: Text(
+            index == 0 ? 'Original submission' : 'Submission ${index + 1}',
+          ),
+          subtitle: Text(
+            correctiveTime(DateTime.parse(revision['created_at'] as String)),
+          ),
+          expandedCrossAxisAlignment: CrossAxisAlignment.start,
+          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+          children: [
+            Text(
+              revision['title'] as String,
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            correctiveGap(4),
+            Text(revision['location'] as String),
+            Text(revision['description'] as String),
+            if (revision['attachments'] case final List paths
+                when paths.isNotEmpty) ...[
+              correctiveGap(10),
+              CorrectiveEvidenceGallery(
+                repository: repository,
+                paths: paths.cast<String>(),
+              ),
+            ],
+          ],
+        ),
+    ],
+  );
+}
+
 class IncidentSummary extends StatelessWidget {
   const IncidentSummary(
     this.incident,
     this.repository, {
     super.key,
     this.showHeading = true,
+    this.reporterView = false,
   });
   final CorrectiveIncident incident;
   final CorrectiveRepository repository;
   final bool showHeading;
+  final bool reporterView;
 
   @override
   Widget build(BuildContext context) {
@@ -607,7 +661,11 @@ class IncidentSummary extends StatelessWidget {
                 children: [
                   if (showHeading) CorrectiveBadge(incident.reference),
                   CorrectiveBadge.priority(incident.urgency),
-                  if (showHeading) CorrectiveBadge.status(incident),
+                  if (showHeading)
+                    CorrectiveBadge.status(
+                      incident,
+                      reporterView: reporterView,
+                    ),
                 ],
               ),
               if (showHeading)
@@ -653,7 +711,7 @@ class IncidentSummary extends StatelessWidget {
               _IncidentDetailField('Assigned to', worker),
             if (incident.due case final due?)
               _IncidentDetailField('Response window ends', correctiveTime(due)),
-            if (linkedReference is int)
+            if (!reporterView && linkedReference is int)
               _IncidentDetailField(
                 'Linked case',
                 'CM-${linkedReference.toString().padLeft(4, '0')} · $linkedStatus',
@@ -872,7 +930,7 @@ class CorrectiveVoiceMessage extends StatelessWidget {
   final String path;
 
   Future<void> _play(BuildContext context) async {
-    final source = Future<String>.sync(() => repository.photoUrl(path));
+    late final source = Future<String>.sync(() => repository.photoUrl(path));
     await showDialog<void>(
       context: context,
       builder: (dialog) => AlertDialog(
@@ -1146,14 +1204,20 @@ bool matchesCampusLocation(String path, String query) {
 }
 
 class CorrectiveStage extends StatelessWidget {
-  const CorrectiveStage(this.incident, {super.key});
+  const CorrectiveStage(this.incident, {super.key, this.reporterView = false});
 
   final CorrectiveIncident incident;
+  final bool reporterView;
 
   @override
   Widget build(BuildContext context) {
-    final stage = switch (incident.status) {
-      _ when incident.closed || incident.archived => 'Outcome',
+    final stage = switch (reporterView
+        ? incident.reporterStatus
+        : incident.status) {
+      _
+          when (reporterView ? incident.reporterClosed : incident.closed) ||
+              incident.archived =>
+        'Outcome',
       'reported' || 'needs_info' || 'inspection' => 'Review',
       'submitted' => 'Verification',
       _ => 'Repair',

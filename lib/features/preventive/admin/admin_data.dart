@@ -191,7 +191,7 @@ class AdminData {
   }
 
   Future<AdminRow> accounts(String action, AdminRow values) async {
-    if (action == 'list') {
+    if (action == 'list' && values['targetRole'] != 'reporter') {
       final result = await client.rpc<AdminRow>(
         'list_managed_accounts',
         params: {
@@ -307,10 +307,10 @@ class AdminData {
     final candidates = [
       for (final row in adminRows(rawRows))
         if (term.isEmpty || parentEffective)
-        {
-          ...row,
-          'effective_active': row['is_active'] == true && parentEffective,
-        },
+          {
+            ...row,
+            'effective_active': row['is_active'] == true && parentEffective,
+          },
     ];
     return (
       trail: resolvedTrail,
@@ -474,10 +474,7 @@ class AdminData {
   }) async => adminRows(
     await client.rpc(
       'schedule_template_options',
-      params: {
-        'schedule_kind': kind,
-        'target_schedule': ?scheduleId,
-      },
+      params: {'schedule_kind': kind, 'target_schedule': ?scheduleId},
     ),
   );
 
@@ -944,10 +941,7 @@ class AdminData {
         .range(page * 25, (page + 1) * 25);
   }
 
-  List<String> matchingWorkerIds(
-    Map<String, AdminRow> workers,
-    String search,
-  ) {
+  List<String> matchingWorkerIds(Map<String, AdminRow> workers, String search) {
     final term = search.trim().toLowerCase();
     if (term.isEmpty) return workers.keys.toList();
     return [

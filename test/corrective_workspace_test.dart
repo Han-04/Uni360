@@ -1,15 +1,18 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uni360/app/uni360_app.dart';
 import 'package:uni360/core/theme/app_theme.dart';
 import 'package:uni360/core/widgets/phone_viewport.dart';
 import 'package:uni360/features/corrective/corrective_admin.dart';
+import 'package:uni360/features/corrective/corrective_access.dart';
 import 'package:uni360/features/corrective/corrective_analytics.dart';
 import 'package:uni360/features/corrective/corrective_case_pdf.dart';
 import 'package:uni360/features/corrective/corrective_mobile.dart';
@@ -56,10 +59,23 @@ class _CorrectiveFixture extends CorrectiveRepository {
   final candidates = <CorrectiveRow>[];
   String? assistanceRequestedAt;
   CorrectiveRow? submittedReport;
+  String? existingReport;
+  final reportingLocations = <String, CorrectiveRow>{};
+  final reportingLookups = <String>[];
 
   @override
-  Future<void> report(CorrectiveRow report, {String? photo}) async {
+  Future<CorrectiveRow?> reportingLocation(String facilityId) async {
+    reportingLookups.add(facilityId);
+    return reportingLocations[facilityId];
+  }
+
+  @override
+  Future<String?> repeatCandidate(CorrectiveRow report) async => existingReport;
+
+  @override
+  Future<String> report(CorrectiveRow report, {String? photo}) async {
     submittedReport = report;
+    return (report['repeat_of'] ?? report['id']) as String;
   }
 
   @override
@@ -241,6 +257,45 @@ class _CorrectiveFixture extends CorrectiveRepository {
   }
 }
 
+class _ReportingCamera extends MobileScannerPlatform {
+  final captures = StreamController<BarcodeCapture>.broadcast();
+  bool started = false;
+
+  @override
+  Stream<BarcodeCapture> get barcodesStream => captures.stream;
+
+  @override
+  Stream<TorchState> get torchStateStream => const Stream.empty();
+
+  @override
+  Stream<double> get zoomScaleStateStream => const Stream.empty();
+
+  @override
+  Future<MobileScannerViewAttributes> start(StartOptions options) async {
+    started = true;
+    return const MobileScannerViewAttributes(
+      cameraDirection: CameraFacing.back,
+      currentTorchMode: TorchState.off,
+      size: Size(720, 1280),
+    );
+  }
+
+  @override
+  Widget buildCameraView() => const ColoredBox(color: Colors.black);
+
+  @override
+  Future<void> updateScanWindow(Rect? window) async {}
+
+  @override
+  Future<void> stop() async {}
+
+  @override
+  Future<void> dispose() async {}
+
+  void scan(String code) =>
+      captures.add(BarcodeCapture(barcodes: [Barcode(rawValue: code)]));
+}
+
 class _AdminFixture extends AdminData {
   _AdminFixture(super.client);
 
@@ -319,6 +374,107 @@ Future<void> _tapVisible(WidgetTester tester, Finder target) async {
 }
 
 void main() {
+  testWidgets('A signup confirmation opens the Uni360 sign-in form', (
+    tester,
+  ) async {
+    final links = StreamController<Uri>();
+    addTearDown(links.close);
+    await tester.pumpWidget(
+      Uni360App(
+        accounts: TestAccounts(),
+        loadAssignedWork: (_, _) async => [],
+        corrective: _CorrectiveFixture('guest', status: 'reported'),
+        confirmationLinks: links.stream,
+      ),
+    );
+    expect(find.text('Welcome to Uni360'), findsOneWidget);
+    links.add(correctiveRecoveryUri);
+    await tester.pumpAndSettle();
+    expect(find.text('Welcome to Uni360'), findsOneWidget);
+    links.add(correctiveConfirmationUri);
+    await tester.pumpAndSettle();
+    expect(find.text('Welcome Back'), findsOneWidget);
+    expect(find.text('Welcome to Uni360'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Welcome opens the camera before the public incident form', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const active = '12345678-1234-1234-1234-123456789abc';
+    const inactive = '12345678-1234-1234-1234-123456789def';
+    final repository = _CorrectiveFixture('guest', status: 'reported');
+    repository.reportingLocations[active] = {
+      'block': 'Block A',
+      'level': 'Level 1',
+      'room': 'A118',
+    };
+    final previousCamera = MobileScannerPlatform.instance;
+    final camera = _ReportingCamera();
+    MobileScannerPlatform.instance = camera;
+    addTearDown(() async {
+      MobileScannerPlatform.instance = previousCamera;
+      await camera.captures.close();
+    });
+
+    await tester.pumpWidget(
+      Uni360App(
+        accounts: TestAccounts(),
+        loadAssignedWork: (_, _) async => [],
+        corrective: repository,
+      ),
+    );
+    expect(
+      find.widgetWithText(OutlinedButton, 'Report an incident'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Tap to scan a Reporting QR'));
+    await tester.pumpAndSettle();
+    expect(camera.started, isTrue);
+    expect(find.byType(ScanWindowOverlay), findsOneWidget);
+    expect(find.byType(IncidentReportScreen), findsNothing);
+
+    camera.scan('facility-check-in-token');
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'This QR code is unverified. Scan the Reporting QR displayed at the facility.',
+      ),
+      findsOneWidget,
+    );
+    expect(repository.reportingLookups, isEmpty);
+
+    camera.scan('uni360-report:$inactive');
+    await tester.pumpAndSettle();
+    expect(
+      find.text('This Reporting QR location is inactive.'),
+      findsOneWidget,
+    );
+    expect(find.byType(IncidentReportScreen), findsNothing);
+
+    camera.scan(
+      'https://example.invalid/functions/v1/uni360-reporting?reportFacility=$active',
+    );
+    await tester.pumpAndSettle();
+    expect(repository.reportingLookups, [inactive, active]);
+    expect(find.byType(MobileScanner), findsNothing);
+    final form = tester.widget<IncidentReportScreen>(
+      find.byType(IncidentReportScreen),
+    );
+    expect(form.initialFacility, active);
+    expect(form.onGuestRegister, isNotNull);
+    expect(find.widgetWithText(InputDecorator, 'A118'), findsOneWidget);
+    expect(find.text('Scan facility QR'), findsNothing);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Welcome to Uni360'), findsOneWidget);
+  });
+
   testWidgets(
     'Voice evidence opens an in-app dialog when the file cannot load',
     (tester) async {
@@ -1090,6 +1246,11 @@ void main() {
     );
     await _openAdminQueue(tester, repository);
     await _tapVisible(tester, find.text('Burst pipe'));
+    await tester.scrollUntilVisible(
+      find.textContaining('87%'),
+      160,
+      scrollable: find.byType(Scrollable).last,
+    );
     expect(find.textContaining('87%'), findsOneWidget);
     expect(find.text('Assign approved work'), findsNothing);
     await _tapVisible(tester, find.text('Review and approve'));
@@ -1131,6 +1292,10 @@ void main() {
   testWidgets(
     'Declining GPS still submits the incident without a location pin',
     (tester) async {
+      tester.view.physicalSize = const Size(800, 1100);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
       final reporter = _CorrectiveFixture('reporter', status: 'reported');
       await tester.pumpWidget(
         MaterialApp(
@@ -1152,6 +1317,8 @@ void main() {
         await tester.ensureVisible(field);
         await tester.enterText(field, value);
       }
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
       await _tapVisible(tester, find.text('Review and submit'));
       await tester.tap(find.text('Submit report'));
       await tester.pumpAndSettle();
@@ -1164,6 +1331,61 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('A repeat must be confirmed and opens the original report', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1100);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final reporter = _CorrectiveFixture('reporter', status: 'reported')
+      ..existingReport = _CorrectiveFixture.id;
+    IncidentReportResult? result;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: IncidentReportScreen(
+          reporter,
+          initialFacility: 'facility',
+          administrator: true,
+          onExit: (value) => result = value,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (final (label, value) in [
+      ('Exact location', 'First floor'),
+      ('Short title', 'Broken light'),
+      ('What happened?', 'The light has stopped working.'),
+    ]) {
+      final field = find.widgetWithText(TextFormField, label);
+      await tester.ensureVisible(field);
+      await tester.enterText(field, value);
+    }
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    Future<void> review() async {
+      await _tapVisible(tester, find.text('Review and submit'));
+      await tester.tap(find.text('Submit report'));
+      await tester.pumpAndSettle();
+      expect(find.text('You already reported this incident'), findsOneWidget);
+    }
+
+    await review();
+    await tester.tap(find.text('Go back'));
+    await tester.pumpAndSettle();
+    expect(reporter.submittedReport, isNull);
+    await review();
+    await tester.tap(find.text('Update existing report'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('No, continue'));
+    await tester.pumpAndSettle();
+    expect(reporter.submittedReport?['repeat_of'], _CorrectiveFixture.id);
+    expect(find.text('Report updated'), findsOneWidget);
+    await tester.tap(find.text('Track report'));
+    await tester.pumpAndSettle();
+    expect(result, (id: _CorrectiveFixture.id, openDetails: true));
+  });
 
   testWidgets('Facility search matches the requested block', (tester) async {
     final reporter = _CorrectiveFixture('reporter', status: 'reported')

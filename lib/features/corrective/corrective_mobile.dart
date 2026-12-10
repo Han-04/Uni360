@@ -288,7 +288,8 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
             .where(
               (incident) =>
                   incident.reporterId == widget.account.id &&
-                  !incident.withdrawn,
+                  !incident.withdrawn &&
+                  incident.repeatOf == null,
             )
             .toList()
           ..sort((a, b) => b.created.compareTo(a.created));
@@ -443,15 +444,15 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
     final all = (_items ?? []).where((incident) {
       return assigned
           ? incident.workerId == actor || incident.helperIds.contains(actor)
-          : incident.reporterId == actor;
+          : incident.reporterId == actor && incident.repeatOf == null;
     }).toList();
     final items = all.where((incident) {
       final status = incident.data['withdrawn_at'] == null
-          ? incident.status
+          ? (assigned ? incident.status : incident.reporterStatus)
           : 'withdrawn';
       final matchesStatus = switch (_effectiveStatus) {
         '' => true,
-        'open' => !incident.closed,
+        'open' => !(assigned ? incident.closed : incident.reporterClosed),
         _ => status == _effectiveStatus,
       };
       return (_priority == null || incident.urgency == _priority) &&
@@ -467,11 +468,15 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
     }
     final open = all
         .where(
-          (incident) => !closedCorrectiveStatuses.contains(incident.status),
+          (incident) => !(assigned ? incident.closed : incident.reporterClosed),
         )
         .length;
     final resolved = all
-        .where((incident) => incident.status == 'resolved')
+        .where(
+          (incident) =>
+              (assigned ? incident.status : incident.reporterStatus) ==
+              'resolved',
+        )
         .length;
     final awaitingReply = assigned
         ? null
@@ -529,7 +534,11 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
       for (final incident in items)
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
-          child: IncidentTile(incident, onOpen: () => _open(incident.id)),
+          child: IncidentTile(
+            incident,
+            reporterView: !assigned,
+            onOpen: () => _open(incident.id),
+          ),
         ),
     ];
   }
@@ -574,10 +583,11 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
               child: Text('Open incidents'),
             ),
             for (final entry in correctiveStatuses.entries)
-              DropdownMenuItem(
-                value: entry.key,
-                child: Text(entry.value, overflow: TextOverflow.ellipsis),
-              ),
+              if (entry.key != 'merged')
+                DropdownMenuItem(
+                  value: entry.key,
+                  child: Text(entry.value, overflow: TextOverflow.ellipsis),
+                ),
             const DropdownMenuItem(
               value: 'withdrawn',
               child: Text('Withdrawn'),
@@ -1308,9 +1318,9 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
           return ListView(
             padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
             children: [
-              IncidentSummary(incident, widget.repository),
+              IncidentSummary(incident, widget.repository, reporterView: true),
               correctiveGap(),
-              CorrectiveStage(incident),
+              CorrectiveStage(incident, reporterView: true),
               if (incident.reporterId == widget.account.id &&
                   incident.priorReportPhotos.isNotEmpty) ...[
                 correctiveGap(),
@@ -1488,6 +1498,11 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
                   ),
                   correctiveGap(),
                 ],
+              ],
+              if (incident.reporterId == widget.account.id &&
+                  incident.revisions.isNotEmpty) ...[
+                correctiveGap(),
+                CorrectiveReportRevisions(incident, widget.repository),
               ],
             ],
           );

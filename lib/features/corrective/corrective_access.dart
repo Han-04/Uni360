@@ -14,24 +14,33 @@ const correctiveGuestEmailKey = 'uni360.corrective.guest_email';
 final _email = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
 final _campusId = RegExp(r'^[A-Z0-9-]{3,40}$');
 const _recoveryFlag = 'uni360_recovery';
+const _confirmationFlag = 'uni360_confirm';
 
-Uri get correctiveRecoveryUri => kIsWeb
+Uri get correctiveRecoveryUri => _authCallback(_recoveryFlag);
+Uri get correctiveConfirmationUri => _authCallback(_confirmationFlag);
+
+Uri _authCallback(String flag) => kIsWeb
     ? Uri(
         scheme: Uri.base.scheme,
         host: Uri.base.host,
         port: Uri.base.port,
         path: Uri.base.path,
-        queryParameters: {_recoveryFlag: '1'},
+        queryParameters: {flag: '1'},
       )
-    : Uri.parse('com.example.uni360://auth/callback?$_recoveryFlag=1');
+    : Uri.parse('com.example.uni360://auth/callback?$flag=1');
 
-bool isCorrectiveRecoveryUri(Uri uri) {
-  final expected = correctiveRecoveryUri;
+bool isCorrectiveRecoveryUri(Uri uri) =>
+    _matchesAuthCallback(uri, _recoveryFlag);
+bool isCorrectiveConfirmationUri(Uri uri) =>
+    _matchesAuthCallback(uri, _confirmationFlag);
+
+bool _matchesAuthCallback(Uri uri, String flag) {
+  final expected = _authCallback(flag);
   return uri.scheme == expected.scheme &&
       uri.host == expected.host &&
       uri.port == expected.port &&
       uri.path == expected.path &&
-      uri.queryParameters[_recoveryFlag] == '1';
+      uri.queryParameters[flag] == '1';
 }
 
 class CorrectiveAccessScreen extends StatefulWidget {
@@ -59,6 +68,7 @@ class _CorrectiveAccessScreenState extends State<CorrectiveAccessScreen> {
   final _password = TextEditingController();
   bool _busy = false;
   bool _obscure = true;
+  bool _obscureConfirmation = true;
   String? _notice;
 
   @override
@@ -83,6 +93,7 @@ class _CorrectiveAccessScreenState extends State<CorrectiveAccessScreen> {
         final response = await widget.client.auth.signUp(
           email: email,
           password: _password.text,
+          emailRedirectTo: correctiveConfirmationUri.toString(),
           data: {
             'uni360_role': 'reporter',
             'campus_id': _id.text.trim().toUpperCase(),
@@ -197,7 +208,7 @@ class _CorrectiveAccessScreenState extends State<CorrectiveAccessScreen> {
               enabled: !_busy,
               obscureText: _obscure,
               maxLength: 72,
-              onFieldSubmitted: (_) => _submit(),
+              textInputAction: TextInputAction.next,
               decoration: style
                   .fieldDecoration('Password', Icons.lock_outline_rounded)
                   .copyWith(
@@ -210,6 +221,36 @@ class _CorrectiveAccessScreenState extends State<CorrectiveAccessScreen> {
               validator: (value) => (value?.length ?? 0) < 8
                   ? 'Use at least eight characters.'
                   : null,
+            ),
+          ),
+          const SizedBox(height: 10),
+          style.fieldSurface(
+            TextFormField(
+              enabled: !_busy,
+              obscureText: _obscureConfirmation,
+              textInputAction: TextInputAction.done,
+              onFieldSubmitted: (_) => _submit(),
+              decoration: style
+                  .fieldDecoration(
+                    'Confirm Password',
+                    Icons.lock_outline_rounded,
+                  )
+                  .copyWith(
+                    suffixIcon: style.passwordToggle(
+                      obscured: _obscureConfirmation,
+                      onPressed: () => setState(
+                        () => _obscureConfirmation = !_obscureConfirmation,
+                      ),
+                    ),
+                  ),
+              validator: (value) {
+                if (value == null || value.isEmpty) {
+                  return 'Confirm your password.';
+                }
+                return value == _password.text
+                    ? null
+                    : 'The passwords must match.';
+              },
             ),
           ),
         ],

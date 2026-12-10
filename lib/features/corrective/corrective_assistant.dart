@@ -344,7 +344,7 @@ class _CorrectiveAssistantState extends State<_CorrectiveAssistant> {
     return _reply(
       [
         '${incident.reference} · ${incident.title}',
-        '${incident.statusLabel} · ${incident.urgency} priority',
+        '${incident.reporterStatusLabel} · ${incident.urgency} priority',
         next,
         if (incident.worker case final worker?) 'Assigned worker: $worker.',
         if (wantsTime && !incident.closed)

@@ -14,10 +14,12 @@ class LoginScreen extends StatefulWidget {
     this.openAccess,
     this.openGuestReport,
     this.onFailedLogin,
+    this.initialSignIn = false,
   });
 
   final AccountController controller;
   final ValueNotifier<bool> darkAppearance;
+  final bool initialSignIn;
   final void Function(BuildContext context, bool register)? openAccess;
   final void Function(BuildContext context)? openGuestReport;
   final Future<void> Function(BuildContext context, String email)?
@@ -32,7 +34,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _email = TextEditingController();
   final _password = TextEditingController();
   bool _obscure = true;
-  bool _signInForm = false;
+  late bool _signInForm = widget.initialSignIn;
   String? _error;
 
   @override
@@ -130,10 +132,35 @@ class _LoginScreenState extends State<LoginScreen> {
       ),
       if (widget.openGuestReport case final openReport?) ...[
         const SizedBox(height: 32),
-        TextButton.icon(
-          onPressed: () => openReport(context),
-          icon: const Icon(Icons.qr_code_scanner),
-          label: const Text('Report an incident'),
+        style.secondarySurface(
+          OutlinedButton.icon(
+            style: style.secondaryButtonStyle.copyWith(
+              side: WidgetStatePropertyAll(
+                BorderSide(color: style.link, width: 1.5),
+              ),
+              padding: const WidgetStatePropertyAll(
+                EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              ),
+            ),
+            onPressed: () => openReport(context),
+            icon: const Icon(Icons.qr_code_scanner),
+            label: Column(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 3,
+              children: [
+                const Text(
+                  'Report an incident',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                Text(
+                  'Tap to scan a Reporting QR',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: style.muted, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
         ),
       ],
     ],

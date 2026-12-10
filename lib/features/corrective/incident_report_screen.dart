@@ -5,7 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' show FunctionException;
+import 'package:supabase_flutter/supabase_flutter.dart'
+    show FunctionException, PostgrestException;
 
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/neomorphic_theme.dart';
@@ -56,8 +57,23 @@ class IncidentReportScreen extends StatefulWidget {
     this.onExit,
     this.initialFacility,
     this.fromReportingQr = false,
-    this.onGuestRegister,
-  });
+  }) : onGuestRegister = null,
+       _publicLocation = null;
+
+  const IncidentReportScreen.publicReport(
+    this.repository, {
+    super.key,
+    this.darkAppearance,
+    required String facilityId,
+    required CorrectiveRow location,
+    required ValueChanged<String> this.onGuestRegister,
+  }) : initialFacility = facilityId,
+       _publicLocation = location,
+       pending = null,
+       recentLocation = null,
+       administrator = false,
+       onExit = null,
+       fromReportingQr = false;
   final CorrectiveRepository repository;
   final ValueNotifier<bool>? darkAppearance;
   final CorrectiveIncident? pending;
@@ -67,6 +83,7 @@ class IncidentReportScreen extends StatefulWidget {
   final String? initialFacility;
   final bool fromReportingQr;
   final ValueChanged<String>? onGuestRegister;
+  final CorrectiveRow? _publicLocation;
 
   @override
   State<IncidentReportScreen> createState() => _IncidentReportScreenState();
@@ -75,7 +92,9 @@ class IncidentReportScreen extends StatefulWidget {
 class _IncidentReportScreenState extends State<IncidentReportScreen> {
   final _form = GlobalKey<FormState>();
   late final _title = TextEditingController(text: widget.pending?.title);
-  late final _location = TextEditingController(text: widget.pending?.location);
+  late final _location = TextEditingController(
+    text: _guest ? _publicLocationLabel : widget.pending?.location,
+  );
   late final _description = TextEditingController(
     text: widget.pending?.description,
   );
@@ -83,8 +102,11 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
   late Future<CorrectiveRow> _catalog = _guest
       ? Future.value(const <String, dynamic>{'facilities': []})
       : widget.repository.catalog();
-  bool get _guest => widget.onGuestRegister != null;
-  CorrectiveRow? _guestLocation;
+  bool get _guest => widget._publicLocation != null;
+  String get _publicLocationLabel => const ['block', 'level', 'room']
+      .map((part) => widget._publicLocation?[part])
+      .whereType<String>()
+      .join(' / ');
   String? _guestEmail, _guestTicket;
   late String? _facility = widget.pending?.facilityId ?? widget.initialFacility;
   late bool _fixedReportingLocation = widget.fromReportingQr;
@@ -264,7 +286,7 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
     final code = await Navigator.of(context).push(
       correctivePage<String>(
         context,
-        builder: (_) => const CorrectiveFacilityScanner(),
+        builder: (_) => const CorrectiveFacilityScanner(showScanWindow: true),
       ),
     );
     if (!mounted || code == null) return;
@@ -274,34 +296,6 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
     });
     try {
       final linkFacility = reportingQrFacility(code);
-      if (_guest) {
-        if (linkFacility == null) {
-          throw const CorrectiveException(
-            'Scan the Reporting QR displayed at the facility.',
-          );
-        }
-        final location = await widget.repository.client.rpc<CorrectiveRow?>(
-          'corrective_reporting_qr_location',
-          params: {'facility': linkFacility},
-        );
-        if (location == null) {
-          throw const CorrectiveException(
-            'This Reporting QR location is inactive.',
-          );
-        }
-        if (mounted) {
-          setState(() {
-            if (_facility != linkFacility && _guestTicket != null) {
-              _id = widget.repository.newId();
-              _guestTicket = null;
-            }
-            _facility = linkFacility;
-            _guestLocation = location;
-            _suggestLocation(location.values.whereType<String>().join(' / '));
-          });
-        }
-        return;
-      }
       final facility =
           linkFacility ?? await widget.repository.lookupFacility(code);
       final locations = correctiveRows((await _catalog)['facilities']);
@@ -524,7 +518,7 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
             keyboardType: TextInputType.emailAddress,
             decoration: const InputDecoration(
               labelText: 'Email address',
-              helperText: 'Use this email to find your report in My Reports.',
+              helperText: 'This email is to track your report',
               helperMaxLines: 2,
               errorMaxLines: 3,
             ),
@@ -533,7 +527,7 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
                 ? 'An email address is needed to track your report.'
                 : isCorrectiveCampusEmail(email)
                 ? null
-                : 'Enter your TAR UMT student or staff email.',
+                : 'Use @student.tarc.edu.my or @tarc.edu.my.',
           ),
         ),
         actions: [
@@ -696,9 +690,7 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
       final facilities = correctiveRows((await _catalog)['facilities']);
       final facilityName =
           widget.pending?.facility ??
-          (_guest
-              ? _guestLocation!.values.whereType<String>().join(' / ')
-              : null) ??
+          (_guest ? _publicLocationLabel : null) ??
           facilities.firstWhere((row) => row['id'] == _facility)['label']
               as String;
       if (!mounted) return;
@@ -775,6 +767,39 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
         await _submitGuest();
         return;
       }
+      final issue = {
+        'facility_id': _facility,
+        'title': _title.text.trim(),
+        'description': _description.text.trim(),
+        'location_detail': _location.text.trim(),
+      };
+      Future<bool> confirmUpdate() async =>
+          mounted &&
+          await showDialog<bool>(
+                context: context,
+                builder: (dialog) => AlertDialog(
+                  title: const Text('You already reported this incident'),
+                  content: const Text(
+                    'Do you want to submit it again? Your existing report will be updated and this submission will be saved in its history.',
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(dialog, false),
+                      child: const Text('Go back'),
+                    ),
+                    FilledButton(
+                      onPressed: () => Navigator.pop(dialog, true),
+                      child: const Text('Update existing report'),
+                    ),
+                  ],
+                ),
+              ) ==
+              true;
+      var repeat = widget.pending == null
+          ? await widget.repository.repeatCandidate(issue)
+          : null;
+      if (repeat != null && !await confirmUpdate()) return;
+      if (!mounted) return;
       final paths = [...?widget.pending?.reportAttachments];
       String? primary;
       CorrectiveRow? diagnostics;
@@ -817,12 +842,9 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
           : null;
       if (!mounted) return;
       final report = {
+        ...issue,
         'id': _id,
-        'facility_id': _facility,
         'qr': _qr,
-        'title': _title.text.trim(),
-        'description': _description.text.trim(),
-        'location_detail': _location.text.trim(),
         'position': ?position,
         if (_voicePath != null) 'voice_path': _voicePath,
         if (paths.isNotEmpty) 'attachments': paths,
@@ -841,14 +863,26 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
         if (mounted) _exit((id: _id, openDetails: false));
         return;
       }
-      await widget.repository.report(report, photo: _stagedPath);
+      Future<String> save() => widget.repository.report({
+        ...report,
+        'repeat_of': ?repeat,
+      }, photo: _stagedPath);
+      String savedId;
+      try {
+        savedId = await save();
+      } on PostgrestException catch (error) {
+        if (error.code != 'P0360') rethrow;
+        repeat = await widget.repository.repeatCandidate(issue);
+        if (repeat == null || !await confirmUpdate() || !mounted) return;
+        savedId = await save();
+      }
       _submitted = true;
       if (!mounted) return;
-      final receipt = widget.repository.reportReceipt(_id);
+      final receipt = widget.repository.reportReceipt(savedId);
       final track = await showDialog<bool>(
         context: context,
         builder: (dialog) => _ReportDialog(
-          title: 'Report received',
+          title: repeat == null ? 'Report received' : 'Report updated',
           icon: Icons.check_circle_outline,
           content: FutureBuilder(
             future: receipt,
@@ -878,14 +912,15 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
         ),
       );
       if (mounted) {
-        _exit((id: _id, openDetails: track == true));
+        _exit((id: savedId, openDetails: track == true));
       }
     } on Exception catch (error) {
       if (mounted) {
         final message = correctiveError(error);
         setState(() {
           _error = message;
-          if (widget.pending == null &&
+          if (!_guest &&
+              widget.pending == null &&
               const {
                 'This campus location is inactive. Select another facility.',
                 'Select an existing campus facility.',
@@ -942,7 +977,13 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
 
   Widget _page(Widget? themeSwitch) => Scaffold(
     appBar: AppBar(
-      actions: [?themeSwitch],
+      actions: [
+        if (themeSwitch != null)
+          Padding(
+            padding: const EdgeInsetsDirectional.only(end: 12),
+            child: themeSwitch,
+          ),
+      ],
       leading: widget.onExit == null
           ? CurvedBackButton.forRoute(context)
           : IconButton(
@@ -951,7 +992,11 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
               onPressed: _busy ? null : () => _exit(null),
             ),
       title: Text(
-        widget.pending == null ? 'Report an incident' : 'Edit pending report',
+        _guest
+            ? 'Public incident report'
+            : widget.pending == null
+            ? 'Report an incident'
+            : 'Edit pending report',
       ),
     ),
     body: SafeArea(
@@ -1059,6 +1104,10 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
                         correctiveGap(),
                         if (widget.recentLocation case final recent?
                             when !_fixedReportingLocation &&
+                                widget.repository.actorId != null &&
+                                recent.reporterId ==
+                                    widget.repository.actorId &&
+                                !recent.withdrawn &&
                                 locations.any(
                                   (row) => row['id'] == recent.facilityId,
                                 )) ...[
@@ -1076,16 +1125,15 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
                           correctiveGap(),
                         ],
                       ],
-                      if ((kIsWeb || _nativeCamera) &&
+                      if (!_guest &&
+                          (kIsWeb || _nativeCamera) &&
                           widget.pending == null &&
                           !widget.fromReportingQr) ...[
                         FilledButton.tonalIcon(
                           onPressed: _busy ? null : _scan,
                           icon: const Icon(Icons.qr_code_scanner),
                           label: Text(
-                            _qr != null ||
-                                    _fixedReportingLocation ||
-                                    _guestLocation != null
+                            _qr != null || _fixedReportingLocation
                                 ? 'Scan another facility QR'
                                 : 'Scan facility QR',
                           ),
@@ -1115,7 +1163,7 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
                                 suffixIcon: const Icon(Icons.lock_outline),
                               ),
                               child: Text(
-                                _guestLocation?[label.toLowerCase()]
+                                widget._publicLocation?[label.toLowerCase()]
                                         as String? ??
                                     'Not specified by QR',
                               ),

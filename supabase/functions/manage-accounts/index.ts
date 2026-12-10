@@ -50,8 +50,10 @@ Deno.serve(async (request) => {
     if (!input || typeof input !== 'object' || Array.isArray(input)) return fail('Invalid request.', 400);
 
     const requestedRole = typeof input.targetRole === 'string' ? input.targetRole.trim().toLowerCase() : '';
-    let targetRole: 'administrator' | 'worker';
-    if (actor.role === 'super_administrator') {
+    let targetRole: 'administrator' | 'worker' | 'reporter';
+    if (requestedRole === 'reporter') {
+      targetRole = 'reporter';
+    } else if (actor.role === 'super_administrator') {
       if (requestedRole === 'worker') {
         targetRole = 'worker';
       } else if (!requestedRole || requestedRole === 'administrator') {
@@ -68,7 +70,7 @@ Deno.serve(async (request) => {
     if (multipart && (input.action !== 'edit' || !(input.avatar instanceof File))) {
       return fail('Choose a profile avatar to upload.', 400);
     }
-    if ((input.action === 'edit' || input.action === 'deactivate') &&
+    if (['edit', 'deactivate', 'activate', 'delete'].includes(input.action) &&
         (typeof input.id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.id))) {
       return fail('Invalid account identifier.', 400);
     }
@@ -76,6 +78,15 @@ Deno.serve(async (request) => {
     if (input.action === 'list') {
       const search = typeof input.search === 'string' ? input.search.trim().slice(0, 120) : '';
       const page = Number.isInteger(input.page) && input.page >= 0 && input.page <= 10000 ? input.page : 0;
+      if (targetRole === 'reporter') {
+        const { data, error } = await client.rpc('list_reporter_accounts', {
+          search_text: search, page_number: page,
+          active_filter: input.status === 'active' ? true : input.status === 'inactive' ? false : null,
+          sort_order: ['name_asc', 'name_desc', 'oldest', 'newest'].includes(input.sort) ? input.sort : 'name_asc',
+        });
+        if (error) throw error;
+        return json(data);
+      }
       let query = client.from('account').select(fields).eq('role', targetRole);
       if (search) {
         const pattern = `%${search.replace(/[\\%_*]/g, '\\$&')}%`;
@@ -88,8 +99,17 @@ Deno.serve(async (request) => {
       return json({ actor, targetRole, rows: data.slice(0, pageSize), hasNext: data.length > pageSize });
     }
 
-    if (input.action === 'deactivate') {
-      const { data, error } = await client.from('account').update({ is_active: false })
+    if (input.action === 'delete') {
+      if (targetRole !== 'reporter') return fail('Choose a reporter account.', 400);
+      const { error } = await client.rpc('delete_reporter_account', { target: input.id });
+      if (error?.code === '23503') return fail('This reporter has records that must be retained. Deactivate the account instead.', 409);
+      if (error?.code === 'P0001') return fail(error.message, 404);
+      if (error) throw error;
+      return json({ ok: true });
+    }
+
+    if (input.action === 'deactivate' || (input.action === 'activate' && targetRole === 'reporter')) {
+      const { data, error } = await client.from('account').update({ is_active: input.action === 'activate' })
         .eq('user_id', input.id).eq('role', targetRole).select('user_id').maybeSingle();
       if (error) throw error;
       return data ? json({ ok: true }) : fail('Account not found in your scope.', 404);
@@ -183,7 +203,12 @@ Deno.serve(async (request) => {
     if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 12 || password.length > 72) {
       return fail('Enter a valid email and a temporary password of 12–72 characters.', 400);
     }
-    const { data: created, error: createError } = await client.auth.admin.createUser({ email, password, email_confirm: true });
+    if (targetRole === 'reporter' && !/^[^\s@]+@(?:student\.)?tarc\.edu\.my$/.test(email)) {
+      return fail('Enter a TAR UMT campus email.', 400);
+    }
+    const { data: created, error: createError } = await client.auth.admin.createUser({
+      email, password, email_confirm: targetRole !== 'reporter',
+    });
     if (createError || !created.user) {
       if (createError?.code === 'email_exists' || createError?.code === 'user_already_exists') {
         return fail('That email is already in use.', 409);
@@ -211,6 +236,18 @@ Deno.serve(async (request) => {
       if (insertError.code === '23505') return fail('That employee ID is already in use.', 409);
       if (roster && insertError.code === '23514') return fail(insertError.message, 400);
       throw insertError;
+    }
+    if (targetRole === 'reporter') {
+      const publicClient = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+      const { error } = await publicClient.auth.resend({
+        type: 'signup', email,
+        options: { emailRedirectTo: 'com.example.uni360://auth/callback?uni360_confirm=1' },
+      });
+      return json({ ok: true, notice: error
+        ? 'Reporter created. The confirmation email could not be sent. Ask the reporter to verify their email before signing in.'
+        : 'Reporter created. A confirmation link was sent to their campus email.' }, 201);
     }
     return json({ ok: true }, 201);
   } catch (error) {

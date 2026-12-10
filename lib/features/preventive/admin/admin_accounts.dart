@@ -16,9 +16,11 @@ class AdminAccounts extends StatefulWidget {
     super.key,
     required this.data,
     required this.superAdmin,
+    this.reportersOnly = false,
   });
   final AdminData data;
   final bool superAdmin;
+  final bool reportersOnly;
 
   @override
   State<AdminAccounts> createState() => _AdminAccountsState();
@@ -26,13 +28,22 @@ class AdminAccounts extends StatefulWidget {
 
 class _AdminAccountsState extends State<AdminAccounts> {
   final _searchController = TextEditingController();
-  late String _targetRole = widget.superAdmin ? 'administrator' : 'worker';
+  late String _targetRole = widget.reportersOnly
+      ? 'reporter'
+      : widget.superAdmin
+      ? 'administrator'
+      : 'worker';
   int page = 0;
   String search = '';
   String status = 'all';
+  String sort = 'name_asc';
   late Future<AdminRow> listing = load();
   bool get _managingAdmins => _targetRole == 'administrator';
-  String get role => _managingAdmins ? 'Administrator' : 'Worker';
+  String get role => widget.reportersOnly
+      ? 'Reporter'
+      : _managingAdmins
+      ? 'Administrator'
+      : 'Worker';
   AdminData get data => widget.data;
 
   @override
@@ -46,6 +57,7 @@ class _AdminAccountsState extends State<AdminAccounts> {
     'page': page,
     'status': status,
     'targetRole': _targetRole,
+    if (widget.reportersOnly) 'sort': sort,
   });
 
   void _switchTargetRole(String nextRole) {
@@ -73,7 +85,7 @@ class _AdminAccountsState extends State<AdminAccounts> {
 
   Future<void> edit([AdminRow? row]) async {
     final create = row == null;
-    final saved = await showDialog<bool>(
+    final saved = await showDialog<Object>(
       context: context,
       barrierDismissible: false,
       builder: (_) => _AccountEditorDialog(
@@ -84,7 +96,7 @@ class _AdminAccountsState extends State<AdminAccounts> {
         existing: row,
       ),
     );
-    if (saved == true && mounted) {
+    if ((saved == true || saved is String) && mounted) {
       if (create) {
         page = 0;
         search = '';
@@ -92,7 +104,12 @@ class _AdminAccountsState extends State<AdminAccounts> {
         status = 'all';
       }
       reload();
-      adminMessage(context, create ? 'Account created.' : 'Account updated.');
+      adminMessage(
+        context,
+        saved is String
+            ? saved
+            : (create ? 'Account created.' : 'Account updated.'),
+      );
     }
   }
 
@@ -116,6 +133,54 @@ class _AdminAccountsState extends State<AdminAccounts> {
     }
   }
 
+  Future<void> _changeReporter(AdminRow row, String action) async {
+    final (label, description) = switch (action) {
+      'activate' => ('Activate', 'The reporter can sign in again.'),
+      'delete' => (
+        'Delete',
+        'This permanently removes the account and its sign-in. Submitted reports stay in Uni360 with the name Deleted reporter.',
+      ),
+      _ => ('Deactivate', 'The reporter will lose access to Uni360.'),
+    };
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text('$label ${row['full_name']}?'),
+        content: Text(description),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: Text(label),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    try {
+      await data.accounts(action, {
+        'id': row['user_id'],
+        'targetRole': 'reporter',
+      });
+      if (!mounted) return;
+      page = 0;
+      reload();
+      adminMessage(context, '${row['full_name']} ${label.toLowerCase()}d.');
+    } on Exception catch (error) {
+      if (mounted) {
+        adminMessage(
+          context,
+          error is FormatException
+              ? error.message
+              : 'Could not update the reporter. Try again.',
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(bottom: 32),
@@ -133,7 +198,9 @@ class _AdminAccountsState extends State<AdminAccounts> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '$role Accounts',
+                  widget.reportersOnly
+                      ? 'Reporter Management'
+                      : '$role Accounts',
                   style: const TextStyle(
                     fontSize: 26,
                     fontWeight: FontWeight.w800,
@@ -175,7 +242,7 @@ class _AdminAccountsState extends State<AdminAccounts> {
             ),
           ],
         ),
-        if (widget.superAdmin) ...[
+        if (widget.superAdmin && !widget.reportersOnly) ...[
           const SizedBox(height: 18),
           Container(
             padding: const EdgeInsets.all(4),
@@ -272,7 +339,9 @@ class _AdminAccountsState extends State<AdminAccounts> {
                         controller: _searchController,
                         onSubmitted: _applySearch,
                         decoration: InputDecoration(
-                          hintText: 'Search by name or employee ID…',
+                          hintText: widget.reportersOnly
+                              ? 'Search by name, campus ID or email'
+                              : 'Search by name or employee ID…',
                           hintStyle: const TextStyle(
                             color: ModernAdminPalette.inkFaint,
                             fontSize: 13.5,
@@ -410,144 +479,172 @@ class _AdminAccountsState extends State<AdminAccounts> {
                   ],
                 ),
               ),
+              if (widget.reportersOnly)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 0, 18, 10),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: DropdownButton<String>(
+                      value: sort,
+                      onChanged: (value) {
+                        if (value == null || value == sort) return;
+                        sort = value;
+                        page = 0;
+                        reload();
+                      },
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'name_asc',
+                          child: Text('Name A–Z'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'name_desc',
+                          child: Text('Name Z–A'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'newest',
+                          child: Text('Newest first'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'oldest',
+                          child: Text('Oldest first'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               const Divider(height: 1, color: ModernAdminPalette.border),
-              AdminLoad(
-                listing,
-                (result) {
-                  final rows = adminRows(result['rows']);
-                  if (rows.isEmpty) {
-                    return const Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: 24,
-                        vertical: 44,
+              AdminLoad(listing, (result) {
+                final rows = adminRows(result['rows']);
+                if (rows.isEmpty) {
+                  return const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 24, vertical: 44),
+                    child: Center(
+                      child: Column(
+                        children: [
+                          Icon(
+                            Icons.people_outline_rounded,
+                            size: 34,
+                            color: ModernAdminPalette.inkFaint,
+                          ),
+                          SizedBox(height: 10),
+                          Text(
+                            'No matching accounts',
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w700,
+                              color: ModernAdminPalette.ink,
+                            ),
+                          ),
+                          SizedBox(height: 2),
+                          Text(
+                            'Try adjusting your search query or status filter.',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: ModernAdminPalette.inkMuted,
+                            ),
+                          ),
+                        ],
                       ),
-                      child: Center(
-                        child: Column(
-                          children: [
-                            Icon(
-                              Icons.people_outline_rounded,
-                              size: 34,
-                              color: ModernAdminPalette.inkFaint,
-                            ),
-                            SizedBox(height: 10),
-                            Text(
-                              'No matching accounts',
-                              style: TextStyle(
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w700,
-                                color: ModernAdminPalette.ink,
-                              ),
-                            ),
-                            SizedBox(height: 2),
-                            Text(
-                              'Try adjusting your search query or status filter.',
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: ModernAdminPalette.inkMuted,
-                              ),
-                            ),
-                          ],
-                        ),
+                    ),
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Container(
+                      color: ModernAdminPalette.canvas,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 11,
                       ),
-                    );
-                  }
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Container(
-                        color: ModernAdminPalette.canvas,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 20,
-                          vertical: 11,
-                        ),
-                        child: const Row(
-                          children: [
-                            Expanded(flex: 3, child: _AcctHeader('NAME')),
-                            Expanded(
-                              flex: 2,
-                              child: _AcctHeader('EMPLOYEE ID'),
+                      child: Row(
+                        children: [
+                          const Expanded(flex: 3, child: _AcctHeader('NAME')),
+                          Expanded(
+                            flex: 2,
+                            child: _AcctHeader(
+                              widget.reportersOnly
+                                  ? 'CAMPUS ID'
+                                  : 'EMPLOYEE ID',
                             ),
-                            Expanded(flex: 2, child: _AcctHeader('PHONE')),
-                            Expanded(flex: 2, child: _AcctHeader('STATUS')),
-                            SizedBox(
-                              width: 244,
-                              child: Align(
-                                alignment: Alignment.centerRight,
-                                child: _AcctHeader('ACTIONS'),
-                              ),
+                          ),
+                          const Expanded(flex: 2, child: _AcctHeader('PHONE')),
+                          const Expanded(flex: 2, child: _AcctHeader('STATUS')),
+                          SizedBox(
+                            width: widget.reportersOnly ? 274 : 244,
+                            child: const Align(
+                              alignment: Alignment.centerRight,
+                              child: _AcctHeader('ACTIONS'),
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
+                    ),
+                    const Divider(height: 1, color: ModernAdminPalette.border),
+                    for (var i = 0; i < rows.length; i++) ...[
+                      _buildAccountRow(rows[i]),
+                      if (i < rows.length - 1)
+                        const Divider(
+                          height: 1,
+                          color: ModernAdminPalette.subtle,
+                        ),
+                    ],
+                    if (page > 0 || result['hasNext'] == true) ...[
                       const Divider(
                         height: 1,
                         color: ModernAdminPalette.border,
                       ),
-                      for (var i = 0; i < rows.length; i++) ...[
-                        _buildAccountRow(rows[i]),
-                        if (i < rows.length - 1)
-                          const Divider(
-                            height: 1,
-                            color: ModernAdminPalette.subtle,
-                          ),
-                      ],
-                      if (page > 0 || result['hasNext'] == true) ...[
-                        const Divider(
-                          height: 1,
-                          color: ModernAdminPalette.border,
+                      Container(
+                        color: ModernAdminPalette.canvas,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 8,
                         ),
-                        Container(
-                          color: ModernAdminPalette.canvas,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 18,
-                            vertical: 8,
-                          ),
-                          child: Row(
-                            children: [
-                              Text(
-                                'Page ${page + 1}',
-                                style: const TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: ModernAdminPalette.inkMuted,
-                                ),
+                        child: Row(
+                          children: [
+                            Text(
+                              'Page ${page + 1}',
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: ModernAdminPalette.inkMuted,
                               ),
-                              const Spacer(),
-                              IconButton(
-                                tooltip: 'Previous page',
-                                onPressed: page > 0
-                                    ? () {
-                                        page -= 1;
-                                        reload();
-                                      }
-                                    : null,
-                                icon: const Icon(
-                                  Icons.chevron_left_rounded,
-                                  size: 20,
-                                ),
+                            ),
+                            const Spacer(),
+                            IconButton(
+                              tooltip: 'Previous page',
+                              onPressed: page > 0
+                                  ? () {
+                                      page -= 1;
+                                      reload();
+                                    }
+                                  : null,
+                              icon: const Icon(
+                                Icons.chevron_left_rounded,
+                                size: 20,
                               ),
-                              IconButton(
-                                tooltip: 'Next page',
-                                onPressed: result['hasNext'] == true
-                                    ? () {
-                                        page += 1;
-                                        reload();
-                                      }
-                                    : null,
-                                icon: const Icon(
-                                  Icons.chevron_right_rounded,
-                                  size: 20,
-                                ),
+                            ),
+                            IconButton(
+                              tooltip: 'Next page',
+                              onPressed: result['hasNext'] == true
+                                  ? () {
+                                      page += 1;
+                                      reload();
+                                    }
+                                  : null,
+                              icon: const Icon(
+                                Icons.chevron_right_rounded,
+                                size: 20,
                               ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ],
-                  );
-                },
-                retry: reload,
-              ),
+                  ],
+                );
+              }, retry: reload),
             ],
           ),
         ),
@@ -579,14 +676,28 @@ class _AdminAccountsState extends State<AdminAccounts> {
                   ),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: Text(
-                      name,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: ModernAdminPalette.ink,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          name,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: ModernAdminPalette.ink,
+                          ),
+                        ),
+                        if (widget.reportersOnly)
+                          Text(
+                            row['email'] as String? ?? '',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: ModernAdminPalette.inkMuted,
+                              fontSize: 12,
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ],
@@ -675,7 +786,7 @@ class _AdminAccountsState extends State<AdminAccounts> {
               ),
             ),
             SizedBox(
-              width: 244,
+              width: widget.reportersOnly ? 274 : 244,
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
@@ -701,7 +812,24 @@ class _AdminAccountsState extends State<AdminAccounts> {
                       ),
                     ),
                   ),
-                  if (active) ...[
+                  if (widget.reportersOnly) ...[
+                    const SizedBox(width: 8),
+                    OutlinedButton(
+                      onPressed: () => _changeReporter(
+                        row,
+                        active ? 'deactivate' : 'activate',
+                      ),
+                      child: Text(active ? 'Deactivate' : 'Activate'),
+                    ),
+                    IconButton(
+                      tooltip: 'Delete reporter',
+                      onPressed: () => _changeReporter(row, 'delete'),
+                      icon: const Icon(
+                        Icons.delete_outline,
+                        color: ModernAdminPalette.roseDark,
+                      ),
+                    ),
+                  ] else if (active) ...[
                     const SizedBox(width: 8),
                     OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
@@ -787,8 +915,9 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
   String? _error;
 
   bool get _isCreate => widget.existing == null;
-  bool get _autoEmployeeId => _isCreate && !widget.superAdmin;
-  bool get _canEditAvatar => !_isCreate && !widget.superAdmin;
+  bool get _reporter => widget.targetRole == 'reporter';
+  bool get _autoEmployeeId => _isCreate && widget.targetRole == 'worker';
+  bool get _canEditAvatar => !_isCreate && widget.targetRole == 'worker';
 
   @override
   void initState() {
@@ -911,8 +1040,7 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
   Future<void> _submit() async {
     if (_saving) return;
     if (!_formKey.currentState!.validate()) return;
-    final creatingGuard =
-        _isCreate && !widget.superAdmin && _workerType == 'guard';
+    final creatingGuard = _autoEmployeeId && _workerType == 'guard';
     if (creatingGuard && _guardDays == 0) {
       setState(() => _error = 'Choose at least one repeating workday.');
       return;
@@ -923,7 +1051,7 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
       _error = null;
     });
     try {
-      await widget.data.accounts(_isCreate ? 'create' : 'edit', {
+      final result = await widget.data.accounts(_isCreate ? 'create' : 'edit', {
         'targetRole': widget.targetRole,
         'name': _name.text.trim(),
         'employeeId': _employeeId.text.trim(),
@@ -939,7 +1067,7 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
         if (_avatarBytes case final Uint8List photo) 'avatar': photo,
         if (_removeAvatar) 'removeAvatar': true,
       });
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) Navigator.pop(context, result['notice'] ?? true);
     } catch (failure) {
       if (mounted) {
         setState(() {
@@ -1209,49 +1337,51 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
                                       color: ModernAdminPalette.ink,
                                     )
                                   : null,
-                              decoration: _inputDecoration(
-                                label: 'Employee ID',
-                                hint: _loadingEmployeeId
-                                    ? 'Generating…'
-                                    : null,
-                                icon: Icons.badge_outlined,
-                                suffixIcon: _autoEmployeeId
-                                    ? (_loadingEmployeeId
-                                          ? const Padding(
-                                              padding: EdgeInsets.all(13),
-                                              child: SizedBox(
-                                                width: 16,
-                                                height: 16,
-                                                child:
-                                                    CircularProgressIndicator(
-                                                      strokeWidth: 2,
-                                                      color: ModernAdminPalette
-                                                          .indigo,
-                                                    ),
-                                              ),
-                                            )
-                                          : const Tooltip(
-                                              message:
-                                                  'Auto-generated employee ID',
-                                              child: Icon(
-                                                Icons.lock_outline_rounded,
-                                                size: 17,
-                                                color: ModernAdminPalette
-                                                    .inkFaint,
-                                              ),
-                                            ))
-                                    : null,
-                              ).copyWith(
-                                helperText: _autoEmployeeId
-                                    ? 'Auto-generated sequence'
-                                    : null,
-                                helperStyle: const TextStyle(
-                                  fontSize: 11.5,
-                                  color: ModernAdminPalette.inkMuted,
-                                ),
-                              ),
-                              validator: (value) =>
-                                  (value ?? '').trim().isEmpty
+                              decoration:
+                                  _inputDecoration(
+                                    label: _reporter
+                                        ? 'Campus ID'
+                                        : 'Employee ID',
+                                    hint: _loadingEmployeeId
+                                        ? 'Generating…'
+                                        : null,
+                                    icon: Icons.badge_outlined,
+                                    suffixIcon: _autoEmployeeId
+                                        ? (_loadingEmployeeId
+                                              ? const Padding(
+                                                  padding: EdgeInsets.all(13),
+                                                  child: SizedBox(
+                                                    width: 16,
+                                                    height: 16,
+                                                    child:
+                                                        CircularProgressIndicator(
+                                                          strokeWidth: 2,
+                                                          color:
+                                                              ModernAdminPalette
+                                                                  .indigo,
+                                                        ),
+                                                  ),
+                                                )
+                                              : const Tooltip(
+                                                  message: 'Auto-generated employee ID',
+                                                  child: Icon(
+                                                    Icons.lock_outline_rounded,
+                                                    size: 17,
+                                                    color: ModernAdminPalette
+                                                        .inkFaint,
+                                                  ),
+                                                ))
+                                        : null,
+                                  ).copyWith(
+                                    helperText: _autoEmployeeId
+                                        ? 'Auto-generated sequence'
+                                        : null,
+                                    helperStyle: const TextStyle(
+                                      fontSize: 11.5,
+                                      color: ModernAdminPalette.inkMuted,
+                                    ),
+                                  ),
+                              validator: (value) => (value ?? '').trim().isEmpty
                                   ? 'Employee ID is required.'
                                   : null,
                             ),
@@ -1283,6 +1413,13 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
                           ),
                           validator: (value) {
                             final v = (value ?? '').trim();
+                            if (_reporter &&
+                                !RegExp(
+                                  r'^[^\s@]+@(?:student\.)?tarc\.edu\.my$',
+                                  caseSensitive: false,
+                                ).hasMatch(v)) {
+                              return 'Enter a TAR UMT campus email.';
+                            }
                             if (v.isEmpty || !v.contains('@')) {
                               return 'Enter a valid email address.';
                             }
@@ -1323,7 +1460,7 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
                           },
                         ),
                       ],
-                      if (_isCreate && !widget.superAdmin) ...[
+                      if (_autoEmployeeId) ...[
                         const SizedBox(height: 14),
                         const Text(
                           'WORKER TYPE',

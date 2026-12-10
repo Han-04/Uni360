@@ -32,14 +32,17 @@ Future<void> main() async {
     runApp(const _SetupRequired());
     return;
   }
-  final initialLink = kIsWeb
-      ? Uri.base
-      : (defaultTargetPlatform == TargetPlatform.android ||
-                defaultTargetPlatform == TargetPlatform.iOS
-            ? await AppLinks().getInitialLink()
-            : null);
+  final appLinks =
+      !kIsWeb &&
+          (defaultTargetPlatform == TargetPlatform.android ||
+              defaultTargetPlatform == TargetPlatform.iOS)
+      ? AppLinks()
+      : null;
+  final initialLink = kIsWeb ? Uri.base : await appLinks?.getInitialLink();
   final recoveryLink =
       initialLink != null && isCorrectiveRecoveryUri(initialLink);
+  final confirmationLink =
+      initialLink != null && isCorrectiveConfirmationUri(initialLink);
   final sessionStorage = recoveryLink
       ? const EmptyLocalStorage()
       : browserSessionStorage(projectUri);
@@ -54,7 +57,7 @@ Future<void> main() async {
   final client = Supabase.instance.client;
   final accounts = SupabaseAccountRepository(client);
   Account? initialAccount;
-  if (kIsWeb && !recoveryLink) {
+  if (kIsWeb && !recoveryLink && !confirmationLink) {
     try {
       initialAccount = await accounts.restoreAccount();
     } on Exception {
@@ -77,6 +80,8 @@ Future<void> main() async {
       corrective: CorrectiveRepository(client),
       administration: kIsWeb ? AdminData(client) : null,
       initialRecovery: recoveryLink && client.auth.currentSession != null,
+      initialConfirmation: confirmationLink,
+      confirmationLinks: appLinks?.uriLinkStream,
     ),
   );
 }
