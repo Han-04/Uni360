@@ -164,247 +164,10 @@ class AccountProfileScreen extends StatelessWidget {
     BuildContext context, {
     required bool dark,
   }) async {
-    final palette = NeomorphicPalette(dark);
-    final profile = controller.account;
-    final innerBg = dark
-        ? Colors.white.withValues(alpha: 0.07)
-        : Colors.white.withValues(alpha: 0.62);
-    final innerBorder = dark
-        ? Colors.white.withValues(alpha: 0.12)
-        : Colors.white.withValues(alpha: 0.9);
-    const danger = Color(0xFFEF4444);
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      barrierColor: Colors.black.withValues(alpha: dark ? 0.62 : 0.36),
-      builder: (dialogContext) => Dialog(
-        backgroundColor: Colors.transparent,
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 360),
-          child: NeomorphicPanel(
-            palette: palette,
-            prominent: true,
-            padding: const EdgeInsets.fromLTRB(22, 18, 22, 22),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Top-right close pill
-                Align(
-                  alignment: Alignment.topRight,
-                  child: Material(
-                    color: innerBg,
-                    shape: CircleBorder(side: BorderSide(color: innerBorder)),
-                    child: InkWell(
-                      customBorder: const CircleBorder(),
-                      onTap: () => Navigator.pop(dialogContext, false),
-                      child: Padding(
-                        padding: const EdgeInsets.all(7),
-                        child: Icon(
-                          Icons.close_rounded,
-                          size: 18,
-                          color: palette.muted,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-
-                // Layered glowing logout icon badge
-                Center(
-                  child: Container(
-                    width: 68,
-                    height: 68,
-                    padding: const EdgeInsets.all(7),
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: danger.withValues(alpha: dark ? 0.18 : 0.12),
-                      border: Border.all(
-                        color: danger.withValues(alpha: dark ? 0.35 : 0.24),
-                        width: 1.5,
-                      ),
-                    ),
-                    child: Container(
-                      decoration: const BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [Color(0xFFF43F5E), Color(0xFFDC2626)],
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Color(0x4DEF4444),
-                            blurRadius: 12,
-                            offset: Offset(0, 4),
-                          ),
-                        ],
-                      ),
-                      child: const Icon(
-                        Icons.logout_rounded,
-                        size: 26,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-
-                Text(
-                  'Sign out of Uni360?',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: palette.ink,
-                    fontSize: 19,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.3,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'You’ll need to sign in again to access your tasks, attendance, and leave requests.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: palette.muted,
-                    fontSize: 13,
-                    height: 1.45,
-                  ),
-                ),
-
-                if (profile != null) ...[
-                  const SizedBox(height: 16),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                    decoration: BoxDecoration(
-                      color: innerBg,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: innerBorder),
-                    ),
-                    child: Row(
-                      children: [
-                        AccountAvatar(
-                          controller: controller,
-                          profile: profile,
-                          dimension: 36,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                profile.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: palette.ink,
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              const SizedBox(height: 1),
-                              Text(
-                                profile.email,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: palette.muted,
-                                  fontSize: 11.5,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 20),
-
-                // Primary destructive pill CTA
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [Color(0xFFF43F5E), Color(0xFFDC2626)],
-                    ),
-                    borderRadius: BorderRadius.circular(999),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x4DEF4444),
-                        blurRadius: 14,
-                        offset: Offset(0, 6),
-                      ),
-                    ],
-                  ),
-                  child: Material(
-                    color: Colors.transparent,
-                    borderRadius: BorderRadius.circular(999),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(999),
-                      onTap: () => Navigator.pop(dialogContext, true),
-                      child: const SizedBox(
-                        height: 48,
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              Icons.logout_rounded,
-                              size: 18,
-                              color: Colors.white,
-                            ),
-                            SizedBox(width: 8),
-                            Text(
-                              'Sign out',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 0.1,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-
-                // Secondary frosted cancel pill
-                Material(
-                  color: innerBg,
-                  shape: StadiumBorder(side: BorderSide(color: innerBorder)),
-                  child: InkWell(
-                    customBorder: const StadiumBorder(),
-                    onTap: () => Navigator.pop(dialogContext, false),
-                    child: SizedBox(
-                      height: 46,
-                      child: Center(
-                        child: Text(
-                          'Stay signed in',
-                          style: TextStyle(
-                            color: palette.ink,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+    final confirmed = await showUni360SignOutDialog(
+      context,
+      controller,
+      dark: dark,
     );
     if (confirmed == true) {
       await controller.signOut();
@@ -2080,4 +1843,253 @@ class _PasswordScreenState extends State<_PasswordScreen> {
       if (mounted) setState(() => _saving = false);
     }
   }
+}
+
+Future<bool?> showUni360SignOutDialog(
+  BuildContext context,
+  AccountController controller, {
+  required bool dark,
+}) {
+  final palette = NeomorphicPalette(dark);
+  final profile = controller.account;
+  final innerBg = dark
+      ? Colors.white.withValues(alpha: 0.07)
+      : Colors.white.withValues(alpha: 0.62);
+  final innerBorder = dark
+      ? Colors.white.withValues(alpha: 0.12)
+      : Colors.white.withValues(alpha: 0.9);
+  const danger = Color(0xFFEF4444);
+
+  return showDialog<bool>(
+    context: context,
+    barrierColor: Colors.black.withValues(alpha: dark ? 0.62 : 0.36),
+    builder: (dialogContext) => Dialog(
+      backgroundColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 360),
+        child: NeomorphicPanel(
+          palette: palette,
+          prominent: true,
+          padding: const EdgeInsets.fromLTRB(22, 18, 22, 22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Top-right close pill
+              Align(
+                alignment: Alignment.topRight,
+                child: Material(
+                  color: innerBg,
+                  shape: CircleBorder(side: BorderSide(color: innerBorder)),
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: () => Navigator.pop(dialogContext, false),
+                    child: Padding(
+                      padding: const EdgeInsets.all(7),
+                      child: Icon(
+                        Icons.close_rounded,
+                        size: 18,
+                        color: palette.muted,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+
+              // Layered glowing logout icon badge
+              Center(
+                child: Container(
+                  width: 68,
+                  height: 68,
+                  padding: const EdgeInsets.all(7),
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: danger.withValues(alpha: dark ? 0.18 : 0.12),
+                    border: Border.all(
+                      color: danger.withValues(alpha: dark ? 0.35 : 0.24),
+                      width: 1.5,
+                    ),
+                  ),
+                  child: Container(
+                    decoration: const BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [Color(0xFFF43F5E), Color(0xFFDC2626)],
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Color(0x4DEF4444),
+                          blurRadius: 12,
+                          offset: Offset(0, 4),
+                        ),
+                      ],
+                    ),
+                    child: const Icon(
+                      Icons.logout_rounded,
+                      size: 26,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              Text(
+                'Sign out of Uni360?',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: palette.ink,
+                  fontSize: 19,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.3,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'You’ll need to sign in again to access your tasks, attendance, and leave requests.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: palette.muted,
+                  fontSize: 13,
+                  height: 1.45,
+                ),
+              ),
+
+              if (profile != null) ...[
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: innerBg,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: innerBorder),
+                  ),
+                  child: Row(
+                    children: [
+                      AccountAvatar(
+                        controller: controller,
+                        profile: profile,
+                        dimension: 36,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              profile.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: palette.ink,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 1),
+                            Text(
+                              profile.email,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: palette.muted,
+                                fontSize: 11.5,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 20),
+
+              // Primary destructive pill CTA
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [Color(0xFFF43F5E), Color(0xFFDC2626)],
+                  ),
+                  borderRadius: BorderRadius.circular(999),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x4DEF4444),
+                      blurRadius: 14,
+                      offset: Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: Material(
+                  color: Colors.transparent,
+                  borderRadius: BorderRadius.circular(999),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: () => Navigator.pop(dialogContext, true),
+                    child: const SizedBox(
+                      height: 48,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.logout_rounded,
+                            size: 18,
+                            color: Colors.white,
+                          ),
+                          SizedBox(width: 8),
+                          Text(
+                            'Sign out',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.1,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+
+              // Secondary frosted cancel pill
+              Material(
+                color: innerBg,
+                shape: StadiumBorder(side: BorderSide(color: innerBorder)),
+                child: InkWell(
+                  customBorder: const StadiumBorder(),
+                  onTap: () => Navigator.pop(dialogContext, false),
+                  child: SizedBox(
+                    height: 46,
+                    child: Center(
+                      child: Text(
+                        'Stay signed in',
+                        style: TextStyle(
+                          color: palette.ink,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
 }

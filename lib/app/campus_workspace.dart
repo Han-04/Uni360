@@ -196,24 +196,13 @@ class _CampusWorkspaceState extends State<CampusWorkspace> {
           IconButton(
             tooltip: 'Sign out',
             onPressed: () async {
-              final confirmed = await showDialog<bool>(
-                context: context,
-                builder: (dialog) => AlertDialog(
-                  title: const Text('Sign out?'),
-                  content: const Text(
-                    'You’ll need to sign in again to access your account.',
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(dialog, false),
-                      child: const Text('Cancel'),
-                    ),
-                    FilledButton(
-                      onPressed: () => Navigator.pop(dialog, true),
-                      child: const Text('Sign out'),
-                    ),
-                  ],
-                ),
+              final dark =
+                  palette?.dark ??
+                  Theme.of(context).brightness == Brightness.dark;
+              final confirmed = await showUni360SignOutDialog(
+                context,
+                widget.accounts,
+                dark: dark,
               );
               if (mounted && confirmed == true) await widget.accounts.signOut();
             },
