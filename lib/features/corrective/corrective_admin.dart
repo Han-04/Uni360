@@ -25,7 +25,7 @@ enum CorrectiveAdminPage {
   incidents('Review Incident', Icons.fact_check_outlined),
   dispatch('Assign Work', Icons.assignment_ind_outlined),
   assigned('Assigned Staff', Icons.groups_outlined),
-  evidence('Check Completed Work', Icons.verified_outlined),
+  evidence('Verified Worked', Icons.verified_outlined),
   analytics('Analytics', Icons.bar_chart_outlined),
   settings('Facility QR', Icons.qr_code_2_outlined);
 
@@ -351,8 +351,7 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
         ),
         CorrectiveAdminPage.evidence =>
           _matchesWorkQueue(incident, widget.page) ||
-              (status == 'resolved' &&
-                  !incident.archived &&
+              (const {'resolved', 'dismissed', 'rejected'}.contains(status) &&
                   !incident.withdrawn),
         CorrectiveAdminPage.assigned =>
           incident.worker != null && !incident.closed && !incident.archived,
@@ -409,12 +408,14 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
       ].join(' ').toLowerCase().contains(search);
     }).toList()..sort((a, b) {
       if (widget.page == CorrectiveAdminPage.evidence) {
-        final reviewOrder = (a.status == 'resolved' ? 1 : 0).compareTo(
-          b.status == 'resolved' ? 1 : 0,
+        final reviewOrder = (a.status == 'submitted' ? 0 : 1).compareTo(
+          b.status == 'submitted' ? 0 : 1,
         );
         if (reviewOrder != 0) return reviewOrder;
-        if (a.status == 'resolved') {
-          return (b.resolved ?? b.created).compareTo(a.resolved ?? a.created);
+        if (a.status != 'submitted') {
+          return (b.data['updated_at'] as String).compareTo(
+            a.data['updated_at'] as String,
+          );
         }
       }
       if (widget.page == CorrectiveAdminPage.assigned) {
@@ -462,8 +463,8 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
         'No repairs need assignment. Approved reports and escalated cases will appear here.',
       ),
       CorrectiveAdminPage.evidence => (
-        'Review submitted repairs and revisit resolved incidents.',
-        'No submitted repairs or resolved incidents are available.',
+        'Verify submitted repairs and browse resolved, dismissed and rejected incidents.',
+        'No submitted repairs or closed incidents are available.',
       ),
       _ => (
         'Search all reports you can access, including closed, withdrawn and archived cases.',
@@ -1370,7 +1371,7 @@ class _AdminIncidentState extends State<_AdminIncident> {
               TextButton(
                 onPressed: disabled
                     ? null
-                    : () => _withNote('dismiss', 'Reject report'),
+                    : () => _withNote('reject_report', 'Reject report'),
                 child: const Text('Reject report'),
               ),
               TextButton(
@@ -1756,7 +1757,8 @@ class _AdminIncidentState extends State<_AdminIncident> {
           final incident = detail?.incident;
           final panel =
               _panel ??
-              (widget.openEvidence || incident?.status == 'submitted'
+              (incident?.status == 'submitted' ||
+                      (widget.openEvidence && incident?.status == 'resolved')
                   ? _IncidentPanel.evidence
                   : _IncidentPanel.report);
           final disabled =

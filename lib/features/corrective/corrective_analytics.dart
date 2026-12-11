@@ -479,13 +479,13 @@ class _MonthlyChart extends StatelessWidget {
           Text(start == end ? start : '$start – $end', style: labelStyle),
           const SizedBox(height: 16),
           SizedBox(
-            height: plotHeight + 24,
+            height: plotHeight + 20,
             child: Stack(
               clipBehavior: Clip.none,
               children: [
                 for (var tick = 0; tick <= steps; tick++)
                   Positioned(
-                    bottom: plotHeight * tick / steps - 8,
+                    top: 10 + plotHeight * (steps - tick) / steps - 8,
                     left: 0,
                     right: 0,
                     height: 16,
@@ -507,47 +507,23 @@ class _MonthlyChart extends StatelessWidget {
                   ),
                 Positioned.fill(
                   left: 33,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final month in months)
-                        Expanded(
-                          child: Tooltip(
-                            message:
-                                '${localizations.formatMonthYear(month.month)}: ${month.reports} ${month.reports == 1 ? 'report' : 'reports'}',
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.end,
-                              children: [
-                                if (month.reports > 0) ...[
-                                  Text('${month.reports}', style: labelStyle),
-                                  const SizedBox(height: 3),
-                                  FractionallySizedBox(
-                                    widthFactor: .56,
-                                    child: Container(
-                                      height:
-                                          plotHeight * month.reports / ceiling,
-                                      decoration: BoxDecoration(
-                                        borderRadius:
-                                            const BorderRadius.vertical(
-                                              top: Radius.circular(5),
-                                            ),
-                                        gradient: LinearGradient(
-                                          begin: Alignment.topCenter,
-                                          end: Alignment.bottomCenter,
-                                          colors: [
-                                            _indigo,
-                                            _indigo.withValues(alpha: .75),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ],
+                  top: 10,
+                  bottom: 10,
+                  child: CustomPaint(
+                    painter: _MonthlyArea(months, ceiling),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final month in months)
+                          Expanded(
+                            child: Tooltip(
+                              message:
+                                  '${localizations.formatMonthYear(month.month)}: ${month.reports} ${month.reports == 1 ? 'report' : 'reports'}',
+                              child: const SizedBox.expand(),
                             ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ],
@@ -579,6 +555,58 @@ class _MonthlyChart extends StatelessWidget {
       ),
     );
   }
+}
+
+class _MonthlyArea extends CustomPainter {
+  const _MonthlyArea(this.months, this.ceiling);
+
+  final List<_MonthCount> months;
+  final int ceiling;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final points = [
+      for (final (index, month) in months.indexed)
+        Offset(
+          size.width * (index + .5) / months.length,
+          size.height * (1 - month.reports / ceiling),
+        ),
+    ];
+    if (points.isEmpty || size.isEmpty) return;
+    final trend = Path()..addPolygon(points, false);
+    final area = Path.from(trend)
+      ..lineTo(points.last.dx, size.height)
+      ..lineTo(points.first.dx, size.height)
+      ..close();
+    canvas.drawPath(
+      area,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            _indigo.withValues(alpha: .30),
+            _indigo.withValues(alpha: .04),
+          ],
+        ).createShader(Offset.zero & size),
+    );
+    canvas.drawPath(
+      trend,
+      Paint()
+        ..color = _indigo
+        ..style = PaintingStyle.stroke
+        ..strokeJoin = StrokeJoin.round
+        ..strokeWidth = 2.5,
+    );
+    final dot = Paint()..color = _indigo;
+    for (final point in points) {
+      canvas.drawCircle(point, 3.5, dot);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_MonthlyArea oldDelegate) =>
+      ceiling != oldDelegate.ceiling || !listEquals(months, oldDelegate.months);
 }
 
 class _PriorityChart extends StatelessWidget {
