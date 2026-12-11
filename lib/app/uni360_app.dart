@@ -26,6 +26,7 @@ import '../features/workforce/worker_status_badge.dart';
 import '../shared/account/account.dart';
 import '../shared/account/account_controller.dart';
 import '../shared/account/account_repository.dart';
+import '../shared/account/supabase_account_repository.dart';
 import '../shared/account/presentation/account_access_layout.dart';
 import '../shared/account/presentation/login_screen.dart';
 import 'campus_workspace.dart';
@@ -81,6 +82,7 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
   );
   Route<dynamic>? _adminEntry;
   Timer? _sessionTimer;
+  bool _checkingReporterAccess = false;
   StreamSubscription<AuthState>? _recoverySubscription;
   StreamSubscription<Uri>? _confirmationSubscription;
   late bool _recovering = widget.initialRecovery;
@@ -105,14 +107,39 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
         });
     _sessionTimer = Timer.periodic(
       const Duration(seconds: 30),
-      (_) => _accounts.checkSession(),
+      (_) => unawaited(_checkSession()),
     );
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _accounts.checkSession();
+      unawaited(_checkSession());
+    }
+  }
+
+  Future<void> _checkSession() async {
+    _accounts.checkSession();
+    final account = _accounts.account;
+    final repository = widget.accounts;
+    if (_checkingReporterAccess ||
+        account == null ||
+        account.role != AccountRole.reporter ||
+        repository is! SupabaseAccountRepository) {
+      return;
+    }
+    _checkingReporterAccess = true;
+    try {
+      final active = await repository.isCurrentAccountActive(account.id);
+      if (mounted && !active && identical(_accounts.account, account)) {
+        await _accounts.signOut(
+          message: 'This account is disabled. Contact your administrator.',
+        );
+      }
+    } on Exception {
+      // An unavailable connection is not a definitive access decision.
+    } finally {
+      _checkingReporterAccess = false;
     }
   }
 

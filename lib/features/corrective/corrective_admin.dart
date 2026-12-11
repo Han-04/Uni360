@@ -63,6 +63,7 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
   String? _urgency, _categoryFilter, _facilityFilter;
   DateTimeRange? _dateFilter;
   Timer? _refreshTimer;
+  Timer? _refreshFallback;
 
   @override
   void initState() {
@@ -71,6 +72,9 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
     _channel = widget.repository.watch('dispatch', () {
       _refreshTimer?.cancel();
       _refreshTimer = Timer(const Duration(milliseconds: 250), _refresh);
+    });
+    _refreshFallback = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (_selected == null && !_reportOpen) _refresh();
     });
   }
 
@@ -91,6 +95,7 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
   @override
   void dispose() {
     _refreshTimer?.cancel();
+    _refreshFallback?.cancel();
     _query.dispose();
     unawaited(widget.repository.unwatch(_channel));
     super.dispose();
@@ -218,6 +223,13 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
       (page != CorrectiveAdminPage.dispatch || incident.workerId == null) &&
       (_workQueueStatuses[page]?.contains(incident.status) ?? false);
 
+  void _showSummaryScope(String scope) => setState(() {
+    _query.clear();
+    _scope = scope;
+    _urgency = _categoryFilter = _facilityFilter = null;
+    _dateFilter = null;
+  });
+
   Widget _workSummary(List<CorrectiveIncident> rows) {
     final cards = [
       for (final (page, label) in const [
@@ -231,7 +243,7 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
           page.icon,
           () {
             if (page == CorrectiveAdminPage.incidents) {
-              setState(() => _scope = 'review');
+              _showSummaryScope('review');
             } else {
               widget.onNavigate?.call(page);
             }
@@ -241,12 +253,7 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
         'Overdue incidents',
         rows.where((incident) => incident.overdue).length,
         Icons.schedule_outlined,
-        () => setState(() {
-          _query.clear();
-          _scope = 'overdue';
-          _urgency = _categoryFilter = _facilityFilter = null;
-          _dateFilter = null;
-        }),
+        () => _showSummaryScope('overdue'),
       ),
     ];
     return LayoutBuilder(
@@ -357,6 +364,7 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
           incident.worker != null && !incident.closed && !incident.archived,
         _ when _scope == 'all' => true,
         _ when _scope == 'archive' => incident.archived,
+        _ when _scope == 'fake' => incident.fakeReport,
         _ when _scope == 'withdrawn' => incident.withdrawn,
         _ when incident.archived => false,
         _ => switch (_scope) {
@@ -453,6 +461,9 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
   Widget _queue(List<CorrectiveIncident> rows, bool loading) {
     final visible = _visible(rows);
     final page = widget.page;
+    final awaitingVerification = page == CorrectiveAdminPage.evidence
+        ? visible.where((incident) => _matchesWorkQueue(incident, page)).length
+        : 0;
     final (subtitle, empty) = switch (page) {
       CorrectiveAdminPage.assigned => (
         'Track the staff members currently responsible for repairs.',
@@ -513,6 +524,7 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
               const DropdownMenuItem(value: 'field', child: Text('Field work')),
               const DropdownMenuItem(value: 'overdue', child: Text('Overdue')),
               const DropdownMenuItem(value: 'closed', child: Text('Closed')),
+              const DropdownMenuItem(value: 'fake', child: Text('Marked as fake')),
               const DropdownMenuItem(
                 value: 'withdrawn',
                 child: Text('Withdrawn'),
@@ -559,7 +571,9 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
               ),
             ],
           ),
-          for (final incident in rows.where((row) => row.needsWorkerReview)) ...[
+          for (final incident in rows.where(
+            (row) => row.needsWorkerReview,
+          )) ...[
             CorrectivePanel(
               padding: EdgeInsets.zero,
               child: ListTile(
@@ -577,7 +591,7 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
             correctiveGap(8),
           ],
           if (page == CorrectiveAdminPage.incidents &&
-              !loading &&
+              (!loading || rows.isNotEmpty) &&
               widget.onNavigate != null) ...[
             _workSummary(rows),
             correctiveGap(),
@@ -613,7 +627,9 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
           if (loading) const LinearProgressIndicator(),
           if (!loading && visible.isNotEmpty) ...[
             Text(
-              '${visible.length} ${visible.length == 1 ? 'incident' : 'incidents'}',
+              page == CorrectiveAdminPage.evidence
+                  ? '$awaitingVerification awaiting verification · ${visible.length - awaitingVerification} closed'
+                  : '${visible.length} ${visible.length == 1 ? 'incident' : 'incidents'}',
             ),
             correctiveGap(8),
           ],
@@ -623,79 +639,128 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
                   ? 'No incidents match your search and filters.'
                   : empty,
             ),
-          if (visible.isNotEmpty && size.maxWidth >= 960)
-            AdminTable(
-              [
-                if (page == CorrectiveAdminPage.assigned) 'Assigned staff',
-                'Incident',
-                'Facility',
-                'Priority',
-                'Status',
-                'Report amount',
-              ],
-              [
-                for (final incident in visible)
-                  [
-                    if (page == CorrectiveAdminPage.assigned)
-                      Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(incident.worker!),
-                          if (incident.helperNames.isNotEmpty)
-                            Text(incident.helperNames.join(', ')),
-                          if (incident.assistanceRequestedAt != null)
-                            const Text('Assistance requested'),
-                        ],
-                      ),
-                    SizedBox(
-                      width: 220,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            incident.reference,
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                          Text(
-                            incident.title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                        ],
-                      ),
-                    ),
-                    SizedBox(
-                      width: 125,
-                      child: Text(
-                        incident.facility,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    if (incident.verifiedPriority)
-                      CorrectiveBadge.priority(incident.urgency)
-                    else
-                      Text('Pending review\nAI estimate: ${incident.urgency}'),
-                    CorrectiveBadge.status(incident),
-                    Text('${incident.reportAmount}'),
-                  ],
-              ],
-              empty: 'No incidents match this view.',
-              onRowTap: (index) => _open(visible[index].id),
-            )
-          else
-            for (final incident in visible)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: IncidentTile(incident, onOpen: () => _open(incident.id)),
-              ),
+          for (final (heading, incidents) in _queueSections(page, visible)) ...[
+            if (heading != null) ...[
+              CorrectiveHeading('$heading · ${incidents.length}'),
+              correctiveGap(8),
+            ],
+            if (size.maxWidth >= 960)
+              _incidentTable(page, incidents)
+            else
+              for (final incident in incidents)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: IncidentTile(
+                    incident,
+                    onOpen: () => _open(incident.id),
+                  ),
+                ),
+            if (heading != null) correctiveGap(18),
+          ],
         ],
       ),
     );
   }
+
+  List<(String?, List<CorrectiveIncident>)> _queueSections(
+    CorrectiveAdminPage page,
+    List<CorrectiveIncident> incidents,
+  ) {
+    if (page == CorrectiveAdminPage.incidents) {
+      final byStatus = <String, List<CorrectiveIncident>>{};
+      for (final incident in incidents) {
+        (byStatus[incident.statusLabel] ??= []).add(incident);
+      }
+      return [
+        for (final label in {
+          ...correctiveStatuses.values,
+          'Escalation review',
+          'Withdrawn',
+          ...byStatus.keys,
+        })
+          if (byStatus[label] case final rows?) (label, rows),
+      ];
+    }
+    if (page == CorrectiveAdminPage.evidence) {
+      final pending = incidents
+          .where((item) => item.status == 'submitted')
+          .toList();
+      final history = incidents
+          .where((item) => item.status != 'submitted')
+          .toList();
+      return [
+        if (pending.isNotEmpty) ('Awaiting verification', pending),
+        if (history.isNotEmpty) ('Closed incident history', history),
+      ];
+    }
+    return [(null, incidents)];
+  }
+
+  Widget _incidentTable(
+    CorrectiveAdminPage page,
+    List<CorrectiveIncident> incidents,
+  ) => AdminTable(
+    [
+      if (page == CorrectiveAdminPage.assigned) 'Assigned staff',
+      'Incident',
+      'Facility',
+      'Priority',
+      'Status',
+      'Report amount',
+    ],
+    [
+      for (final incident in incidents)
+        [
+          if (page == CorrectiveAdminPage.assigned)
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(incident.worker!),
+                if (incident.helperNames.isNotEmpty)
+                  Text(incident.helperNames.join(', ')),
+                if (incident.assistanceRequestedAt != null)
+                  const Text('Assistance requested'),
+              ],
+            ),
+          SizedBox(
+            width: 220,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  incident.reference,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                Text(
+                  incident.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ],
+            ),
+          ),
+          SizedBox(
+            width: 125,
+            child: Text(
+              incident.facility,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          if (incident.verifiedPriority)
+            CorrectiveBadge.priority(incident.urgency)
+          else
+            Text('Pending review\nAI estimate: ${incident.urgency}'),
+          CorrectiveBadge.status(incident),
+          Text('${incident.reportAmount}'),
+        ],
+    ],
+    empty: 'No incidents match this view.',
+    onRowTap: (index) => _open(incidents[index].id),
+  );
 
   Widget _filterFields(List<CorrectiveIncident> rows, int count) {
     final dates = _dateFilter;
@@ -846,7 +911,11 @@ class _CorrectiveAdminState extends State<CorrectiveAdmin> {
       final rows = snapshot.data ?? <CorrectiveIncident>[];
       if (widget.page == CorrectiveAdminPage.analytics) {
         return snapshot.hasData
-            ? CorrectiveAnalyticsScreen(rows, onRefresh: _refresh)
+            ? CorrectiveAnalyticsScreen(
+                rows,
+                onRefresh: _refresh,
+                onOpenIncident: _open,
+              )
             : const Center(child: CircularProgressIndicator());
       }
       return _queue(rows, snapshot.connectionState != ConnectionState.done);
@@ -1104,11 +1173,18 @@ class _AdminIncidentState extends State<_AdminIncident> {
     try {
       if (recordings.isEmpty) {
         await widget.repository.action(
-          widget.id, action, admin: true, payload: data,
+          widget.id,
+          action,
+          admin: true,
+          payload: data,
         );
       } else {
         await widget.repository.dispatchVoiceAction(
-          widget.id, action, recordings, admin: true, note: data['note'] as String?,
+          widget.id,
+          action,
+          recordings,
+          admin: true,
+          note: data['note'] as String?,
         );
       }
       widget.onChange();
@@ -1116,7 +1192,9 @@ class _AdminIncidentState extends State<_AdminIncident> {
         _refresh();
         if (action == 'decline_assistance') {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Assistance declined. Worker notified.')),
+            const SnackBar(
+              content: Text('Assistance declined. Worker notified.'),
+            ),
           );
         }
       }
@@ -1146,11 +1224,9 @@ class _AdminIncidentState extends State<_AdminIncident> {
       allowWrittenNote: true,
     );
     if (!mounted || instructions == null) return;
-    await _act(
-      'review_escalation_resume',
-      {'note': instructions.note},
-      instructions.voices.map((voice) => voice.bytes),
-    );
+    await _act('review_escalation_resume', {
+      'note': instructions.note,
+    }, instructions.voices.map((voice) => voice.bytes));
   }
 
   Future<void> _escalate(CorrectiveIncident incident) async {

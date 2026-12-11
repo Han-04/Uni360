@@ -318,7 +318,7 @@ class CorrectiveRepository {
           .order('reference', ascending: false)
           .limit(pageSize);
       reports.addAll(page);
-      if (page.length < pageSize) break;
+      if (page.isEmpty) break;
       before = page.last['reference'] as int;
     }
     reports.sort(

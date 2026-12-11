@@ -87,6 +87,11 @@ class SupabaseAccountRepository implements AccountRepository {
         : _account(row, email);
   }
 
+  Future<bool> isCurrentAccountActive(String accountId) async {
+    final user = _client.auth.currentUser;
+    return user != null && user.id == accountId && await _loadAccount(user) != null;
+  }
+
   @override
   Future<void> signOut() => _client.auth.signOut(scope: SignOutScope.local);
 

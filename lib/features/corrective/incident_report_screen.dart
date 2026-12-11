@@ -1134,6 +1134,7 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
                         ],
                       ],
                       if (!_guest &&
+                          !(widget.administrator && kIsWeb) &&
                           (kIsWeb || _nativeCamera) &&
                           widget.pending == null &&
                           !widget.fromReportingQr) ...[

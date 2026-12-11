@@ -222,7 +222,7 @@ class _CorrectiveFixture extends CorrectiveRepository {
   }
 
   @override
-  Future<String> uploadVoice(String id, Uint8List bytes) async {
+  Future<String> uploadVoice(String id, Uint8List bytes, {bool dispatch = false}) async {
     uploadedVoice = bytes;
     return replacementVoicePath;
   }
@@ -1195,7 +1195,7 @@ void main() {
         home: Scaffold(
           body: CorrectiveAnalyticsScreen([
             repository.incident,
-          ], onRefresh: () {}),
+          ], onRefresh: () {}, onOpenIncident: (_) {}),
         ),
       ),
     );
@@ -1205,8 +1205,8 @@ void main() {
     expect(find.text('Choose a date in the year'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Fake reports'), 400);
-    expect(find.text('Confirmed fake'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Reports marked as fake · 0'), 400);
+    expect(find.text('No reports marked as fake in this period'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -1221,7 +1221,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: CorrectiveAnalyticsScreen([demo], onRefresh: () {}),
+          body: CorrectiveAnalyticsScreen([demo], onRefresh: () {}, onOpenIncident: (_) {}),
         ),
       ),
     );
