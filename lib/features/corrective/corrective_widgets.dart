@@ -194,8 +194,12 @@ class CorrectiveBadge extends StatelessWidget {
         )
       : CorrectiveBadge(urgency, alert: correctiveHighPriority(urgency));
 
-  factory CorrectiveBadge.status(CorrectiveIncident incident) {
-    final (foreground, background) = switch (incident.status) {
+  factory CorrectiveBadge.status(
+    CorrectiveIncident incident, {
+    bool reporterView = false,
+  }) {
+    final status = reporterView ? incident.reporterStatus : incident.status;
+    final (foreground, background) = switch (status) {
       _ when incident.withdrawn => (_withdrawnInk, _withdrawnFill),
       'reported' ||
       'needs_info' ||
@@ -208,7 +212,7 @@ class CorrectiveBadge extends StatelessWidget {
       _ => (null, null),
     };
     return CorrectiveBadge(
-      incident.statusLabel,
+      reporterView ? incident.reporterStatusLabel : incident.statusLabel,
       foreground: foreground,
       background: background,
     );
@@ -252,10 +256,14 @@ class IncidentTile extends StatelessWidget {
     super.key,
     required this.onOpen,
     this.selected = false,
+    this.reporterView = false,
+    this.assisting = false,
   });
   final CorrectiveIncident incident;
   final VoidCallback onOpen;
   final bool selected;
+  final bool reporterView;
+  final bool assisting;
 
   @override
   Widget build(BuildContext context) => Material(
@@ -294,7 +302,13 @@ class IncidentTile extends StatelessWidget {
                         ),
                       ),
                       CorrectiveBadge.priority(incident.urgency),
-                      CorrectiveBadge.status(incident),
+                      if (assisting)
+                        const CorrectiveBadge('Assist')
+                      else
+                        CorrectiveBadge.status(
+                          incident,
+                          reporterView: reporterView,
+                        ),
                       if (incident.reportAmount > 1)
                         Text('${incident.reportAmount} reports'),
                     ],
@@ -571,16 +585,64 @@ class CorrectiveAttachmentHistory extends StatelessWidget {
   );
 }
 
+class CorrectiveReportRevisions extends StatelessWidget {
+  const CorrectiveReportRevisions(this.incident, this.repository, {super.key});
+
+  final CorrectiveIncident incident;
+  final CorrectiveRepository repository;
+
+  @override
+  Widget build(BuildContext context) => CorrectiveDetailSection(
+    title: 'Report submission history',
+    icon: Icons.history,
+    children: [
+      for (final (index, revision) in incident.revisions.indexed)
+        CorrectivePanel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 8,
+            children: [
+              CorrectiveHeading(
+                index == 0 ? 'Original submission' : 'Submission ${index + 1}',
+              ),
+              if (DateTime.tryParse('${revision['created_at']}')
+                  case final date?)
+                Text(correctiveTime(date)),
+              Text(
+                revision['title'] as String,
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              correctiveGap(4),
+              Text(revision['location'] as String),
+              Text(revision['description'] as String),
+              _GroupedEvidence(
+                repository: repository,
+                paths: (revision['attachments'] as List? ?? const [])
+                    .whereType<String>()
+                    .toSet()
+                    .toList(),
+              ),
+            ],
+          ),
+        ),
+    ],
+  );
+}
+
 class IncidentSummary extends StatelessWidget {
   const IncidentSummary(
     this.incident,
     this.repository, {
     super.key,
     this.showHeading = true,
+    this.reporterView = false,
+    this.assisting = false,
   });
   final CorrectiveIncident incident;
   final CorrectiveRepository repository;
   final bool showHeading;
+  final bool reporterView;
+  final bool assisting;
 
   @override
   Widget build(BuildContext context) {
@@ -601,13 +663,20 @@ class IncidentSummary extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             spacing: 10,
             children: [
+              if (!showHeading) const CorrectiveHeading('Priority'),
               Wrap(
                 spacing: 8,
                 runSpacing: 7,
                 children: [
                   if (showHeading) CorrectiveBadge(incident.reference),
                   CorrectiveBadge.priority(incident.urgency),
-                  if (showHeading) CorrectiveBadge.status(incident),
+                  if (showHeading && assisting)
+                    const CorrectiveBadge('Assist')
+                  else if (showHeading)
+                    CorrectiveBadge.status(
+                      incident,
+                      reporterView: reporterView,
+                    ),
                 ],
               ),
               if (showHeading)
@@ -634,11 +703,12 @@ class IncidentSummary extends StatelessWidget {
               const Text('Facility identified by QR'),
           ],
         ),
-        CorrectiveDetailSection(
-          icon: Icons.description_outlined,
-          title: 'Reporter description',
-          children: [Text(incident.description)],
-        ),
+        if (incident.description.trim().isNotEmpty)
+          CorrectiveDetailSection(
+            icon: Icons.description_outlined,
+            title: 'Reporter description',
+            children: [Text(incident.description)],
+          ),
         CorrectiveDetailSection(
           icon: Icons.info_outline,
           title: 'Report details',
@@ -653,7 +723,7 @@ class IncidentSummary extends StatelessWidget {
               _IncidentDetailField('Assigned to', worker),
             if (incident.due case final due?)
               _IncidentDetailField('Response window ends', correctiveTime(due)),
-            if (linkedReference is int)
+            if (!reporterView && linkedReference is int)
               _IncidentDetailField(
                 'Linked case',
                 'CM-${linkedReference.toString().padLeft(4, '0')} · $linkedStatus',
@@ -674,14 +744,13 @@ class IncidentSummary extends StatelessWidget {
                 Text('Photo priority · $priority'),
             ],
           ),
-        if (attachments.isNotEmpty)
-          CorrectiveDetailSection(
-            icon: Icons.attach_file,
-            title: 'Attachments',
-            children: [
-              _GroupedEvidence(repository: repository, paths: attachments),
-            ],
-          ),
+        CorrectiveDetailSection(
+          icon: Icons.attach_file,
+          title: 'Attachments',
+          children: [
+            _GroupedEvidence(repository: repository, paths: attachments),
+          ],
+        ),
       ],
     );
   }
@@ -693,15 +762,18 @@ class CorrectiveDetailSection extends StatelessWidget {
     required this.icon,
     required this.title,
     required this.children,
+    this.iconColor,
   });
 
   final IconData icon;
   final String title;
   final List<Widget> children;
+  final Color? iconColor;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final accent = iconColor ?? colors.primary;
 
     return CorrectivePanel(
       child: Column(
@@ -713,12 +785,12 @@ class CorrectiveDetailSection extends StatelessWidget {
             children: [
               DecoratedBox(
                 decoration: BoxDecoration(
-                  color: colors.primary.withValues(alpha: 0.10),
+                  color: accent.withValues(alpha: 0.10),
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Padding(
                   padding: const EdgeInsets.all(8),
-                  child: Icon(icon, color: colors.primary, size: 20),
+                  child: Icon(icon, color: accent, size: 20),
                 ),
               ),
               Expanded(child: CorrectiveHeading(title)),
@@ -781,15 +853,17 @@ class _GroupedEvidence extends StatelessWidget {
       spacing: 14,
       children: [
         for (final (title, media) in groups)
-          if (media.isNotEmpty)
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: 8,
-              children: [
-                Text(title, style: Theme.of(context).textTheme.titleSmall),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 8,
+            children: [
+              Text(title, style: Theme.of(context).textTheme.titleSmall),
+              if (media.isEmpty)
+                const Text('Did not provide')
+              else
                 CorrectiveEvidenceGallery(repository: repository, paths: media),
-              ],
-            ),
+            ],
+          ),
       ],
     );
   }
@@ -867,12 +941,18 @@ class CorrectiveEvidenceGallery extends StatelessWidget {
 }
 
 class CorrectiveVoiceMessage extends StatelessWidget {
-  const CorrectiveVoiceMessage(this.repository, this.path, {super.key});
+  const CorrectiveVoiceMessage(
+    this.repository,
+    this.path, {
+    super.key,
+    this.label = 'Play voice message',
+  });
   final CorrectiveRepository repository;
   final String path;
+  final String label;
 
   Future<void> _play(BuildContext context) async {
-    final source = Future<String>.sync(() => repository.photoUrl(path));
+    late final source = Future<String>.sync(() => repository.photoUrl(path));
     await showDialog<void>(
       context: context,
       builder: (dialog) => AlertDialog(
@@ -920,7 +1000,7 @@ class CorrectiveVoiceMessage extends StatelessWidget {
       OutlinedButton.icon(
         onPressed: () => _play(context),
         icon: const Icon(Icons.play_circle_outline),
-        label: const Text('Play voice message'),
+        label: Text(label),
       ),
     ],
   );
@@ -1003,7 +1083,11 @@ class _CorrectiveVisitCard extends StatelessWidget {
             icon: Icons.verified_outlined,
             title: 'Check-in verification',
             children: [
-              const Text('Geofence and facility QR verified'),
+              Text(
+                visit['distance_m'] == null
+                    ? 'Facility QR verified (RobotStaff demo)'
+                    : 'Geofence and facility QR verified',
+              ),
               _VisitFields(
                 children: [
                   _IncidentDetailField(
@@ -1146,14 +1230,20 @@ bool matchesCampusLocation(String path, String query) {
 }
 
 class CorrectiveStage extends StatelessWidget {
-  const CorrectiveStage(this.incident, {super.key});
+  const CorrectiveStage(this.incident, {super.key, this.reporterView = false});
 
   final CorrectiveIncident incident;
+  final bool reporterView;
 
   @override
   Widget build(BuildContext context) {
-    final stage = switch (incident.status) {
-      _ when incident.closed || incident.archived => 'Outcome',
+    final stage = switch (reporterView
+        ? incident.reporterStatus
+        : incident.status) {
+      _
+          when (reporterView ? incident.reporterClosed : incident.closed) ||
+              incident.archived =>
+        'Outcome',
       'reported' || 'needs_info' || 'inspection' => 'Review',
       'submitted' => 'Verification',
       _ => 'Repair',

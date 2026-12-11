@@ -100,6 +100,16 @@ class CorrectiveIncident {
   String get category => data['category'] as String;
   String get urgency => data['urgency'] as String;
   String get status => data['status'] as String;
+  String get reporterStatus => status == 'merged'
+      ? data['linked_status'] as String? ?? 'reported'
+      : status;
+  bool get reporterClosed =>
+      withdrawn || closedCorrectiveStatuses.contains(reporterStatus);
+  String get reporterStatusLabel => status == 'merged' && !withdrawn
+      ? correctiveStatuses[reporterStatus] ?? reporterStatus
+      : statusLabel;
+  String? get repeatOf => data['repeat_of'] as String?;
+  List<CorrectiveRow> get revisions => correctiveRows(data['report_revisions']);
   bool get withdrawn => data['withdrawn_at'] != null;
   String get statusLabel => withdrawn
       ? 'Withdrawn'
@@ -127,6 +137,18 @@ class CorrectiveIncident {
       (data['helper_names'] as List? ?? const []).cast<String>();
   String? get assistanceRequestedAt =>
       data['assistance_requested_at'] as String?;
+  bool get needsWorkerReview =>
+      !archived && !withdrawn && workerId != null &&
+      (status == 'escalated' || assistanceRequestedAt != null);
+  List<String> get assistanceVoices =>
+      (data['assistance_voices'] as List? ?? const []).cast<String>();
+  List<String> get escalationVoices =>
+      (data['escalation_voices'] as List? ?? const []).cast<String>();
+  List<String> get resumeVoices =>
+      (data['resume_voices'] as List? ?? const []).cast<String>();
+  String? get assistanceDeclineReason =>
+      data['assistance_decline_reason'] as String?;
+  String? get resumeInstructions => data['resume_instructions'] as String?;
   String? get reportPhoto => data['report_photo'] as String?;
   String? get voicePath => data['voice_path'] as String?;
   List<String> get reportAttachments => {
@@ -166,7 +188,7 @@ class CorrectiveDetail {
 
 String correctiveStatusExplanation(CorrectiveIncident incident) {
   if (incident.withdrawn) return 'The reporter withdrew this report.';
-  return switch (incident.status) {
+  return switch (incident.reporterStatus) {
     'reported' => 'Campus operations will review the report.',
     'needs_info' =>
       'Campus operations asked the reporter for more information.',
@@ -178,9 +200,8 @@ String correctiveStatusExplanation(CorrectiveIncident incident) {
     'rework' => 'Campus operations asked the worker to do more work.',
     'resolved' => 'Campus operations verified the completed repair.',
     'escalated' || 'external' => 'Campus operations is arranging further help.',
-    'merged' => 'This report was linked to another case for tracking.',
     'rejected' || 'dismissed' => 'Campus operations closed the case.',
-    _ => 'Current status: ${incident.statusLabel}.',
+    _ => 'Current status: ${incident.reporterStatusLabel}.',
   };
 }
 
@@ -229,6 +250,12 @@ class CorrectiveRepository {
   Future<String> lookupFacility(String qr) async =>
       await client.rpc('corrective_lookup_qr', params: {'code': qr}) as String;
 
+  Future<CorrectiveRow?> reportingLocation(String facilityId) =>
+      client.rpc<CorrectiveRow?>(
+        'corrective_reporting_qr_location',
+        params: {'facility': facilityId},
+      );
+
   Future<void> reporterAction(
     String id,
     String command,
@@ -250,6 +277,16 @@ class CorrectiveRepository {
       .from('corrective_notification')
       .count(CountOption.exact)
       .isFilter('read_at', null);
+
+  Future<int> pendingWorkerReviews() => client
+      .from('corrective_incident')
+      .count(CountOption.exact)
+      .isFilter('archived_at', null)
+      .isFilter('withdrawn_at', null)
+      .isFilter('triage->>demo_seed', null)
+      .not('title', 'like', '[Demo]%')
+      .not('worker_id', 'is', null)
+      .or('status.eq.escalated,assistance_requested_at.not.is.null');
 
   Future<void> markRead(int id) async {
     final readAt = await client.rpc<String?>(
@@ -281,7 +318,7 @@ class CorrectiveRepository {
           .order('reference', ascending: false)
           .limit(pageSize);
       reports.addAll(page);
-      if (page.length < pageSize) break;
+      if (page.isEmpty) break;
       before = page.last['reference'] as int;
     }
     reports.sort(
@@ -293,18 +330,23 @@ class CorrectiveRepository {
         .where((incident) => !incident.isDemo)
         .toList();
     if (!admin) return incidents;
-    final counts = <String, int>{};
+    final linkedReports = <String, List<CorrectiveIncident>>{};
     for (final report in incidents) {
       if (report.data['merged_into'] case final String primary
           when !report.withdrawn) {
-        counts.update(primary, (count) => count + 1, ifAbsent: () => 2);
+        (linkedReports[primary] ??= []).add(report);
       }
     }
     return incidents
         .map(
           (incident) => CorrectiveIncident({
             ...incident.data,
-            'report_amount': counts[incident.id] ?? 1,
+            'report_amount': 1 + (linkedReports[incident.id]?.length ?? 0),
+            'linked_search': [
+              for (final linked
+                  in linkedReports[incident.id] ?? <CorrectiveIncident>[])
+                '${linked.reference} ${linked.title} ${linked.reporter}',
+            ].join(' '),
           }),
         )
         .toList();
@@ -386,9 +428,33 @@ class CorrectiveRepository {
     );
   }
 
-  Future<CorrectiveRow> adminOptions(String id) async =>
-      await client.rpc('corrective_admin_options', params: {'target': id})
-          as CorrectiveRow;
+  Future<CorrectiveRow> adminOptions(String id) async {
+    final options = await client.rpc<CorrectiveRow>(
+      'corrective_admin_options',
+      params: {'target': id},
+    );
+    final linked = await client
+        .from('corrective_incident')
+        .count(CountOption.exact)
+        .eq('merged_into', id)
+        .isFilter('withdrawn_at', null);
+    return {...options, 'linked_count': linked};
+  }
+
+  Future<void> mergeComparison(String original, String incoming, String note) =>
+      client.rpc<void>(
+        'corrective_merge_comparison',
+        params: {'primary_id': original, 'incoming_id': incoming, 'note': note},
+      );
+
+  Future<void> separateComparison(
+    String original,
+    String incoming,
+    String note,
+  ) => client.rpc<void>(
+    'corrective_separate_comparison',
+    params: {'primary_id': original, 'incoming_id': incoming, 'note': note},
+  );
 
   Future<void> action(
     String id,
@@ -400,6 +466,35 @@ class CorrectiveRepository {
       admin ? 'corrective_admin' : 'corrective_worker',
       params: {'target': id, 'command': command, 'payload': payload},
     );
+  }
+
+  Future<void> dispatchVoiceAction(
+    String id,
+    String command,
+    Iterable<Uint8List> recordings, {
+    bool admin = false,
+    String? note,
+  }) async {
+    final paths = <String>[];
+    try {
+      for (final bytes in recordings) {
+        paths.add(await uploadVoice(id, bytes, dispatch: true));
+      }
+    } on Exception {
+      await Future.wait(paths.map(discardDraft));
+      rethrow;
+    }
+    try {
+      await action(
+        id,
+        command,
+        admin: admin,
+        payload: {'voice_paths': paths, 'note': ?note},
+      );
+    } on PostgrestException {
+      await Future.wait(paths.map(discardDraft));
+      rethrow;
+    }
   }
 
   Future<CorrectiveRow> verifyLocation(
@@ -432,14 +527,18 @@ class CorrectiveRepository {
   Future<String> photoUrl(String path) =>
       client.storage.from(_bucket).createSignedUrl(path, 90);
 
-  Future<void> report(CorrectiveRow report, {String? photo}) async {
-    await client.rpc(
-      'corrective_report',
-      params: {
-        'payload': {...report, 'photo': photo},
-      },
-    );
-  }
+  Future<String?> repeatCandidate(CorrectiveRow report) => client.rpc<String?>(
+    'corrective_repeat_candidate',
+    params: {'payload': report},
+  );
+
+  Future<String> report(CorrectiveRow report, {String? photo}) =>
+      client.rpc<String>(
+        'corrective_report',
+        params: {
+          'payload': {...report, 'photo': photo},
+        },
+      );
 
   Future<CorrectiveRow> inspectReportEvidence(String path) async {
     try {
@@ -465,11 +564,17 @@ class CorrectiveRepository {
   Future<String> reportReceipt(String id) async {
     final row = await client
         .from('corrective_incident')
-        .select('reference,category,urgency,status,worker_name,triage')
+        .select(
+          'reference,category,urgency,status,linked_status,worker_name,triage',
+        )
         .eq('id', id)
         .single();
     final reference = 'CM-${row['reference'].toString().padLeft(4, '0')}';
-    final status = correctiveStatuses[row['status']] ?? 'Report saved';
+    final status =
+        correctiveStatuses[row['status'] == 'merged'
+            ? row['linked_status']
+            : row['status']] ??
+        'Report saved';
     final worker = row['worker_name'] as String?;
     final triage = row['triage'] as CorrectiveRow?;
     final photoCheck = correctivePhotoAssessment(triage);
@@ -543,14 +648,19 @@ class CorrectiveRepository {
     }
   }
 
-  Future<String> uploadVoice(String id, Uint8List bytes) async {
+  Future<String> uploadVoice(
+    String id,
+    Uint8List bytes, {
+    bool dispatch = false,
+  }) async {
     final actor = actorId;
     if (actor == null) throw const CorrectiveException('Sign in to continue.');
     if (bytes.isEmpty || bytes.length > 10485760) {
       throw const CorrectiveException('Record a voice message up to 10 MB.');
     }
     final extension = kIsWeb ? 'webm' : 'm4a';
-    final path = '$actor/$id/report/${newId()}.$extension';
+    final folder = dispatch ? 'dispatch_voice' : 'report';
+    final path = '$actor/$id/$folder/${newId()}.$extension';
     await client.storage
         .from(_bucket)
         .uploadBinary(

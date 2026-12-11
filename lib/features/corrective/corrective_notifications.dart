@@ -55,10 +55,18 @@ class _CorrectiveNotificationsState extends State<CorrectiveNotifications> {
     'Evidence rejected' || 'Report dismissed' => 'Campus operations closed the case. Open the history to see the decision.',
     'Assignment transferred' ||
     'Assignment withdrawn' => 'This assignment is no longer in your work list.',
-    'Report merged' => 'Follow the linked case for future updates.',
+    'Report merged' => 'Open your report to see its progress.',
+    'Report updated' => 'Your latest submission was saved to this report.',
     'Escalated' || 'External assistance required' =>
       'Campus operations is arranging further help.',
     'Report withdrawn' => 'The reporter withdrew this report.',
+    'Report rejected' => 'Open the incident to see the review decision.',
+    'Assistance declined' =>
+      'Open the incident to see why the request was declined.',
+    'Worker requested assistance' || 'Repair escalation needs review' =>
+      'Open the incident to review the request and its evidence.',
+    'Repair resumed' =>
+      'You can continue the repair. Open the incident for instructions.',
     _ => 'Open the incident to see its current status and history.',
   };
 
@@ -88,7 +96,7 @@ class _CorrectiveNotificationsState extends State<CorrectiveNotifications> {
           ),
           trailing: accessible ? const Icon(Icons.chevron_right) : null,
           title: Text(
-            title,
+            title == 'Report merged' ? 'Report status updated' : title,
             style: TextStyle(
               fontWeight: unread ? FontWeight.w800 : FontWeight.w600,
             ),
@@ -117,7 +125,7 @@ class _CorrectiveNotificationsState extends State<CorrectiveNotifications> {
                     if (unread) const CorrectiveBadge('New'),
                     if (incident != null) ...[
                       CorrectiveBadge.priority(incident.urgency),
-                      CorrectiveBadge('Now: ${incident.statusLabel}'),
+                      CorrectiveBadge('Now: ${incident.reporterStatusLabel}'),
                     ],
                   ],
                 ),

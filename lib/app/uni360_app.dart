@@ -26,6 +26,8 @@ import '../features/workforce/worker_status_badge.dart';
 import '../shared/account/account.dart';
 import '../shared/account/account_controller.dart';
 import '../shared/account/account_repository.dart';
+import '../shared/account/supabase_account_repository.dart';
+import '../shared/account/presentation/account_access_layout.dart';
 import '../shared/account/presentation/login_screen.dart';
 import 'campus_workspace.dart';
 
@@ -41,6 +43,8 @@ class Uni360App extends StatefulWidget {
     this.alerts,
     this.leave,
     this.initialRecovery = false,
+    this.initialConfirmation = false,
+    this.confirmationLinks,
     this.initialAccount,
     this.initialAccountActivity,
     this.onAccountActivity,
@@ -54,6 +58,8 @@ class Uni360App extends StatefulWidget {
   final PreventiveAlertRepository? alerts;
   final WorkerLeaveRepository? leave;
   final bool initialRecovery;
+  final bool initialConfirmation;
+  final Stream<Uri>? confirmationLinks;
   final Account? initialAccount;
   final DateTime? initialAccountActivity;
   final ValueChanged<DateTime>? onAccountActivity;
@@ -76,12 +82,23 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
   );
   Route<dynamic>? _adminEntry;
   Timer? _sessionTimer;
+  bool _checkingReporterAccess = false;
   StreamSubscription<AuthState>? _recoverySubscription;
+  StreamSubscription<Uri>? _confirmationSubscription;
   late bool _recovering = widget.initialRecovery;
+  late int _confirmationCount = widget.initialConfirmation ? 1 : 0;
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final confirmations = widget.confirmationLinks?.where(
+      isCorrectiveConfirmationUri,
+    );
+    _confirmationSubscription = confirmations?.listen((_) {
+      if (mounted && _accounts.account == null && !_recovering) {
+        setState(() => _confirmationCount++);
+      }
+    });
     _recoverySubscription = widget.corrective?.client.auth.onAuthStateChange
         .listen((state) {
           if (mounted && state.event == AuthChangeEvent.passwordRecovery) {
@@ -90,14 +107,39 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
         });
     _sessionTimer = Timer.periodic(
       const Duration(seconds: 30),
-      (_) => _accounts.checkSession(),
+      (_) => unawaited(_checkSession()),
     );
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _accounts.checkSession();
+      unawaited(_checkSession());
+    }
+  }
+
+  Future<void> _checkSession() async {
+    _accounts.checkSession();
+    final account = _accounts.account;
+    final repository = widget.accounts;
+    if (_checkingReporterAccess ||
+        account == null ||
+        account.role != AccountRole.reporter ||
+        repository is! SupabaseAccountRepository) {
+      return;
+    }
+    _checkingReporterAccess = true;
+    try {
+      final active = await repository.isCurrentAccountActive(account.id);
+      if (mounted && !active && identical(_accounts.account, account)) {
+        await _accounts.signOut(
+          message: 'This account is disabled. Contact your administrator.',
+        );
+      }
+    } on Exception {
+      // An unavailable connection is not a definitive access decision.
+    } finally {
+      _checkingReporterAccess = false;
     }
   }
 
@@ -105,6 +147,7 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
   void dispose() {
     _sessionTimer?.cancel();
     unawaited(_recoverySubscription?.cancel());
+    unawaited(_confirmationSubscription?.cancel());
     WidgetsBinding.instance.removeObserver(this);
     _accounts.dispose();
     _darkAppearance.dispose();
@@ -116,9 +159,7 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _accounts,
     builder: (context, _) => MaterialApp(
-      key: ValueKey(
-        _recovering ? 'corrective-recovery' : _accounts.account?.id,
-      ),
+      key: ValueKey((_recovering, _accounts.account?.id, _confirmationCount)),
       title: 'Uni360',
       initialRoute: !_recovering && _adminVisible.value
           ? adminPortalRoute
@@ -202,21 +243,81 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
     CorrectiveRepository repository,
     String email,
   ) async {
+    final style = AccountAccessStyle(_darkAppearance.value);
+    final theme = style.applyTo(buildWorkerTheme(Theme.of(context)));
+    final colors = theme.colorScheme;
     final create = await showDialog<bool>(
       context: context,
-      builder: (dialog) => AlertDialog(
-        title: const Text('Create an account?'),
-        content: Text('Verify $email to track your previous campus reports.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialog, false),
-            child: const Text('Later'),
+      builder: (dialog) => Theme(
+        data: theme,
+        child: AlertDialog(
+          scrollable: true,
+          backgroundColor: colors.surface,
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialog, true),
-            child: const Text('Sign up'),
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 20,
+            vertical: 24,
           ),
-        ],
+          icon: CircleAvatar(
+            radius: 26,
+            backgroundColor: colors.primaryContainer,
+            foregroundColor: colors.onPrimaryContainer,
+            child: const Icon(Icons.mark_email_read_outlined),
+          ),
+          title: const Text('Create an account?'),
+          content: SizedBox(
+            width: 360,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              spacing: 18,
+              children: [
+                style.fieldSurface(
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 4,
+                      children: [
+                        Text(
+                          'Email',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: style.muted,
+                          ),
+                        ),
+                        Text(
+                          email,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const Text(
+                  'Do you want to verify your email to track your previous campus reports?',
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('Later'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('Sign up'),
+            ),
+          ],
+        ),
       ),
     );
     if (create == true && context.mounted) {
@@ -237,6 +338,7 @@ class _Uni360AppState extends State<Uni360App> with WidgetsBindingObserver {
       return LoginScreen(
         controller: _accounts,
         darkAppearance: _darkAppearance,
+        initialSignIn: _confirmationCount > 0,
         openAccess: corrective == null
             ? null
             : (context, register) async {

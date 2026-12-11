@@ -83,6 +83,7 @@ class _CampusWorkspaceState extends State<CampusWorkspace> {
         context,
         theme: buildWorkerTheme(Theme.of(context)),
         builder: (_) => CorrectiveMobile(
+          key: ValueKey(widget.account.id),
           repository: widget.corrective,
           account: widget.account,
           profile: _profile(),
@@ -194,7 +195,28 @@ class _CampusWorkspaceState extends State<CampusWorkspace> {
           ),
           IconButton(
             tooltip: 'Sign out',
-            onPressed: widget.accounts.signOut,
+            onPressed: () async {
+              final confirmed = await showDialog<bool>(
+                context: context,
+                builder: (dialog) => AlertDialog(
+                  title: const Text('Sign out?'),
+                  content: const Text(
+                    'You’ll need to sign in again to access your account.',
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(dialog, false),
+                      child: const Text('Cancel'),
+                    ),
+                    FilledButton(
+                      onPressed: () => Navigator.pop(dialog, true),
+                      child: const Text('Sign out'),
+                    ),
+                  ],
+                ),
+              );
+              if (mounted && confirmed == true) await widget.accounts.signOut();
+            },
             icon: const Icon(Icons.logout),
           ),
           const SizedBox(width: 8),

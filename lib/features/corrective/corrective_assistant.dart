@@ -45,7 +45,7 @@ enum CorrectiveHelpTopic {
   ),
   completion(
     'completion',
-    'Check completed work',
+    'Verified Worked',
     Icons.verified_outlined,
     'Read the worker’s checklist and notes and open the submitted evidence. Resolve the case when the repair is verified, or request rework with a clear reason.',
   );
@@ -344,7 +344,7 @@ class _CorrectiveAssistantState extends State<_CorrectiveAssistant> {
     return _reply(
       [
         '${incident.reference} · ${incident.title}',
-        '${incident.statusLabel} · ${incident.urgency} priority',
+        '${incident.reporterStatusLabel} · ${incident.urgency} priority',
         next,
         if (incident.worker case final worker?) 'Assigned worker: $worker.',
         if (wantsTime && !incident.closed)

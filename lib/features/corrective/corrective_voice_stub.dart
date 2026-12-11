@@ -23,8 +23,15 @@ Future<void> previewCorrectiveVoice(BuildContext context, Uint8List bytes) =>
 
 class _NativeVoiceBackend implements CorrectiveVoiceBackend {
   VideoPlayerController? _player;
+  final _previewPlaying = ValueNotifier(false);
   Directory? _previewDirectory;
   bool _recording = false;
+
+  @override
+  ValueListenable<bool> get previewPlaying => _previewPlaying;
+
+  void _syncPreview() =>
+      _previewPlaying.value = _player?.value.isPlaying ?? false;
 
   @override
   Future<void> start() async {
@@ -72,6 +79,7 @@ class _NativeVoiceBackend implements CorrectiveVoiceBackend {
       try {
         await player.initialize();
         _player = player;
+        player.addListener(_syncPreview);
       } catch (_) {
         await player.dispose();
         await directory.delete(recursive: true);
@@ -79,9 +87,12 @@ class _NativeVoiceBackend implements CorrectiveVoiceBackend {
         rethrow;
       }
     }
-    await player.seekTo(Duration.zero);
+    if (player.value.isCompleted) await player.seekTo(Duration.zero);
     await player.play();
   }
+
+  @override
+  Future<void> pausePreview() async => await _player?.pause();
 
   @override
   Future<void> close() async {
@@ -94,7 +105,11 @@ class _NativeVoiceBackend implements CorrectiveVoiceBackend {
       }
     }
     try {
-      await _player?.dispose();
+      final player = _player;
+      _player = null;
+      player?.removeListener(_syncPreview);
+      _syncPreview();
+      await player?.dispose();
       await _previewDirectory?.delete(recursive: true);
     } on Exception {
       // Temporary previews are also cleared by the operating system.

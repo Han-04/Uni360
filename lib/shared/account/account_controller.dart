@@ -84,13 +84,13 @@ class AccountController extends ChangeNotifier {
     }
   }
 
-  Future<void> signOut({bool expired = false}) async {
+  Future<void> signOut({bool expired = false, String? message}) async {
     if (_account == null) return;
     _account = null;
     _clearPhoto();
     _patrolRecording = false;
     _busy = true;
-    sessionMessage = expired ? 'Your session expired. Sign in again.' : null;
+    sessionMessage = message ?? (expired ? 'Your session expired. Sign in again.' : null);
     notifyListeners();
     try {
       await _repository.signOut();

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -10,33 +11,331 @@ import 'admin_data.dart';
 import 'admin_location_picker.dart' show ModernAdminPalette;
 import 'admin_patrol_roster_fields.dart';
 import 'admin_widgets.dart';
+import 'modern_admin_theme.dart';
 
 class AdminAccounts extends StatefulWidget {
   const AdminAccounts({
     super.key,
     required this.data,
     required this.superAdmin,
+    this.reportersOnly = false,
   });
   final AdminData data;
   final bool superAdmin;
+  final bool reportersOnly;
 
   @override
   State<AdminAccounts> createState() => _AdminAccountsState();
 }
 
+class _ReporterDeletionHistory extends StatefulWidget {
+  const _ReporterDeletionHistory(this.data);
+  final AdminData data;
+
+  @override
+  State<_ReporterDeletionHistory> createState() =>
+      _ReporterDeletionHistoryState();
+}
+
+class _ReporterDeletionHistoryState extends State<_ReporterDeletionHistory> {
+  final _search = TextEditingController();
+  final _focus = FocusNode();
+  Timer? _debounce;
+  int _offset = 0;
+  String _query = '', _sort = 'latest', _status = 'all';
+  bool _restoring = false;
+  late Future<List<AdminRow>> _entries = _load();
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(_focusChanged);
+  }
+
+  void _focusChanged() => setState(() {});
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _focus.dispose();
+    _search.dispose();
+    super.dispose();
+  }
+
+  Future<List<AdminRow>> _load() async => adminRows(
+    await widget.data.client.rpc(
+      'admin_reporter_history',
+      params: {
+        'page_offset': _offset,
+        'search_text': _query,
+        'sort_order': _sort,
+        'status_filter': _status,
+      },
+    ),
+  );
+
+  void _reload([int offset = 0]) {
+    _debounce?.cancel();
+    setState(() {
+      _offset = offset;
+      _query = _search.text.trim();
+      _entries = _load();
+    });
+  }
+
+  Future<void> _restore(AdminRow row) async {
+    if (_restoring) return;
+    setState(() => _restoring = true);
+    try {
+      await widget.data.client.rpc<void>(
+        'admin_restore_reporter',
+        params: {'removal_id': row['id']},
+      );
+      if (!mounted) return;
+      _reload();
+      adminMessage(context, 'Reporter restored.');
+    } on Exception {
+      if (mounted) {
+        adminMessage(context, 'Could not restore the reporter. Try again.');
+      }
+    } finally {
+      if (mounted) setState(() => _restoring = false);
+    }
+  }
+
+  String _time(BuildContext context, String value) {
+    final time = DateTime.parse(value).toUtc().add(const Duration(hours: 8));
+    final locale = MaterialLocalizations.of(context);
+    return '${locale.formatShortDate(time)} / ${locale.formatTimeOfDay(TimeOfDay.fromDateTime(time))} MYT';
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+    future: _entries,
+    builder: (context, snapshot) {
+      final rows = snapshot.data ?? const <AdminRow>[];
+      final loading = snapshot.connectionState != ConnectionState.done;
+      final suggest =
+          !loading &&
+          _focus.hasFocus &&
+          _query.isNotEmpty &&
+          _query == _search.text.trim() &&
+          rows.isNotEmpty;
+      return AlertDialog(
+        icon: const Icon(
+          Icons.history_rounded,
+          color: ModernAdminPalette.indigo,
+        ),
+        title: const Text('Reporter history'),
+        scrollable: true,
+        content: SizedBox(
+          width: 690,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            spacing: 12,
+            children: [
+              TextField(
+                controller: _search,
+                focusNode: _focus,
+                decoration: InputDecoration(
+                  labelText: 'Search names, campus IDs or administrators',
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: _search.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Clear search',
+                          onPressed: () {
+                            _search.clear();
+                            _reload();
+                          },
+                          icon: const Icon(Icons.close),
+                        ),
+                ),
+                onChanged: (_) {
+                  setState(() {});
+                  _debounce?.cancel();
+                  _debounce = Timer(const Duration(milliseconds: 150), _reload);
+                },
+                onSubmitted: (_) {
+                  _focus.unfocus();
+                  _reload();
+                },
+              ),
+              if (suggest)
+                Card.outlined(
+                  margin: EdgeInsets.zero,
+                  child: Column(
+                    children: [
+                      for (final row in rows.take(4))
+                        ListTile(
+                          dense: true,
+                          leading: const Icon(Icons.person_search_outlined),
+                          title: Text(row['reporter_name'] as String),
+                          subtitle: Text(row['campus_id'] as String),
+                          onTap: () {
+                            _search.text = row['campus_id'] as String;
+                            _focus.unfocus();
+                            _reload();
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+              Wrap(
+                spacing: 12,
+                runSpacing: 10,
+                children: [
+                  SizedBox(
+                    width: 170,
+                    child: DropdownButtonFormField<String>(
+                      initialValue: _sort,
+                      decoration: const InputDecoration(labelText: 'Sort by'),
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'latest',
+                          child: Text('Latest first'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'oldest',
+                          child: Text('Oldest first'),
+                        ),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) {
+                          _sort = value;
+                          _reload();
+                        }
+                      },
+                    ),
+                  ),
+                  SizedBox(
+                    width: 170,
+                    child: DropdownButtonFormField<String>(
+                      initialValue: _status,
+                      decoration: const InputDecoration(labelText: 'Status'),
+                      items: const [
+                        DropdownMenuItem(value: 'all', child: Text('All')),
+                        DropdownMenuItem(
+                          value: 'removed',
+                          child: Text('Deleted'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'restored',
+                          child: Text('Restored'),
+                        ),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) {
+                          _status = value;
+                          _reload();
+                        }
+                      },
+                    ),
+                  ),
+                ],
+              ),
+              if (loading || _restoring) const LinearProgressIndicator(),
+              if (snapshot.hasError)
+                TextButton(
+                  onPressed: () => _reload(_offset),
+                  child: const Text('Retry loading history'),
+                )
+              else if (!loading && rows.isEmpty)
+                const Text('No matching history records.')
+              else if (!loading)
+                for (final row in rows.take(20))
+                  Card.outlined(
+                    margin: EdgeInsets.zero,
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 6,
+                        children: [
+                          Text(
+                            "${row['reporter_name']} / ${row['campus_id']}",
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          Text(
+                            "Deleted ${_time(context, row['deleted_at'] as String)} by ${row['deleted_by_name'] ?? 'Unknown administrator'}",
+                          ),
+                          if (row['restored_at'] case final String restored)
+                            Text(
+                              "Restored ${_time(context, restored)} by ${row['restored_by_name'] ?? 'Unknown administrator'}",
+                            )
+                          else if (row['can_restore'] == true)
+                            OutlinedButton.icon(
+                              onPressed: _restoring
+                                  ? null
+                                  : () => _restore(row),
+                              icon: const Icon(Icons.restore),
+                              label: const Text('Restore account'),
+                            )
+                          else
+                            const Text('Permanently deleted'),
+                        ],
+                      ),
+                    ),
+                  ),
+            ],
+          ),
+        ),
+        actions: [
+          OutlinedButton(
+            onPressed: loading || _offset == 0
+                ? null
+                : () => _reload(_offset - 20),
+            child: const Text('Previous'),
+          ),
+          OutlinedButton(
+            onPressed: loading || rows.length <= 20
+                ? null
+                : () => _reload(_offset + 20),
+            child: const Text('Next'),
+          ),
+          FilledButton(
+            onPressed: _restoring
+                ? null
+                : () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
+        ],
+      );
+    },
+  );
+}
+
 class _AdminAccountsState extends State<AdminAccounts> {
   final _searchController = TextEditingController();
-  late String _targetRole = widget.superAdmin ? 'administrator' : 'worker';
+  late final _searchFocus = FocusNode()
+    ..addListener(() {
+      if (mounted) setState(() {});
+    });
+  Timer? _searchTimer;
+  bool _changingReporter = false;
+  late String _targetRole = widget.reportersOnly
+      ? 'reporter'
+      : widget.superAdmin
+      ? 'administrator'
+      : 'worker';
   int page = 0;
   String search = '';
   String status = 'all';
+  String sort = 'name_asc';
   late Future<AdminRow> listing = load();
   bool get _managingAdmins => _targetRole == 'administrator';
-  String get role => _managingAdmins ? 'Administrator' : 'Worker';
+  String get role => widget.reportersOnly
+      ? 'Reporter'
+      : _managingAdmins
+      ? 'Administrator'
+      : 'Worker';
   AdminData get data => widget.data;
 
   @override
   void dispose() {
+    _searchTimer?.cancel();
+    _searchFocus.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -46,6 +345,7 @@ class _AdminAccountsState extends State<AdminAccounts> {
     'page': page,
     'status': status,
     'targetRole': _targetRole,
+    if (widget.reportersOnly) 'sort': sort,
   });
 
   void _switchTargetRole(String nextRole) {
@@ -66,6 +366,7 @@ class _AdminAccountsState extends State<AdminAccounts> {
   }
 
   void _applySearch(String value) {
+    _searchTimer?.cancel();
     search = value.trim();
     page = 0;
     reload();
@@ -73,7 +374,7 @@ class _AdminAccountsState extends State<AdminAccounts> {
 
   Future<void> edit([AdminRow? row]) async {
     final create = row == null;
-    final saved = await showDialog<bool>(
+    final saved = await showDialog<Object>(
       context: context,
       barrierDismissible: false,
       builder: (_) => _AccountEditorDialog(
@@ -84,7 +385,7 @@ class _AdminAccountsState extends State<AdminAccounts> {
         existing: row,
       ),
     );
-    if (saved == true && mounted) {
+    if ((saved == true || saved is String) && mounted) {
       if (create) {
         page = 0;
         search = '';
@@ -92,7 +393,12 @@ class _AdminAccountsState extends State<AdminAccounts> {
         status = 'all';
       }
       reload();
-      adminMessage(context, create ? 'Account created.' : 'Account updated.');
+      adminMessage(
+        context,
+        saved is String
+            ? saved
+            : (create ? 'Account created.' : 'Account updated.'),
+      );
     }
   }
 
@@ -116,6 +422,154 @@ class _AdminAccountsState extends State<AdminAccounts> {
     }
   }
 
+  Future<void> _changeReporter(AdminRow row, String action) async {
+    if (_changingReporter) return;
+    final deleting = action == 'delete';
+    final activating = action == 'activate';
+    final (label, description) = switch (action) {
+      'activate' => ('Activate', 'The reporter can sign in again.'),
+      'delete' => (
+        'Delete',
+        'This removes the reporter from the directory and blocks access. Restore the account from History if needed.',
+      ),
+      _ => ('Deactivate', 'The reporter will lose access to Uni360.'),
+    };
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        backgroundColor: ModernAdminPalette.surface,
+        surfaceTintColor: Colors.transparent,
+        icon: Icon(
+          deleting
+              ? Icons.delete_outline
+              : activating
+              ? Icons.person_add_alt_outlined
+              : Icons.person_off_outlined,
+          color: activating
+              ? ModernAdminPalette.indigo
+              : ModernAdminPalette.rose,
+        ),
+        title: Text('$label reporter?'),
+        content: SizedBox(
+          width: 390,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ListTile(
+                tileColor: ModernAdminPalette.subtle,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                leading: const Icon(Icons.person_outline),
+                title: Text('${row['full_name']}'),
+                subtitle: Text('${row['employee_id']} · ${row['email'] ?? ''}'),
+              ),
+              const SizedBox(height: 16),
+              Text(description),
+            ],
+          ),
+        ),
+        actions: [
+          OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: ModernAdminPalette.inkSecondary,
+              side: const BorderSide(color: ModernAdminPalette.borderStrong),
+            ),
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: activating
+                  ? ModernAdminPalette.indigo
+                  : ModernAdminPalette.rose,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(dialog, true),
+            child: Text(deleting ? 'Delete reporter' : label),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true || _changingReporter) return;
+    _changingReporter = true;
+    try {
+      if (deleting) {
+        await data.client.rpc<void>(
+          'admin_delete_reporter',
+          params: {'target': row['user_id']},
+        );
+      } else {
+        await data.accounts(action, {
+          'id': row['user_id'],
+          'targetRole': 'reporter',
+        });
+      }
+      if (!mounted) return;
+      page = 0;
+      reload();
+      adminMessage(context, '${row['full_name']} ${label.toLowerCase()}d.');
+    } on Exception catch (error) {
+      if (mounted) {
+        adminMessage(
+          context,
+          error is FormatException
+              ? error.message
+              : 'Could not update the reporter. Try again.',
+        );
+      }
+    } finally {
+      _changingReporter = false;
+    }
+  }
+
+  Widget _reporterSuggestions() {
+    if (!widget.reportersOnly ||
+        !_searchFocus.hasFocus ||
+        search.isEmpty ||
+        search != _searchController.text.trim()) {
+      return const SizedBox.shrink();
+    }
+    return FutureBuilder<AdminRow>(
+      future: listing,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const LinearProgressIndicator();
+        }
+        final rows = adminRows(snapshot.data?['rows']).take(5);
+        if (rows.isEmpty) return const SizedBox.shrink();
+        return Material(
+          color: ModernAdminPalette.subtle,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: const BorderSide(color: ModernAdminPalette.border),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final row in rows)
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.person_outline),
+                  title: Text('${row['full_name']}'),
+                  subtitle: Text(
+                    '${row['employee_id']} · ${row['email'] ?? ''}',
+                  ),
+                  onTap: () {
+                    final campusId = row['employee_id'] as String;
+                    _searchController.text = campusId;
+                    _searchFocus.unfocus();
+                    _applySearch(campusId);
+                  },
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(bottom: 32),
@@ -133,7 +587,9 @@ class _AdminAccountsState extends State<AdminAccounts> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '$role Accounts',
+                  widget.reportersOnly
+                      ? 'Reporter Management'
+                      : '$role Accounts',
                   style: const TextStyle(
                     fontSize: 26,
                     fontWeight: FontWeight.w800,
@@ -151,6 +607,33 @@ class _AdminAccountsState extends State<AdminAccounts> {
                 ),
               ],
             ),
+            if (widget.reportersOnly)
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: ModernAdminPalette.surface,
+                  foregroundColor: ModernAdminPalette.indigoDark,
+                  side: const BorderSide(
+                    color: ModernAdminPalette.indigoBorder,
+                  ),
+                  minimumSize: const Size(44, 48),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                onPressed: () async {
+                  await showDialog<void>(
+                    context: context,
+                    barrierDismissible: false,
+                    builder: (dialog) => Theme(
+                      data: buildModernAdminTheme(Theme.of(dialog)),
+                      child: _ReporterDeletionHistory(data),
+                    ),
+                  );
+                  if (mounted) reload();
+                },
+                icon: const Icon(Icons.history),
+                label: const Text('History'),
+              ),
             FilledButton.icon(
               style: FilledButton.styleFrom(
                 backgroundColor: ModernAdminPalette.indigo,
@@ -175,7 +658,7 @@ class _AdminAccountsState extends State<AdminAccounts> {
             ),
           ],
         ),
-        if (widget.superAdmin) ...[
+        if (widget.superAdmin && !widget.reportersOnly) ...[
           const SizedBox(height: 18),
           Container(
             padding: const EdgeInsets.all(4),
@@ -268,85 +751,103 @@ class _AdminAccountsState extends State<AdminAccounts> {
                         minWidth: 260,
                         maxWidth: 400,
                       ),
-                      child: TextField(
-                        controller: _searchController,
-                        onSubmitted: _applySearch,
-                        decoration: InputDecoration(
-                          hintText: 'Search by name or employee ID…',
-                          hintStyle: const TextStyle(
-                            color: ModernAdminPalette.inkFaint,
-                            fontSize: 13.5,
-                          ),
-                          prefixIcon: const Icon(
-                            Icons.search_rounded,
-                            size: 20,
-                            color: ModernAdminPalette.inkMuted,
-                          ),
-                          suffixIcon:
-                              _searchController.text.isNotEmpty ||
-                                  search.isNotEmpty
-                              ? IconButton(
-                                  tooltip: 'Clear search',
-                                  icon: const Icon(
-                                    Icons.close_rounded,
-                                    size: 18,
-                                    color: ModernAdminPalette.inkMuted,
-                                  ),
-                                  onPressed: () {
-                                    _searchController.clear();
-                                    _applySearch('');
-                                  },
-                                )
-                              : null,
-                          filled: true,
-                          fillColor: ModernAdminPalette.subtle,
-                          isDense: true,
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 12,
-                          ),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: const BorderSide(
-                              color: ModernAdminPalette.border,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          TextField(
+                            controller: _searchController,
+                            focusNode: _searchFocus,
+                            onSubmitted: _applySearch,
+                            decoration: InputDecoration(
+                              hintText: widget.reportersOnly
+                                  ? 'Search by name, campus ID or email'
+                                  : 'Search by name or employee ID…',
+                              hintStyle: const TextStyle(
+                                color: ModernAdminPalette.inkFaint,
+                                fontSize: 13.5,
+                              ),
+                              prefixIcon: const Icon(
+                                Icons.search_rounded,
+                                size: 20,
+                                color: ModernAdminPalette.inkMuted,
+                              ),
+                              suffixIcon:
+                                  _searchController.text.isNotEmpty ||
+                                      search.isNotEmpty
+                                  ? IconButton(
+                                      tooltip: 'Clear search',
+                                      icon: const Icon(
+                                        Icons.close_rounded,
+                                        size: 18,
+                                        color: ModernAdminPalette.inkMuted,
+                                      ),
+                                      onPressed: () {
+                                        _searchController.clear();
+                                        _applySearch('');
+                                      },
+                                    )
+                                  : null,
+                              filled: true,
+                              fillColor: ModernAdminPalette.subtle,
+                              isDense: true,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 12,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: const BorderSide(
+                                  color: ModernAdminPalette.border,
+                                ),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: const BorderSide(
+                                  color: ModernAdminPalette.border,
+                                ),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: const BorderSide(
+                                  color: ModernAdminPalette.indigo,
+                                  width: 1.5,
+                                ),
+                              ),
                             ),
+                            onChanged: (value) {
+                              setState(() {});
+                              if (!widget.reportersOnly) return;
+                              _searchTimer?.cancel();
+                              _searchTimer = Timer(
+                                const Duration(milliseconds: 150),
+                                () => _applySearch(value),
+                              );
+                            },
                           ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: const BorderSide(
-                              color: ModernAdminPalette.border,
-                            ),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: const BorderSide(
-                              color: ModernAdminPalette.indigo,
-                              width: 1.5,
-                            ),
-                          ),
-                        ),
-                        onChanged: (_) => setState(() {}),
+                          _reporterSuggestions(),
+                        ],
                       ),
                     ),
-                    FilledButton.tonalIcon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: ModernAdminPalette.indigoSoft,
-                        foregroundColor: ModernAdminPalette.indigoDark,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 13,
+                    if (!widget.reportersOnly)
+                      FilledButton.tonalIcon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: ModernAdminPalette.indigoSoft,
+                          foregroundColor: ModernAdminPalette.indigoDark,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 13,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(11),
+                          ),
                         ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(11),
+                        onPressed: () => _applySearch(_searchController.text),
+                        icon: const Icon(Icons.search_rounded, size: 18),
+                        label: const Text(
+                          'Search',
+                          style: TextStyle(fontWeight: FontWeight.w600),
                         ),
                       ),
-                      onPressed: () => _applySearch(_searchController.text),
-                      icon: const Icon(Icons.search_rounded, size: 18),
-                      label: const Text(
-                        'Search',
-                        style: TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                    ),
                     // Segmented Status Filter
                     Container(
                       padding: const EdgeInsets.all(3),
@@ -410,144 +911,172 @@ class _AdminAccountsState extends State<AdminAccounts> {
                   ],
                 ),
               ),
+              if (widget.reportersOnly)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 0, 18, 10),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: DropdownButton<String>(
+                      value: sort,
+                      onChanged: (value) {
+                        if (value == null || value == sort) return;
+                        sort = value;
+                        page = 0;
+                        reload();
+                      },
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'name_asc',
+                          child: Text('Name A–Z'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'name_desc',
+                          child: Text('Name Z–A'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'newest',
+                          child: Text('Newest first'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'oldest',
+                          child: Text('Oldest first'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               const Divider(height: 1, color: ModernAdminPalette.border),
-              AdminLoad(
-                listing,
-                (result) {
-                  final rows = adminRows(result['rows']);
-                  if (rows.isEmpty) {
-                    return const Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: 24,
-                        vertical: 44,
+              AdminLoad(listing, (result) {
+                final rows = adminRows(result['rows']);
+                if (rows.isEmpty) {
+                  return const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 24, vertical: 44),
+                    child: Center(
+                      child: Column(
+                        children: [
+                          Icon(
+                            Icons.people_outline_rounded,
+                            size: 34,
+                            color: ModernAdminPalette.inkFaint,
+                          ),
+                          SizedBox(height: 10),
+                          Text(
+                            'No matching accounts',
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w700,
+                              color: ModernAdminPalette.ink,
+                            ),
+                          ),
+                          SizedBox(height: 2),
+                          Text(
+                            'Try adjusting your search query or status filter.',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: ModernAdminPalette.inkMuted,
+                            ),
+                          ),
+                        ],
                       ),
-                      child: Center(
-                        child: Column(
-                          children: [
-                            Icon(
-                              Icons.people_outline_rounded,
-                              size: 34,
-                              color: ModernAdminPalette.inkFaint,
-                            ),
-                            SizedBox(height: 10),
-                            Text(
-                              'No matching accounts',
-                              style: TextStyle(
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w700,
-                                color: ModernAdminPalette.ink,
-                              ),
-                            ),
-                            SizedBox(height: 2),
-                            Text(
-                              'Try adjusting your search query or status filter.',
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: ModernAdminPalette.inkMuted,
-                              ),
-                            ),
-                          ],
-                        ),
+                    ),
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Container(
+                      color: ModernAdminPalette.canvas,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 11,
                       ),
-                    );
-                  }
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Container(
-                        color: ModernAdminPalette.canvas,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 20,
-                          vertical: 11,
-                        ),
-                        child: const Row(
-                          children: [
-                            Expanded(flex: 3, child: _AcctHeader('NAME')),
-                            Expanded(
-                              flex: 2,
-                              child: _AcctHeader('EMPLOYEE ID'),
+                      child: Row(
+                        children: [
+                          const Expanded(flex: 3, child: _AcctHeader('NAME')),
+                          Expanded(
+                            flex: 2,
+                            child: _AcctHeader(
+                              widget.reportersOnly
+                                  ? 'CAMPUS ID'
+                                  : 'EMPLOYEE ID',
                             ),
-                            Expanded(flex: 2, child: _AcctHeader('PHONE')),
-                            Expanded(flex: 2, child: _AcctHeader('STATUS')),
-                            SizedBox(
-                              width: 244,
-                              child: Align(
-                                alignment: Alignment.centerRight,
-                                child: _AcctHeader('ACTIONS'),
-                              ),
+                          ),
+                          const Expanded(flex: 2, child: _AcctHeader('PHONE')),
+                          const Expanded(flex: 2, child: _AcctHeader('STATUS')),
+                          SizedBox(
+                            width: widget.reportersOnly ? 274 : 244,
+                            child: const Align(
+                              alignment: Alignment.centerRight,
+                              child: _AcctHeader('ACTIONS'),
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
+                    ),
+                    const Divider(height: 1, color: ModernAdminPalette.border),
+                    for (var i = 0; i < rows.length; i++) ...[
+                      _buildAccountRow(rows[i]),
+                      if (i < rows.length - 1)
+                        const Divider(
+                          height: 1,
+                          color: ModernAdminPalette.subtle,
+                        ),
+                    ],
+                    if (page > 0 || result['hasNext'] == true) ...[
                       const Divider(
                         height: 1,
                         color: ModernAdminPalette.border,
                       ),
-                      for (var i = 0; i < rows.length; i++) ...[
-                        _buildAccountRow(rows[i]),
-                        if (i < rows.length - 1)
-                          const Divider(
-                            height: 1,
-                            color: ModernAdminPalette.subtle,
-                          ),
-                      ],
-                      if (page > 0 || result['hasNext'] == true) ...[
-                        const Divider(
-                          height: 1,
-                          color: ModernAdminPalette.border,
+                      Container(
+                        color: ModernAdminPalette.canvas,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 8,
                         ),
-                        Container(
-                          color: ModernAdminPalette.canvas,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 18,
-                            vertical: 8,
-                          ),
-                          child: Row(
-                            children: [
-                              Text(
-                                'Page ${page + 1}',
-                                style: const TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: ModernAdminPalette.inkMuted,
-                                ),
+                        child: Row(
+                          children: [
+                            Text(
+                              'Page ${page + 1}',
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: ModernAdminPalette.inkMuted,
                               ),
-                              const Spacer(),
-                              IconButton(
-                                tooltip: 'Previous page',
-                                onPressed: page > 0
-                                    ? () {
-                                        page -= 1;
-                                        reload();
-                                      }
-                                    : null,
-                                icon: const Icon(
-                                  Icons.chevron_left_rounded,
-                                  size: 20,
-                                ),
+                            ),
+                            const Spacer(),
+                            IconButton(
+                              tooltip: 'Previous page',
+                              onPressed: page > 0
+                                  ? () {
+                                      page -= 1;
+                                      reload();
+                                    }
+                                  : null,
+                              icon: const Icon(
+                                Icons.chevron_left_rounded,
+                                size: 20,
                               ),
-                              IconButton(
-                                tooltip: 'Next page',
-                                onPressed: result['hasNext'] == true
-                                    ? () {
-                                        page += 1;
-                                        reload();
-                                      }
-                                    : null,
-                                icon: const Icon(
-                                  Icons.chevron_right_rounded,
-                                  size: 20,
-                                ),
+                            ),
+                            IconButton(
+                              tooltip: 'Next page',
+                              onPressed: result['hasNext'] == true
+                                  ? () {
+                                      page += 1;
+                                      reload();
+                                    }
+                                  : null,
+                              icon: const Icon(
+                                Icons.chevron_right_rounded,
+                                size: 20,
                               ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ],
-                  );
-                },
-                retry: reload,
-              ),
+                  ],
+                );
+              }, retry: reload),
             ],
           ),
         ),
@@ -579,14 +1108,28 @@ class _AdminAccountsState extends State<AdminAccounts> {
                   ),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: Text(
-                      name,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: ModernAdminPalette.ink,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          name,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: ModernAdminPalette.ink,
+                          ),
+                        ),
+                        if (widget.reportersOnly)
+                          Text(
+                            row['email'] as String? ?? '',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: ModernAdminPalette.inkMuted,
+                              fontSize: 12,
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ],
@@ -675,7 +1218,7 @@ class _AdminAccountsState extends State<AdminAccounts> {
               ),
             ),
             SizedBox(
-              width: 244,
+              width: widget.reportersOnly ? 274 : 244,
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
@@ -701,7 +1244,50 @@ class _AdminAccountsState extends State<AdminAccounts> {
                       ),
                     ),
                   ),
-                  if (active) ...[
+                  if (widget.reportersOnly) ...[
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: active
+                            ? ModernAdminPalette.roseDark
+                            : ModernAdminPalette.emeraldDark,
+                        backgroundColor: active
+                            ? ModernAdminPalette.roseSoft
+                            : ModernAdminPalette.indigoSoft,
+                        side: BorderSide(
+                          color: active
+                              ? ModernAdminPalette.roseBorder
+                              : ModernAdminPalette.indigoBorder,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 11,
+                        ),
+                      ),
+                      icon: Icon(
+                        active
+                            ? Icons.person_off_outlined
+                            : Icons.person_add_alt_1_outlined,
+                        size: 17,
+                      ),
+                      onPressed: () => _changeReporter(
+                        row,
+                        active ? 'deactivate' : 'activate',
+                      ),
+                      label: Text(
+                        active ? 'Deactivate' : 'Activate',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Delete reporter',
+                      onPressed: () => _changeReporter(row, 'delete'),
+                      icon: const Icon(
+                        Icons.delete_outline,
+                        color: ModernAdminPalette.roseDark,
+                      ),
+                    ),
+                  ] else if (active) ...[
                     const SizedBox(width: 8),
                     OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
@@ -787,8 +1373,9 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
   String? _error;
 
   bool get _isCreate => widget.existing == null;
-  bool get _autoEmployeeId => _isCreate && !widget.superAdmin;
-  bool get _canEditAvatar => !_isCreate && !widget.superAdmin;
+  bool get _reporter => widget.targetRole == 'reporter';
+  bool get _autoEmployeeId => _isCreate && widget.targetRole == 'worker';
+  bool get _canEditAvatar => !_isCreate && widget.targetRole == 'worker';
 
   @override
   void initState() {
@@ -911,8 +1498,7 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
   Future<void> _submit() async {
     if (_saving) return;
     if (!_formKey.currentState!.validate()) return;
-    final creatingGuard =
-        _isCreate && !widget.superAdmin && _workerType == 'guard';
+    final creatingGuard = _autoEmployeeId && _workerType == 'guard';
     if (creatingGuard && _guardDays == 0) {
       setState(() => _error = 'Choose at least one repeating workday.');
       return;
@@ -923,7 +1509,7 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
       _error = null;
     });
     try {
-      await widget.data.accounts(_isCreate ? 'create' : 'edit', {
+      final result = await widget.data.accounts(_isCreate ? 'create' : 'edit', {
         'targetRole': widget.targetRole,
         'name': _name.text.trim(),
         'employeeId': _employeeId.text.trim(),
@@ -939,7 +1525,7 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
         if (_avatarBytes case final Uint8List photo) 'avatar': photo,
         if (_removeAvatar) 'removeAvatar': true,
       });
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) Navigator.pop(context, result['notice'] ?? true);
     } catch (failure) {
       if (mounted) {
         setState(() {
@@ -1209,49 +1795,51 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
                                       color: ModernAdminPalette.ink,
                                     )
                                   : null,
-                              decoration: _inputDecoration(
-                                label: 'Employee ID',
-                                hint: _loadingEmployeeId
-                                    ? 'Generating…'
-                                    : null,
-                                icon: Icons.badge_outlined,
-                                suffixIcon: _autoEmployeeId
-                                    ? (_loadingEmployeeId
-                                          ? const Padding(
-                                              padding: EdgeInsets.all(13),
-                                              child: SizedBox(
-                                                width: 16,
-                                                height: 16,
-                                                child:
-                                                    CircularProgressIndicator(
-                                                      strokeWidth: 2,
-                                                      color: ModernAdminPalette
-                                                          .indigo,
-                                                    ),
-                                              ),
-                                            )
-                                          : const Tooltip(
-                                              message:
-                                                  'Auto-generated employee ID',
-                                              child: Icon(
-                                                Icons.lock_outline_rounded,
-                                                size: 17,
-                                                color: ModernAdminPalette
-                                                    .inkFaint,
-                                              ),
-                                            ))
-                                    : null,
-                              ).copyWith(
-                                helperText: _autoEmployeeId
-                                    ? 'Auto-generated sequence'
-                                    : null,
-                                helperStyle: const TextStyle(
-                                  fontSize: 11.5,
-                                  color: ModernAdminPalette.inkMuted,
-                                ),
-                              ),
-                              validator: (value) =>
-                                  (value ?? '').trim().isEmpty
+                              decoration:
+                                  _inputDecoration(
+                                    label: _reporter
+                                        ? 'Campus ID'
+                                        : 'Employee ID',
+                                    hint: _loadingEmployeeId
+                                        ? 'Generating…'
+                                        : null,
+                                    icon: Icons.badge_outlined,
+                                    suffixIcon: _autoEmployeeId
+                                        ? (_loadingEmployeeId
+                                              ? const Padding(
+                                                  padding: EdgeInsets.all(13),
+                                                  child: SizedBox(
+                                                    width: 16,
+                                                    height: 16,
+                                                    child:
+                                                        CircularProgressIndicator(
+                                                          strokeWidth: 2,
+                                                          color:
+                                                              ModernAdminPalette
+                                                                  .indigo,
+                                                        ),
+                                                  ),
+                                                )
+                                              : const Tooltip(
+                                                  message: 'Auto-generated employee ID',
+                                                  child: Icon(
+                                                    Icons.lock_outline_rounded,
+                                                    size: 17,
+                                                    color: ModernAdminPalette
+                                                        .inkFaint,
+                                                  ),
+                                                ))
+                                        : null,
+                                  ).copyWith(
+                                    helperText: _autoEmployeeId
+                                        ? 'Auto-generated sequence'
+                                        : null,
+                                    helperStyle: const TextStyle(
+                                      fontSize: 11.5,
+                                      color: ModernAdminPalette.inkMuted,
+                                    ),
+                                  ),
+                              validator: (value) => (value ?? '').trim().isEmpty
                                   ? 'Employee ID is required.'
                                   : null,
                             ),
@@ -1283,6 +1871,13 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
                           ),
                           validator: (value) {
                             final v = (value ?? '').trim();
+                            if (_reporter &&
+                                !RegExp(
+                                  r'^[^\s@]+@(?:student\.)?tarc\.edu\.my$',
+                                  caseSensitive: false,
+                                ).hasMatch(v)) {
+                              return 'Enter a TAR UMT campus email.';
+                            }
                             if (v.isEmpty || !v.contains('@')) {
                               return 'Enter a valid email address.';
                             }
@@ -1323,7 +1918,7 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
                           },
                         ),
                       ],
-                      if (_isCreate && !widget.superAdmin) ...[
+                      if (_autoEmployeeId) ...[
                         const SizedBox(height: 14),
                         const Text(
                           'WORKER TYPE',

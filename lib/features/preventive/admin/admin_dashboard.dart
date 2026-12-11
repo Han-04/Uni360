@@ -745,6 +745,7 @@ class _Workspace extends StatefulWidget {
 enum _AdminSection {
   overview('Schedule Task Overview', Icons.dashboard_outlined),
   accounts('Account Management', Icons.manage_accounts_outlined),
+  reporters('Reporter Management', Icons.people_outline),
   workforce('Workforce Management', Icons.groups_outlined),
   facilities('Facilities', Icons.apartment_outlined),
   scheduling('Task Template', Icons.fact_check_outlined),
@@ -804,22 +805,54 @@ class _WorkspaceState extends State<_Workspace> {
   int patrolGapCount = 0;
   bool patrolFromAlert = false;
   Timer? overdueTimer;
+  VoidCallback? _stopCorrectiveAlerts;
+  Timer? _correctiveAlertTimer;
+  int _workerReviewCount = 0;
+  int _workerReviewRefresh = 0;
 
   @override
   void initState() {
     super.initState();
     unawaited(refreshOverdueCount());
     unawaited(refreshPatrolGapCount());
+    if (widget.corrective case final repository?) {
+      unawaited(_refreshWorkerReviews());
+      final channel = repository.watch('admin-worker-reviews', () {
+        _correctiveAlertTimer?.cancel();
+        _correctiveAlertTimer = Timer(
+          const Duration(milliseconds: 250),
+          _refreshWorkerReviews,
+        );
+      });
+      _stopCorrectiveAlerts = () => unawaited(repository.unwatch(channel));
+    }
     overdueTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       unawaited(refreshOverdueCount());
       unawaited(refreshPatrolGapCount());
+      unawaited(_refreshWorkerReviews());
     });
   }
 
   @override
   void dispose() {
     overdueTimer?.cancel();
+    _correctiveAlertTimer?.cancel();
+    _stopCorrectiveAlerts?.call();
     super.dispose();
+  }
+
+  Future<void> _refreshWorkerReviews() async {
+    final repository = widget.corrective;
+    if (repository == null) return;
+    final refresh = ++_workerReviewRefresh;
+    try {
+      final count = await repository.pendingWorkerReviews();
+      if (mounted && refresh == _workerReviewRefresh && count != _workerReviewCount) {
+        setState(() => _workerReviewCount = count);
+      }
+    } on Exception {
+      // Retain the last count during a temporary connection failure.
+    }
   }
 
   Future<void> refreshOverdueCount() async {
@@ -1099,6 +1132,7 @@ class _WorkspaceState extends State<_Workspace> {
                   ),
                   for (final section in const [
                     _AdminSection.accounts,
+                    _AdminSection.reporters,
                     _AdminSection.workforce,
                     _AdminSection.facilities,
                   ])
@@ -1114,9 +1148,10 @@ class _WorkspaceState extends State<_Workspace> {
                     ),
                   if (widget.corrective != null)
                     _SidebarNavItem(
-                      key: const ValueKey(
-                        ('corrective-nav', CorrectiveAdminPage.settings),
-                      ),
+                      key: const ValueKey((
+                        'corrective-nav',
+                        CorrectiveAdminPage.settings,
+                      )),
                       label: CorrectiveAdminPage.settings.label,
                       icon: CorrectiveAdminPage.settings.icon,
                       selected: correctivePage == CorrectiveAdminPage.settings,
@@ -1330,10 +1365,15 @@ class _WorkspaceState extends State<_Workspace> {
             data: data,
             open: openOverviewDestination,
           ),
-          _AdminSection.accounts => DialogTheme(
+          _AdminSection.accounts || _AdminSection.reporters => DialogTheme(
             data: DialogTheme.of(context)
                 .copyWith(elevation: 28, shadowColor: const Color(0xA6142234)),
-            child: AdminAccounts(data: data, superAdmin: superAdmin),
+            child: AdminAccounts(
+              key: ValueKey(selected),
+              data: data,
+              superAdmin: superAdmin,
+              reportersOnly: selected == _AdminSection.reporters,
+            ),
           ),
           _AdminSection.workforce => AdminWorkforce(data: data),
           _AdminSection.facilities => AdminFacilities(
@@ -1465,6 +1505,15 @@ class _WorkspaceState extends State<_Workspace> {
                   tooltip: 'Return to previous section',
                   onPressed: _returnToPreviousSection,
                   icon: const Icon(Icons.arrow_back),
+                ),
+              if (_workerReviewCount > 0)
+                IconButton(
+                  tooltip: 'Review $_workerReviewCount worker requests',
+                  onPressed: () => _openCorrective(CorrectiveAdminPage.assigned),
+                  icon: Badge.count(
+                    count: _workerReviewCount,
+                    child: const Icon(Icons.notification_important_outlined),
+                  ),
                 ),
               if (patrolGapCount > 0)
                 Padding(

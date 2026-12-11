@@ -19,10 +19,12 @@ class CorrectiveAnalyticsScreen extends StatefulWidget {
     this.incidents, {
     super.key,
     required this.onRefresh,
+    required this.onOpenIncident,
   });
 
   final List<CorrectiveIncident> incidents;
   final VoidCallback onRefresh;
+  final ValueChanged<String> onOpenIncident;
 
   @override
   State<CorrectiveAnalyticsScreen> createState() => _CorrectiveAnalyticsState();
@@ -37,7 +39,7 @@ class _CorrectiveAnalyticsState extends State<CorrectiveAnalyticsScreen> {
     return DateTime(myt.year, myt.month, myt.day);
   }
 
-  Future<void> _pickPeriod(int mode) async {
+  Future<DateTimeRange?> _chooseDates(int mode) async {
     final today = _day(DateTime.now());
     final earliest = widget.incidents.fold(today, (first, incident) {
       final day = _day(incident.created);
@@ -58,7 +60,7 @@ class _CorrectiveAnalyticsState extends State<CorrectiveAnalyticsScreen> {
         _ => 'Choose the report date',
       },
     );
-    if (!mounted || day == null) return;
+    if (!mounted || day == null) return null;
     final start = switch (mode) {
       -2 => DateTime(day.year, day.month),
       -3 => DateTime(day.year),
@@ -76,16 +78,146 @@ class _CorrectiveAnalyticsState extends State<CorrectiveAnalyticsScreen> {
       ),
       _ => day,
     };
-    if (!mounted || end == null) return;
+    if (!mounted || end == null) return null;
+    return DateTimeRange(start: start, end: end);
+  }
+
+  Future<void> _pickPeriod(int mode) async {
+    final dates = await _chooseDates(mode);
+    if (!mounted || dates == null) return;
     setState(() {
       _period = mode;
-      _dates = DateTimeRange(start: start, end: end);
+      _dates = dates;
     });
   }
 
   bool _exporting = false;
 
-  Future<void> _export(_Analytics analytics, String period) async {
+  Future<void> _configureExport() async {
+    const periods = <int, String>{
+      0: 'All time',
+      30: 'Last 30 days',
+      90: 'Last 90 days',
+      -1: 'Specific day',
+      -2: 'Specific month',
+      -3: 'Specific year',
+      -4: 'Custom date range',
+    };
+    var mode = _period ?? 0;
+    var dates = _dates;
+    final sections = {
+      'Key statistics',
+      for (final (label, _) in _reportFor(mode, dates).$1.groups) label,
+    };
+    final selected = {...sections};
+    var choosingDates = false;
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: const Text('Download management summary'),
+          scrollable: true,
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                DropdownButtonFormField<int>(
+                  key: ValueKey(mode),
+                  initialValue: mode,
+                  decoration: const InputDecoration(labelText: 'Report period'),
+                  items: [
+                    for (final entry in periods.entries)
+                      DropdownMenuItem(
+                        value: entry.key,
+                        child: Text(entry.value),
+                      ),
+                  ],
+                  onChanged: choosingDates
+                      ? null
+                      : (value) async {
+                          if (value == null) return;
+                          if (value >= 0) {
+                            update(() {
+                              mode = value;
+                              dates = null;
+                            });
+                            return;
+                          }
+                          update(() => choosingDates = true);
+                          final range = await _chooseDates(value);
+                          if (!context.mounted) return;
+                          update(() {
+                            choosingDates = false;
+                            if (range != null) {
+                              mode = value;
+                              dates = range;
+                            }
+                          });
+                        },
+                ),
+                if (dates != null)
+                  TextButton.icon(
+                    icon: const Icon(Icons.calendar_month_outlined),
+                    label: Text(_reportFor(mode, dates).$2),
+                    onPressed: choosingDates
+                        ? null
+                        : () async {
+                            update(() => choosingDates = true);
+                            final range = await _chooseDates(mode);
+                            if (!context.mounted) return;
+                            update(() {
+                              choosingDates = false;
+                              if (range != null) dates = range;
+                            });
+                          },
+                  ),
+                const SizedBox(height: 12),
+                const CorrectiveHeading('Include in the PDF'),
+                for (final section in sections)
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: selected.contains(section),
+                    title: Text(section),
+                    onChanged: (checked) => update(() {
+                      if (checked == true) {
+                        selected.add(section);
+                      } else {
+                        selected.remove(section);
+                      }
+                    }),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton.icon(
+              onPressed: selected.isEmpty || choosingDates
+                  ? null
+                  : () => Navigator.pop(dialog, true),
+              icon: const Icon(Icons.download_outlined),
+              label: const Text('Download PDF'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || confirm != true) return;
+    final (analytics, period) = _reportFor(mode, dates);
+    await _export(analytics, period, selected);
+  }
+
+  Future<void> _export(
+    _Analytics analytics,
+    String period,
+    Set<String> sections,
+  ) async {
     setState(() => _exporting = true);
     try {
       final pdf = pw.Document(title: 'Uni360 corrective maintenance summary');
@@ -103,37 +235,77 @@ class _CorrectiveAnalyticsState extends State<CorrectiveAnalyticsScreen> {
             pw.Text('Reports submitted: $period'),
             pw.Text('Generated ${correctiveTime(DateTime.now())}'),
             pw.SizedBox(height: 12),
-            pw.Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              children: [
-                for (final metric in analytics.metrics)
-                  pw.Container(
-                    width: 155,
-                    padding: const pw.EdgeInsets.all(8),
-                    color: PdfColor.fromInt(0xffe8eef4),
-                    child: pw.Column(
-                      crossAxisAlignment: pw.CrossAxisAlignment.start,
+            if (sections.contains('Key statistics'))
+              pw.Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                children: [
+                  for (final metric in analytics.metrics)
+                    pw.Container(
+                      width: 155,
+                      padding: const pw.EdgeInsets.all(8),
+                      color: PdfColor.fromInt(0xffe8eef4),
+                      child: pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.start,
+                        children: [
+                          pw.Text(
+                            metric.value,
+                            style: pw.TextStyle(
+                              fontSize: 16,
+                              fontWeight: pw.FontWeight.bold,
+                            ),
+                          ),
+                          pw.Text(metric.label),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            for (final (label, counts) in analytics.groups)
+              if (sections.contains(label)) ...[
+                pw.Header(level: 1, text: label),
+                if (counts.isEmpty) pw.Text('No reports in this period.'),
+                for (final entry in counts)
+                  pw.Padding(
+                    padding: const pw.EdgeInsets.only(bottom: 7),
+                    child: pw.Row(
                       children: [
-                        pw.Text(
-                          metric.value,
-                          style: pw.TextStyle(
-                            fontSize: 16,
-                            fontWeight: pw.FontWeight.bold,
+                        pw.Expanded(
+                          child: pw.Text(
+                            entry.key,
+                            style: const pw.TextStyle(fontSize: 10),
                           ),
                         ),
-                        pw.Text(metric.label),
+                        pw.SizedBox(width: 12),
+                        pw.Container(
+                          width: 180,
+                          height: 10,
+                          color: PdfColors.grey200,
+                          alignment: pw.Alignment.centerLeft,
+                          child: pw.Container(
+                            width:
+                                180 *
+                                entry.value /
+                                counts.fold(
+                                  1,
+                                  (peak, row) => math.max(peak, row.value),
+                                ),
+                            height: 10,
+                            color: PdfColor.fromInt(0xff4f46e5),
+                          ),
+                        ),
+                        pw.SizedBox(width: 10),
+                        pw.SizedBox(
+                          width: 30,
+                          child: pw.Text(
+                            '${entry.value}',
+                            textAlign: pw.TextAlign.right,
+                          ),
+                        ),
                       ],
                     ),
                   ),
               ],
-            ),
-            for (final (label, counts) in analytics.groups) ...[
-              pw.Header(level: 1, text: label),
-              if (counts.isEmpty) pw.Text('No reports in this period.'),
-              for (final entry in counts)
-                pw.Text('${entry.key}  ${entry.value}'),
-            ],
           ],
         ),
       );
@@ -151,17 +323,16 @@ class _CorrectiveAnalyticsState extends State<CorrectiveAnalyticsScreen> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
+  (_Analytics, String) _reportFor(int mode, DateTimeRange? dates) {
     final now = DateTime.now();
     final today = _day(now);
-    final days = _period ?? 0;
+    final days = mode;
     final start =
-        _dates?.start ??
+        dates?.start ??
         (days > 0
             ? DateTime(today.year, today.month, today.day - days + 1)
             : null);
-    final end = _dates?.end ?? today;
+    final end = dates?.end ?? today;
     DateTime midnight(DateTime day) =>
         DateTime.utc(day.year, day.month, day.day, -8);
     final analytics = _Analytics(
@@ -178,26 +349,30 @@ class _CorrectiveAnalyticsState extends State<CorrectiveAnalyticsScreen> {
     final formatter = MaterialLocalizations.of(context);
     final period = start == null
         ? 'All time'
-        : _dates == null
+        : dates == null
         ? 'Last $days days'
         : start == end
         ? formatter.formatMediumDate(start)
         : '${formatter.formatMediumDate(start)} – ${formatter.formatMediumDate(end)}';
+    return (analytics, period);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final (analytics, period) = _reportFor(_period ?? 0, _dates);
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1280),
+        constraints: const BoxConstraints(maxWidth: 1800),
         child: ListView(
           padding: modernAdminPagePadding(context),
           children: [
             AdminHeading(
               'Corrective analytics',
-              subtitle: 'Track incident volumes and resolution times.',
+              subtitle: 'Reports include linked submissions. Open, resolved and overdue totals count individual cases.',
               actions: [
                 if (kIsWeb)
                   FilledButton.icon(
-                    onPressed: _exporting || analytics.incidents.isEmpty
-                        ? null
-                        : () => _export(analytics, period),
+                    onPressed: _exporting ? null : _configureExport,
                     icon: const Icon(Icons.picture_as_pdf_outlined),
                     label: const Text('Download management summary'),
                   ),
@@ -288,23 +463,23 @@ class _CorrectiveAnalyticsState extends State<CorrectiveAnalyticsScreen> {
               ),
               correctiveGap(16),
               _ChartPair(
-                left: _RankedChart(
-                  'Current status',
+                left: _ReportCounts(
+                  'Reports by current status',
                   analytics.statuses,
                   color: _statusColor,
                 ),
-                right: _RankedChart(
-                  'Incidents by category',
+                right: _ReportCounts(
+                  'Reports by category',
                   analytics.categories,
                 ),
               ),
               correctiveGap(16),
-              _RankedChart('Most reported facilities', analytics.facilities),
+              _ReportCounts('Most reported facilities', analytics.facilities),
               correctiveGap(16),
-              _RankedChart(
-                'Fake reports',
-                analytics.fakeReports,
-                color: (_) => _red,
+              _FakeReportSection(
+                reports: analytics.flaggedReports,
+                total: analytics.incidents.length,
+                onOpen: widget.onOpenIncident,
               ),
             ],
           ],
@@ -460,7 +635,7 @@ class _MonthlyChart extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const plotHeight = 166.0;
+    const plotHeight = 224.0;
     const steps = 4;
     final peak = months.fold(1, (max, month) => math.max(max, month.reports));
     final step = (peak / steps).ceil();
@@ -469,7 +644,7 @@ class _MonthlyChart extends StatelessWidget {
     final start = localizations.formatMonthYear(months.first.month);
     final end = localizations.formatMonthYear(months.last.month);
     final labelStyle = Theme.of(context).textTheme.labelSmall
-        ?.copyWith(color: ModernAdminPalette.inkMuted);
+        ?.copyWith(color: ModernAdminPalette.inkMuted, fontSize: 12);
     return CorrectivePanel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -479,13 +654,13 @@ class _MonthlyChart extends StatelessWidget {
           Text(start == end ? start : '$start – $end', style: labelStyle),
           const SizedBox(height: 16),
           SizedBox(
-            height: plotHeight + 24,
+            height: plotHeight + 20,
             child: Stack(
               clipBehavior: Clip.none,
               children: [
                 for (var tick = 0; tick <= steps; tick++)
                   Positioned(
-                    bottom: plotHeight * tick / steps - 8,
+                    top: 10 + plotHeight * (steps - tick) / steps - 8,
                     left: 0,
                     right: 0,
                     height: 16,
@@ -507,47 +682,23 @@ class _MonthlyChart extends StatelessWidget {
                   ),
                 Positioned.fill(
                   left: 33,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final month in months)
-                        Expanded(
-                          child: Tooltip(
-                            message:
-                                '${localizations.formatMonthYear(month.month)}: ${month.reports} ${month.reports == 1 ? 'report' : 'reports'}',
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.end,
-                              children: [
-                                if (month.reports > 0) ...[
-                                  Text('${month.reports}', style: labelStyle),
-                                  const SizedBox(height: 3),
-                                  FractionallySizedBox(
-                                    widthFactor: .56,
-                                    child: Container(
-                                      height:
-                                          plotHeight * month.reports / ceiling,
-                                      decoration: BoxDecoration(
-                                        borderRadius:
-                                            const BorderRadius.vertical(
-                                              top: Radius.circular(5),
-                                            ),
-                                        gradient: LinearGradient(
-                                          begin: Alignment.topCenter,
-                                          end: Alignment.bottomCenter,
-                                          colors: [
-                                            _indigo,
-                                            _indigo.withValues(alpha: .75),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ],
+                  top: 10,
+                  bottom: 10,
+                  child: CustomPaint(
+                    painter: _MonthlyArea(months, ceiling),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final month in months)
+                          Expanded(
+                            child: Tooltip(
+                              message:
+                                  '${localizations.formatMonthYear(month.month)}: ${month.reports} ${month.reports == 1 ? 'report' : 'reports'}',
+                              child: const SizedBox.expand(),
                             ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ],
@@ -579,6 +730,58 @@ class _MonthlyChart extends StatelessWidget {
       ),
     );
   }
+}
+
+class _MonthlyArea extends CustomPainter {
+  const _MonthlyArea(this.months, this.ceiling);
+
+  final List<_MonthCount> months;
+  final int ceiling;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final points = [
+      for (final (index, month) in months.indexed)
+        Offset(
+          size.width * (index + .5) / months.length,
+          size.height * (1 - month.reports / ceiling),
+        ),
+    ];
+    if (points.isEmpty || size.isEmpty) return;
+    final trend = Path()..addPolygon(points, false);
+    final area = Path.from(trend)
+      ..lineTo(points.last.dx, size.height)
+      ..lineTo(points.first.dx, size.height)
+      ..close();
+    canvas.drawPath(
+      area,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            _indigo.withValues(alpha: .30),
+            _indigo.withValues(alpha: .04),
+          ],
+        ).createShader(Offset.zero & size),
+    );
+    canvas.drawPath(
+      trend,
+      Paint()
+        ..color = _indigo
+        ..style = PaintingStyle.stroke
+        ..strokeJoin = StrokeJoin.round
+        ..strokeWidth = 2.5,
+    );
+    final dot = Paint()..color = _indigo;
+    for (final point in points) {
+      canvas.drawCircle(point, 3.5, dot);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_MonthlyArea oldDelegate) =>
+      ceiling != oldDelegate.ceiling || !listEquals(months, oldDelegate.months);
 }
 
 class _PriorityChart extends StatelessWidget {
@@ -709,8 +912,8 @@ class _PriorityRing extends CustomPainter {
       !listEquals(counts, oldDelegate.counts);
 }
 
-class _RankedChart extends StatelessWidget {
-  const _RankedChart(this.label, this.entries, {this.color});
+class _ReportCounts extends StatelessWidget {
+  const _ReportCounts(this.label, this.entries, {this.color});
 
   final String label;
   final List<MapEntry<String, int>> entries;
@@ -722,48 +925,250 @@ class _RankedChart extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         CorrectiveHeading(label),
-        for (final entry in entries) ...[
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  entry.key,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
+        const SizedBox(height: 8),
+        for (final (index, entry) in entries.indexed) ...[
+          if (index > 0) const Divider(height: 1, color: _track),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 9),
+            child: Row(
+              children: [
+                if (color case final statusColor?) ...[
+                  Icon(Icons.circle, size: 8, color: statusColor(entry.key)),
+                  const SizedBox(width: 9),
+                ],
+                Expanded(child: Text(entry.key)),
+                const SizedBox(width: 8),
+                Text(
+                  '${entry.value}',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                '${entry.value}',
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-            ],
-          ),
-          const SizedBox(height: 5),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(4),
-            child: ColoredBox(
-              color: _track,
-              child: FractionallySizedBox(
-                alignment: Alignment.centerLeft,
-                widthFactor:
-                    math.max(0, entry.value) /
-                    entries.fold(1, (peak, item) => math.max(peak, item.value)),
-                child: SizedBox(
-                  height: 8,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: color?.call(entry.key) ?? _indigo,
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                  ),
-                ),
-              ),
+              ],
             ),
           ),
         ],
       ],
+    ),
+  );
+}
+
+class _FakeReportSection extends StatefulWidget {
+  const _FakeReportSection({
+    required this.reports,
+    required this.total,
+    required this.onOpen,
+  });
+
+  final List<CorrectiveIncident> reports;
+  final int total;
+  final ValueChanged<String> onOpen;
+
+  @override
+  State<_FakeReportSection> createState() => _FakeReportSectionState();
+}
+
+class _FakeReportSectionState extends State<_FakeReportSection> {
+  static const _pageSize = 8;
+  String _query = '';
+  String? _category, _facility;
+  bool _latestFirst = true;
+  int _limit = _pageSize;
+
+  DateTime _flaggedAt(CorrectiveIncident incident) =>
+      DateTime.tryParse('${incident.data['fake_report_at']}') ??
+      incident.created;
+
+  @override
+  Widget build(BuildContext context) {
+    final reports = widget.reports;
+    final categories = reports.map((report) => report.category).toSet().toList()
+      ..sort();
+    final facilities = reports.map((report) => report.facility).toSet().toList()
+      ..sort();
+    final category = categories.contains(_category) ? _category : null;
+    final facility = facilities.contains(_facility) ? _facility : null;
+    final visible =
+        reports
+            .where(
+              (report) =>
+                  (category == null || report.category == category) &&
+                  (facility == null || report.facility == facility) &&
+                  '${report.reference} ${report.title} ${report.facility} ${report.category}'
+                      .toLowerCase()
+                      .contains(_query),
+            )
+            .toList()
+          ..sort((a, b) {
+            final time = _flaggedAt(a).compareTo(_flaggedAt(b));
+            final order = time == 0 ? a.reference.compareTo(b.reference) : time;
+            return _latestFirst ? -order : order;
+          });
+    final rate = widget.total == 0 ? 0.0 : 100 * reports.length / widget.total;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 14,
+      children: [
+        CorrectivePanel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 12,
+            children: [
+              CorrectiveHeading('Reports marked as fake · ${reports.length}'),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                children: [
+                  CorrectiveBadge(
+                    '${reports.length} marked as fake',
+                    alert: true,
+                  ),
+                  CorrectiveBadge(
+                    '${widget.total - reports.length} not flagged',
+                  ),
+                  CorrectiveBadge(
+                    '${rate.toStringAsFixed(1)}% of all reports in this period',
+                  ),
+                ],
+              ),
+              if (reports.isEmpty)
+                const Text('No reports marked as fake in this period'),
+            ],
+          ),
+        ),
+        if (reports.isNotEmpty)
+          CorrectivePanel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 12,
+              children: [
+                const CorrectiveHeading('Browse flagged reports'),
+                TextField(
+                  onChanged: (value) => setState(() {
+                    _query = value.trim().toLowerCase();
+                    _limit = _pageSize;
+                  }),
+                  decoration: const InputDecoration(
+                    prefixIcon: Icon(Icons.search),
+                    labelText:
+                        'Search by reference, title, facility or category',
+                  ),
+                ),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    _filter(
+                      'Category',
+                      categories,
+                      category,
+                      (value) => _category = value,
+                    ),
+                    _filter(
+                      'Facility',
+                      facilities,
+                      facility,
+                      (value) => _facility = value,
+                    ),
+                    SizedBox(
+                      width: 210,
+                      child: DropdownButtonFormField<bool>(
+                        initialValue: _latestFirst,
+                        decoration: const InputDecoration(
+                          labelText: 'Date flagged',
+                        ),
+                        items: const [
+                          DropdownMenuItem(
+                            value: true,
+                            child: Text('Newest first'),
+                          ),
+                          DropdownMenuItem(
+                            value: false,
+                            child: Text('Oldest first'),
+                          ),
+                        ],
+                        onChanged: (value) => setState(() {
+                          _latestFirst = value ?? true;
+                          _limit = _pageSize;
+                        }),
+                      ),
+                    ),
+                  ],
+                ),
+                Text('${visible.length} of ${reports.length} flagged reports'),
+                if (visible.isEmpty)
+                  const CorrectiveMessage(
+                    'No reports match your search and filters.',
+                  ),
+                for (final incident in visible.take(_limit))
+                  Card.outlined(
+                    margin: EdgeInsets.zero,
+                    child: ListTile(
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 8,
+                      ),
+                      leading: const Icon(Icons.flag_outlined, color: _red),
+                      title: Text('${incident.reference} · ${incident.title}'),
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 6,
+                        children: [
+                          Text(incident.facility),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              CorrectiveBadge(incident.category),
+                              CorrectiveBadge.status(incident),
+                              Text(
+                                'Flagged ${correctiveTime(_flaggedAt(incident))}',
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => widget.onOpen(incident.id),
+                    ),
+                  ),
+                if (visible.length > _limit)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton(
+                      onPressed: () => setState(() => _limit += _pageSize),
+                      child: const Text('Show more reports'),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _filter(
+    String label,
+    List<String> options,
+    String? selected,
+    ValueChanged<String?> apply,
+  ) => SizedBox(
+    width: 210,
+    child: DropdownButtonFormField<String>(
+      key: ValueKey((label, selected)),
+      isExpanded: true,
+      initialValue: selected ?? '',
+      decoration: InputDecoration(labelText: label),
+      items: [
+        const DropdownMenuItem(value: '', child: Text('All')),
+        for (final option in options)
+          DropdownMenuItem(
+            value: option,
+            child: Text(option, overflow: TextOverflow.ellipsis),
+          ),
+      ],
+      onChanged: (value) => setState(() {
+        apply(value == '' ? null : value);
+        _limit = _pageSize;
+      }),
     ),
   );
 }
@@ -782,7 +1187,8 @@ class _Analytics {
   final DateTime now;
 
   List<_Metric> get metrics {
-    final resolved = incidents
+    final cases = incidents.where((incident) => incident.status != 'merged');
+    final resolved = cases
         .where((incident) => incident.status == 'resolved')
         .toList();
     final timed = resolved
@@ -793,7 +1199,7 @@ class _Analytics {
       (sum, incident) =>
           sum + incident.resolved!.difference(incident.created).inMinutes,
     );
-    final open = incidents
+    final open = cases
         .where((incident) => !incident.closed && !incident.archived)
         .length;
     return [
@@ -823,16 +1229,18 @@ class _Analytics {
       ),
       (
         label: 'Resolution rate',
-        value: incidents.isEmpty
+        value: cases.isEmpty
             ? '—'
-            : '${(resolved.length * 100 / incidents.length).round()}%',
+            : '${(resolved.length * 100 / cases.length).round()}%',
         icon: Icons.donut_small_outlined,
         color: _indigo,
       ),
       (
         label: 'Mean resolution time',
-        value: timed.isEmpty
-            ? '—'
+        value: resolved.isEmpty
+            ? 'No resolved cases'
+            : timed.isEmpty
+            ? 'No recorded time'
             : '${(minutes / timed.length / 60).toStringAsFixed(1)} h',
         icon: Icons.schedule_outlined,
         color: _orange,
@@ -840,15 +1248,13 @@ class _Analytics {
     ];
   }
 
+  late final flaggedReports = incidents
+      .where((incident) => incident.fakeReport)
+      .toList();
+
   List<MapEntry<String, int>> get fakeReports => [
-    MapEntry(
-      'Confirmed fake',
-      incidents.where((incident) => incident.fakeReport).length,
-    ),
-    MapEntry(
-      'Other reports',
-      incidents.where((incident) => !incident.fakeReport).length,
-    ),
+    MapEntry('Marked as fake', flaggedReports.length),
+    MapEntry('Not flagged', incidents.length - flaggedReports.length),
   ];
 
   late final statuses = _counts((incident) => incident.statusLabel);
@@ -916,6 +1322,7 @@ class _Analytics {
     ('Priority', priorities),
     ('Categories', categories),
     ('Most reported facilities', facilities),
+    ('Reports marked as fake', fakeReports),
     (
       'Recent monthly submissions',
       [
