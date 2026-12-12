@@ -146,10 +146,50 @@ class AdminData {
     ),
   );
 
-  Future<String> nextWorkerEmployeeId() async {
-    final pattern = RegExp(r'^EMP-(\d+)$', caseSensitive: false);
+  Future<String> nextWorkerEmployeeId() =>
+      _nextEmployeeId(prefix: 'EMP', minDigits: 4, role: 'worker');
+
+  /// Next administrator employee ID following the `AD-001` sequence.
+  Future<String> nextAdministratorEmployeeId() =>
+      _nextEmployeeId(prefix: 'AD', minDigits: 3, role: 'administrator');
+
+  /// Sets the job role on a freshly created worker's profile.
+  Future<void> setWorkerJobRoleByEmployeeId(
+    String employeeId,
+    String jobRole,
+  ) async {
+    final result = await client.rpc<AdminRow>(
+      'list_managed_accounts',
+      params: {
+        'search_text': employeeId,
+        'page_number': 0,
+        'active_filter': null,
+        'role_filter': 'worker',
+      },
+    );
+    final match = adminRows(result['rows']).where(
+      (row) =>
+          (row['employee_id'] ?? '').toString().toUpperCase() ==
+          employeeId.toUpperCase(),
+    );
+    if (match.isEmpty) {
+      throw const FormatException(
+        'Worker created, but the job role could not be saved. Set it in Workforce Management.',
+      );
+    }
+    await table('worker_profile')
+        .update({'job_role': jobRole})
+        .eq('worker_id', match.first['user_id'] as String);
+  }
+
+  Future<String> _nextEmployeeId({
+    required String prefix,
+    required int minDigits,
+    required String role,
+  }) async {
+    final pattern = RegExp('^$prefix-(\\d+)\$', caseSensitive: false);
     var maxNumber = 0;
-    var minWidth = 4;
+    var minWidth = minDigits;
     const batchSize = 5;
 
     for (var startPage = 0; startPage < 200; startPage += batchSize) {
@@ -158,10 +198,10 @@ class AdminData {
           client.rpc<AdminRow>(
             'list_managed_accounts',
             params: {
-              'search_text': 'EMP-',
+              'search_text': '$prefix-',
               'page_number': startPage + offset,
               'active_filter': null,
-              'role_filter': 'worker',
+              'role_filter': role,
             },
           ),
       ]);
@@ -187,7 +227,7 @@ class AdminData {
     }
 
     final next = (maxNumber + 1).toString().padLeft(minWidth, '0');
-    return 'EMP-$next';
+    return '$prefix-$next';
   }
 
   Future<AdminRow> accounts(String action, AdminRow values) async {
@@ -926,19 +966,18 @@ class AdminData {
   Future<List<AdminRow>> overdueOrders(
     int page, {
     List<String>? workerIds,
+    bool notifiedOnly = false,
   }) async {
-    var filtered = _overdue(
-      table('preventive_work_order')
-          .select(orderFields)
-          .isFilter('cancelled_at', null),
+    return adminRows(
+      await client.rpc<dynamic>(
+        'admin_overdue_work_orders',
+        params: {
+          'page_number': page,
+          'notified_only': notifiedOnly,
+          'target_workers': workerIds,
+        },
+      ),
     );
-    if (workerIds != null) {
-      filtered = filtered.inFilter('worker_id', workerIds);
-    }
-    return filtered
-        .order('scheduled_for', ascending: false)
-        .order('id')
-        .range(page * 25, (page + 1) * 25);
   }
 
   List<String> matchingWorkerIds(Map<String, AdminRow> workers, String search) {

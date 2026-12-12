@@ -15,6 +15,7 @@ class AdminOverdueTasks extends StatefulWidget {
 
 class _AdminOverdueTasksState extends State<AdminOverdueTasks> {
   int page = 0;
+  bool _showingHistory = false;
   final _searchController = TextEditingController();
   String _appliedSearch = '';
   Map<String, AdminRow> _workers = {};
@@ -22,7 +23,6 @@ class _AdminOverdueTasksState extends State<AdminOverdueTasks> {
   bool _loading = true;
   String? _error;
   int _requestId = 0;
-  final _notifiedIds = <String>{};
 
   @override
   void initState() {
@@ -75,6 +75,7 @@ class _AdminOverdueTasksState extends State<AdminOverdueTasks> {
       final rows = await widget.data.overdueOrders(
         targetPage,
         workerIds: filteredWorkerIds,
+        notifiedOnly: _showingHistory,
       );
       if (rows.isNotEmpty && _workers.isEmpty) {
         _workers = await widget.data.workerDirectory();
@@ -111,6 +112,13 @@ class _AdminOverdueTasksState extends State<AdminOverdueTasks> {
     _fetchPage(0);
   }
 
+  void _setHistoryMode(bool value) {
+    if (_showingHistory == value) return;
+    _showingHistory = value;
+    _orders = null;
+    _fetchPage(0, scrollToTop: true);
+  }
+
   void reload() => _fetchPage(page);
 
   String _initials(String name) {
@@ -130,6 +138,27 @@ class _AdminOverdueTasksState extends State<AdminOverdueTasks> {
     final workerDisplay = workerLabel(worker);
     final location = orderLocation(row);
     final scheduled = malaysiaStamp(row['scheduled_for']);
+    final isNotified =
+        _showingHistory || row['notified_at'] != null;
+
+    if (isNotified) {
+      await showDialog<void>(
+        context: context,
+        builder: (_) => _NotifyWorkerDialog(
+          taskTitle: taskTitle,
+          workerLabel: workerDisplay,
+          location: location,
+          scheduled: scheduled,
+          readOnly: true,
+          initialTitle: row['notification_title']?.toString(),
+          initialMessage: row['notification_message']?.toString(),
+          sentAt: row['notified_at'] != null
+              ? malaysiaStamp(row['notified_at'])
+              : null,
+        ),
+      );
+      return;
+    }
 
     final sent = await showDialog<bool>(
       context: context,
@@ -147,8 +176,8 @@ class _AdminOverdueTasksState extends State<AdminOverdueTasks> {
       ),
     );
     if (sent == true && mounted) {
-      setState(() => _notifiedIds.add(orderId));
       adminMessage(context, 'Notification sent to $workerDisplay.');
+      _fetchPage(page);
     }
   }
 
@@ -240,11 +269,10 @@ class _AdminOverdueTasksState extends State<AdminOverdueTasks> {
     required double statusWidth,
     required double actionsWidth,
   }) {
-    final orderId = row['id'] as String;
     final hasWorker = row['worker_id'] != null;
     final workerName = (worker?['full_name'] ?? workerLabel(worker)).toString();
     final empId = (worker?['employee_id'] ?? '').toString();
-    final notified = _notifiedIds.contains(orderId);
+    final notified = _showingHistory || row['notified_at'] != null;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -461,6 +489,73 @@ class _AdminOverdueTasksState extends State<AdminOverdueTasks> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (_showingHistory)
+          Container(
+            margin: const EdgeInsets.only(bottom: 16),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: ModernAdminPalette.surface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: ModernAdminPalette.border),
+            ),
+            child: Wrap(
+              spacing: 4,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => _setHistoryMode(false),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.warning_amber_rounded,
+                          size: 15,
+                          color: ModernAdminPalette.indigo,
+                        ),
+                        SizedBox(width: 6),
+                        Text(
+                          'Overdue tasks',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: ModernAdminPalette.indigo,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const Icon(
+                  Icons.chevron_right_rounded,
+                  size: 17,
+                  color: ModernAdminPalette.inkFaint,
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: ModernAdminPalette.indigoSoft,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Text(
+                    'History',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: ModernAdminPalette.indigoDark,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
         // Modern Hero Header
         Wrap(
           spacing: 16,
@@ -475,33 +570,45 @@ class _AdminOverdueTasksState extends State<AdminOverdueTasks> {
                   width: 48,
                   height: 48,
                   decoration: BoxDecoration(
-                    color: ModernAdminPalette.roseSoft,
+                    color: _showingHistory
+                        ? ModernAdminPalette.indigoSoft
+                        : ModernAdminPalette.roseSoft,
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: ModernAdminPalette.roseBorder),
+                    border: Border.all(
+                      color: _showingHistory
+                          ? ModernAdminPalette.indigoBorder
+                          : ModernAdminPalette.roseBorder,
+                    ),
                   ),
-                  child: const Icon(
-                    Icons.warning_amber_rounded,
-                    color: ModernAdminPalette.rose,
+                  child: Icon(
+                    _showingHistory
+                        ? Icons.history_rounded
+                        : Icons.warning_amber_rounded,
+                    color: _showingHistory
+                        ? ModernAdminPalette.indigo
+                        : ModernAdminPalette.rose,
                     size: 25,
                   ),
                 ),
                 const SizedBox(width: 14),
-                const Column(
+                Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Overdue tasks',
-                      style: TextStyle(
+                      _showingHistory ? 'Overdue history' : 'Overdue tasks',
+                      style: const TextStyle(
                         fontSize: 26,
                         fontWeight: FontWeight.w800,
                         letterSpacing: -0.6,
                         color: ModernAdminPalette.ink,
                       ),
                     ),
-                    SizedBox(height: 4),
+                    const SizedBox(height: 4),
                     Text(
-                      'Assigned work left unfinished after its scheduled day in Malaysia.',
-                      style: TextStyle(
+                      _showingHistory
+                          ? 'Overdue tasks whose assigned workers have already been notified.'
+                          : 'Assigned work left unfinished after its scheduled day in Malaysia.',
+                      style: const TextStyle(
                         fontSize: 14,
                         color: ModernAdminPalette.inkMuted,
                       ),
@@ -510,24 +617,77 @@ class _AdminOverdueTasksState extends State<AdminOverdueTasks> {
                 ),
               ],
             ),
-            FilledButton.tonalIcon(
-              style: FilledButton.styleFrom(
-                backgroundColor: ModernAdminPalette.indigoSoft,
-                foregroundColor: ModernAdminPalette.indigoDark,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 18,
-                  vertical: 14,
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                FilledButton.tonalIcon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: ModernAdminPalette.indigoSoft,
+                    foregroundColor: ModernAdminPalette.indigoDark,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 14,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  onPressed: reload,
+                  icon: const Icon(Icons.refresh_rounded, size: 19),
+                  label: const Text(
+                    'Refresh',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                  ),
                 ),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              onPressed: reload,
-              icon: const Icon(Icons.refresh_rounded, size: 19),
-              label: const Text(
-                'Refresh',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-              ),
+                if (_showingHistory)
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: ModernAdminPalette.inkSecondary,
+                      backgroundColor: ModernAdminPalette.surface,
+                      side: const BorderSide(color: ModernAdminPalette.border),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 14,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: () => _setHistoryMode(false),
+                    icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                    label: const Text(
+                      'Back to overdue',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                  )
+                else
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: ModernAdminPalette.indigo,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 15,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: () => _setHistoryMode(true),
+                    icon: const Icon(Icons.history_rounded, size: 19),
+                    label: const Text(
+                      'History',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ],
         ),
@@ -557,9 +717,11 @@ class _AdminOverdueTasksState extends State<AdminOverdueTasks> {
                   alignment: WrapAlignment.spaceBetween,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    const Text(
-                      'Overdue work orders',
-                      style: TextStyle(
+                    Text(
+                      _showingHistory
+                          ? 'Notified overdue work orders'
+                          : 'Overdue work orders',
+                      style: const TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
                         color: ModernAdminPalette.ink,
@@ -747,7 +909,11 @@ class _AdminOverdueTasksState extends State<AdminOverdueTasks> {
                                   const SizedBox(height: 12),
                                   Text(
                                     searching
-                                        ? 'No matching overdue tasks'
+                                        ? _showingHistory
+                                              ? 'No matching notified tasks'
+                                              : 'No matching overdue tasks'
+                                        : _showingHistory
+                                        ? 'No notified tasks yet'
                                         : 'No overdue tasks',
                                     style: const TextStyle(
                                       fontSize: 15,
@@ -758,8 +924,10 @@ class _AdminOverdueTasksState extends State<AdminOverdueTasks> {
                                   const SizedBox(height: 4),
                                   Text(
                                     searching
-                                        ? 'No overdue tasks matched employee "$_appliedSearch".'
-                                        : 'Every scheduled preventive task is either completed or still within its schedule.',
+                                        ? 'No ${_showingHistory ? 'notified' : 'overdue'} tasks matched employee "$_appliedSearch".'
+                                        : _showingHistory
+                                        ? 'Overdue tasks you notify will appear here for reference.'
+                                        : 'Every scheduled preventive task is either completed, notified, or still within its schedule.',
                                     style: const TextStyle(
                                       fontSize: 13,
                                       color: ModernAdminPalette.inkMuted,
@@ -943,14 +1111,22 @@ class _NotifyWorkerDialog extends StatefulWidget {
     required this.workerLabel,
     required this.location,
     required this.scheduled,
-    required this.onSend,
+    this.onSend,
+    this.readOnly = false,
+    this.initialTitle,
+    this.initialMessage,
+    this.sentAt,
   });
 
   final String taskTitle;
   final String workerLabel;
   final String location;
   final String scheduled;
-  final Future<void> Function(String title, String message) onSend;
+  final Future<void> Function(String title, String message)? onSend;
+  final bool readOnly;
+  final String? initialTitle;
+  final String? initialMessage;
+  final String? sentAt;
 
   @override
   State<_NotifyWorkerDialog> createState() => _NotifyWorkerDialogState();
@@ -959,7 +1135,7 @@ class _NotifyWorkerDialog extends StatefulWidget {
 class _NotifyWorkerDialogState extends State<_NotifyWorkerDialog> {
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _titleController;
-  final _messageController = TextEditingController();
+  late final TextEditingController _messageController;
   bool _busy = false;
   String? _error;
 
@@ -973,7 +1149,12 @@ class _NotifyWorkerDialogState extends State<_NotifyWorkerDialog> {
   void initState() {
     super.initState();
     _titleController = TextEditingController(
-      text: 'Overdue task reminder · ${widget.taskTitle}',
+      text:
+          widget.initialTitle ??
+          'Overdue task reminder · ${widget.taskTitle}',
+    );
+    _messageController = TextEditingController(
+      text: widget.initialMessage ?? '',
     );
   }
 
@@ -1032,13 +1213,14 @@ class _NotifyWorkerDialogState extends State<_NotifyWorkerDialog> {
   );
 
   Future<void> _submit() async {
+    if (widget.readOnly || widget.onSend == null) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      await widget.onSend(
+      await widget.onSend!(
         _titleController.text.trim(),
         _messageController.text.trim(),
       );
@@ -1077,36 +1259,50 @@ class _NotifyWorkerDialogState extends State<_NotifyWorkerDialog> {
                     width: 44,
                     height: 44,
                     decoration: BoxDecoration(
-                      color: ModernAdminPalette.indigoSoft,
+                      color: widget.readOnly
+                          ? ModernAdminPalette.emeraldSoft
+                          : ModernAdminPalette.indigoSoft,
                       borderRadius: BorderRadius.circular(13),
                       border: Border.all(
-                        color: ModernAdminPalette.indigoBorder,
+                        color: widget.readOnly
+                            ? ModernAdminPalette.emeraldBorder
+                            : ModernAdminPalette.indigoBorder,
                       ),
                     ),
-                    child: const Icon(
-                      Icons.notifications_active_outlined,
-                      color: ModernAdminPalette.indigo,
+                    child: Icon(
+                      widget.readOnly
+                          ? Icons.mark_chat_read_outlined
+                          : Icons.notifications_active_outlined,
+                      color: widget.readOnly
+                          ? ModernAdminPalette.emeraldDark
+                          : ModernAdminPalette.indigo,
                       size: 22,
                     ),
                   ),
                   const SizedBox(width: 14),
-                  const Expanded(
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Notify worker',
-                          style: TextStyle(
+                          widget.readOnly
+                              ? 'Notification sent'
+                              : 'Notify worker',
+                          style: const TextStyle(
                             fontSize: 19.5,
                             fontWeight: FontWeight.w800,
                             letterSpacing: -0.3,
                             color: ModernAdminPalette.ink,
                           ),
                         ),
-                        SizedBox(height: 3),
+                        const SizedBox(height: 3),
                         Text(
-                          'Send an overdue task reminder directly to the worker’s Uni360 inbox.',
-                          style: TextStyle(
+                          widget.readOnly
+                              ? (widget.sentAt != null
+                                    ? 'Sent on ${widget.sentAt} (Malaysia time).'
+                                    : 'Overdue task reminder already sent to the worker.')
+                              : 'Send an overdue task reminder directly to the worker’s Uni360 inbox.',
+                          style: const TextStyle(
                             fontSize: 13,
                             color: ModernAdminPalette.inkMuted,
                           ),
@@ -1192,6 +1388,7 @@ class _NotifyWorkerDialogState extends State<_NotifyWorkerDialog> {
               TextFormField(
                 controller: _titleController,
                 enabled: !_busy,
+                readOnly: widget.readOnly,
                 maxLength: 160,
                 decoration: _fieldDecoration(
                   'Notification title',
@@ -1208,71 +1405,75 @@ class _NotifyWorkerDialogState extends State<_NotifyWorkerDialog> {
               TextFormField(
                 controller: _messageController,
                 enabled: !_busy,
+                readOnly: widget.readOnly,
                 minLines: 4,
                 maxLines: 6,
                 maxLength: 2000,
                 decoration: _fieldDecoration(
                   'Message to worker',
-                  hint:
-                      'Type instructions, deadline, or follow-up details for the worker…',
+                  hint: widget.readOnly
+                      ? null
+                      : 'Type instructions, deadline, or follow-up details for the worker…',
                 ).copyWith(counterText: ''),
                 validator: (value) => (value ?? '').trim().isEmpty
                     ? 'Please enter a notification message.'
                     : null,
               ),
-              const SizedBox(height: 12),
+              if (!widget.readOnly) ...[
+                const SizedBox(height: 12),
 
-              // Quick message starters
-              const Text(
-                'QUICK MESSAGES',
-                style: TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.6,
-                  color: ModernAdminPalette.inkMuted,
+                // Quick message starters
+                const Text(
+                  'QUICK MESSAGES',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.6,
+                    color: ModernAdminPalette.inkMuted,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final (label, text) in [
-                    ('Complete today', _quickTemplates[0]),
-                    ('Update supervisor', _quickTemplates[1]),
-                    ('Prioritize shift', _quickTemplates[2]),
-                  ])
-                    InkWell(
-                      borderRadius: BorderRadius.circular(9),
-                      onTap: _busy
-                          ? null
-                          : () => setState(() {
-                              _messageController.text = text;
-                            }),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 11,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: ModernAdminPalette.indigoSoft,
-                          borderRadius: BorderRadius.circular(9),
-                          border: Border.all(
-                            color: ModernAdminPalette.indigoBorder,
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final (label, text) in [
+                      ('Complete today', _quickTemplates[0]),
+                      ('Update supervisor', _quickTemplates[1]),
+                      ('Prioritize shift', _quickTemplates[2]),
+                    ])
+                      InkWell(
+                        borderRadius: BorderRadius.circular(9),
+                        onTap: _busy
+                            ? null
+                            : () => setState(() {
+                                _messageController.text = text;
+                              }),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 11,
+                            vertical: 6,
                           ),
-                        ),
-                        child: Text(
-                          label,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: ModernAdminPalette.indigoDark,
+                          decoration: BoxDecoration(
+                            color: ModernAdminPalette.indigoSoft,
+                            borderRadius: BorderRadius.circular(9),
+                            border: Border.all(
+                              color: ModernAdminPalette.indigoBorder,
+                            ),
+                          ),
+                          child: Text(
+                            label,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: ModernAdminPalette.indigoDark,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                ],
-              ),
+                  ],
+                ),
+              ],
 
               if (_error case final msg?) ...[
                 const SizedBox(height: 14),
@@ -1309,59 +1510,83 @@ class _NotifyWorkerDialogState extends State<_NotifyWorkerDialog> {
 
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    style: TextButton.styleFrom(
-                      foregroundColor: ModernAdminPalette.inkMuted,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 13,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
-                    onPressed: _busy
-                        ? null
-                        : () => Navigator.pop(context, false),
-                    child: const Text(
-                      'Cancel',
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: ModernAdminPalette.indigo,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 14,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(11),
-                      ),
-                    ),
-                    onPressed: _busy ? null : _submit,
-                    icon: _busy
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
+                children: widget.readOnly
+                    ? [
+                        FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: ModernAdminPalette.indigo,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 26,
+                              vertical: 14,
                             ),
-                          )
-                        : const Icon(Icons.send_rounded, size: 17),
-                    label: Text(
-                      _busy ? 'Sending…' : 'Send notification',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
-                      ),
-                    ),
-                  ),
-                ],
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(11),
+                            ),
+                          ),
+                          onPressed: () => Navigator.pop(context, false),
+                          child: const Text(
+                            'OK',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ),
+                      ]
+                    : [
+                        TextButton(
+                          style: TextButton.styleFrom(
+                            foregroundColor: ModernAdminPalette.inkMuted,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 18,
+                              vertical: 13,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          onPressed: _busy
+                              ? null
+                              : () => Navigator.pop(context, false),
+                          child: const Text(
+                            'Cancel',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: ModernAdminPalette.indigo,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 20,
+                              vertical: 14,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(11),
+                            ),
+                          ),
+                          onPressed: _busy ? null : _submit,
+                          icon: _busy
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Icon(Icons.send_rounded, size: 17),
+                          label: Text(
+                            _busy ? 'Sending…' : 'Send notification',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ),
+                      ],
               ),
             ],
           ),

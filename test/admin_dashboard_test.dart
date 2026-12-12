@@ -440,6 +440,7 @@ class _TestAdministration extends AdminData {
   Future<List<AdminRow>> overdueOrders(
     int page, {
     List<String>? workerIds,
+    bool notifiedOnly = false,
   }) async => [
     if (!emptyLists)
       for (final row in await scheduledTasksOn(

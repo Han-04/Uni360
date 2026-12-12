@@ -507,21 +507,18 @@ class _WorkOrderPatrolCheckpointsPanelState
           },
         },
       );
-      // Also record the matching Facility QR check-in in one scan so the
-      // worker does not have to scan the same facility QR twice.
-      if (position != null && widget.actions != null) {
+      // Refresh the work order's Facility QR check-ins (synced server-side by
+      // scan_patrol_checkpoint_qr) so submission unlocks immediately.
+      if (widget.actions != null) {
         try {
-          final updatedChecks = await widget.actions!.scanFacility(
+          final updatedChecks = await widget.actions!.facilityChecks(
             widget.order.id,
-            code,
-            position,
           );
           if (mounted) {
             widget.onFacilityScanned?.call(updatedChecks);
           }
         } catch (_) {
-          // Checkpoint may not be the work order's primary target facility;
-          // ignore safely so checkpoint verification still completes.
+          // Ignore refresh failures; checkpoint verification already succeeded.
         }
       }
       if (mounted) {

@@ -812,13 +812,38 @@ class _FacilityPageState extends State<_FacilityPage> {
                               ),
                             ),
                           ),
-                    if (parent == null)
+                    if (parent == null) ...[
                       FilledButton.icon(
                         style: FilledButton.styleFrom(
                           backgroundColor: ModernAdminPalette.indigo,
                           foregroundColor: Colors.white,
                           padding: const EdgeInsets.symmetric(
                             horizontal: 20,
+                            vertical: 15,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: () => edit(childType: 'building'),
+                        icon: const Icon(Icons.add_business_outlined, size: 19),
+                        label: const Text(
+                          'Add Facility',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                      FilledButton.tonalIcon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: ModernAdminPalette.indigoSoft,
+                          foregroundColor: ModernAdminPalette.indigoDark,
+                          side: const BorderSide(
+                            color: ModernAdminPalette.indigoBorder,
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 18,
                             vertical: 15,
                           ),
                           shape: RoundedRectangleBorder(
@@ -835,6 +860,7 @@ class _FacilityPageState extends State<_FacilityPage> {
                           ),
                         ),
                       ),
+                    ],
                   ],
                 ),
               ],

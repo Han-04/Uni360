@@ -723,68 +723,24 @@ class _WorkerProfileState extends State<_WorkerProfile> {
   }
 
   Future<void> editProfile(AdminRow profile) async {
-    final saved = await adminForm(
-      context,
-      'Edit worker profile',
-      {...profile, 'fixed_shift': profile['fixed_shift'] ?? ''},
-      (values, refresh) => [
-        adminText(values, 'job_role', 'Job role', max: 120, refresh: refresh),
-        if (optionalField(values, 'job_role')?.toLowerCase() == 'cleaner')
-          adminSelect(values, 'fixed_shift', 'Fixed shift', {
-            '': 'No fixed shift',
-            ..._fixedShiftLabels,
-          }, refresh),
-        adminText(
-          values,
-          'employment_status',
-          'Employment status',
-          required: true,
-          max: 60,
-        ),
-        adminText(
-          values,
-          'current_workload',
-          'Current workload',
-          required: true,
-          minimumNumber: 0,
-          maximumNumber: 2147483647,
-        ),
-        adminText(
-          values,
-          'daily_work_limit_minutes',
-          'Daily work limit (minutes)',
-          required: true,
-          minimumNumber: 1,
-          maximumNumber: 1440,
-        ),
-      ],
-      (values) async {
-        await data.write(
-          data
-              .table('worker_profile')
-              .update({
-                'job_role': optionalField(values, 'job_role'),
-                'fixed_shift':
-                    optionalField(values, 'job_role')?.toLowerCase() ==
-                        'cleaner'
-                    ? optionalField(values, 'fixed_shift')
-                    : null,
-                'employment_status': fieldText(values, 'employment_status'),
-                'current_workload': int.parse(
-                  fieldText(values, 'current_workload'),
-                ),
-                'daily_work_limit_minutes': int.parse(
-                  fieldText(values, 'daily_work_limit_minutes'),
-                ),
-              })
-              .eq('worker_id', workerId),
-          'worker_id',
-        );
-      },
-      dialogTheme: adminCatalogDialogTheme(context),
-      useCommandButton: true,
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _EditWorkerProfileDialog(
+        workerName: workerName,
+        profile: profile,
+        onSave: (values) async {
+          await data.write(
+            data
+                .table('worker_profile')
+                .update(values)
+                .eq('worker_id', workerId),
+            'worker_id',
+          );
+        },
+      ),
     );
-    if (saved && mounted) {
+    if (saved == true && mounted) {
       reload();
       adminMessage(context, 'Worker profile saved.');
     }
@@ -2633,6 +2589,389 @@ class _CertificationDialogState extends State<_CertificationDialog> {
                               size: 18,
                             ),
                       label: Text(_saving ? 'Saving…' : submitLabel),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EditWorkerProfileDialog extends StatefulWidget {
+  const _EditWorkerProfileDialog({
+    required this.workerName,
+    required this.profile,
+    required this.onSave,
+  });
+
+  final String workerName;
+  final AdminRow profile;
+  final Future<void> Function(AdminRow values) onSave;
+
+  @override
+  State<_EditWorkerProfileDialog> createState() =>
+      _EditWorkerProfileDialogState();
+}
+
+class _EditWorkerProfileDialogState extends State<_EditWorkerProfileDialog> {
+  final _form = GlobalKey<FormState>();
+  late final _jobRole = TextEditingController(
+    text: (widget.profile['job_role'] ?? '').toString(),
+  );
+  late String _fixedShift = (widget.profile['fixed_shift'] ?? '').toString();
+  late final _employmentStatus = TextEditingController(
+    text: (widget.profile['employment_status'] ?? 'unconfigured').toString(),
+  );
+  late final _workload = TextEditingController(
+    text: (widget.profile['current_workload'] ?? 0).toString(),
+  );
+  late final _dailyLimit = TextEditingController(
+    text: (widget.profile['daily_work_limit_minutes'] ?? 480).toString(),
+  );
+
+  bool _saving = false;
+  String? _error;
+
+  bool get _isCleaner => _jobRole.text.trim().toLowerCase() == 'cleaner';
+
+  @override
+  void dispose() {
+    _jobRole.dispose();
+    _employmentStatus.dispose();
+    _workload.dispose();
+    _dailyLimit.dispose();
+    super.dispose();
+  }
+
+  InputDecoration _inputDecoration({
+    required String label,
+    required IconData icon,
+    String? hint,
+  }) => InputDecoration(
+    labelText: label,
+    hintText: hint,
+    labelStyle: const TextStyle(
+      fontSize: 13.5,
+      fontWeight: FontWeight.w600,
+      color: ModernAdminPalette.inkMuted,
+    ),
+    hintStyle: const TextStyle(
+      fontSize: 13,
+      color: ModernAdminPalette.inkFaint,
+    ),
+    prefixIcon: Icon(icon, size: 19, color: ModernAdminPalette.inkMuted),
+    filled: true,
+    fillColor: ModernAdminPalette.subtle,
+    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+    border: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: const BorderSide(color: ModernAdminPalette.border),
+    ),
+    enabledBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: const BorderSide(color: ModernAdminPalette.border),
+    ),
+    focusedBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: const BorderSide(
+        color: ModernAdminPalette.indigo,
+        width: 1.6,
+      ),
+    ),
+    errorBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: const BorderSide(color: ModernAdminPalette.rose),
+    ),
+  );
+
+  Future<void> _submit() async {
+    if (_saving || !_form.currentState!.validate()) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final roleText = _jobRole.text.trim();
+      final shiftText = _fixedShift.trim();
+      await widget.onSave({
+        'job_role': roleText.isEmpty ? null : roleText,
+        'fixed_shift':
+            roleText.toLowerCase() == 'cleaner' && shiftText.isNotEmpty
+            ? shiftText
+            : null,
+        'employment_status': _employmentStatus.text.trim(),
+        'current_workload': int.parse(_workload.text.trim()),
+        'daily_work_limit_minutes': int.parse(_dailyLimit.text.trim()),
+      });
+      if (mounted) Navigator.pop(context, true);
+    } catch (failure) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _error = adminError(failure);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: ModernAdminPalette.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 500),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Form(
+            key: _form,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: ModernAdminPalette.indigoSoft,
+                        borderRadius: BorderRadius.circular(13),
+                        border: Border.all(
+                          color: ModernAdminPalette.indigoBorder,
+                        ),
+                      ),
+                      child: const Icon(
+                        Icons.manage_accounts_outlined,
+                        color: ModernAdminPalette.indigo,
+                        size: 22,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Edit worker profile',
+                            style: TextStyle(
+                              fontSize: 19,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.3,
+                              color: ModernAdminPalette.ink,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Update role, employment status, and workload for ${widget.workerName}.',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: ModernAdminPalette.inkMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Close',
+                      onPressed: _saving
+                          ? null
+                          : () => Navigator.pop(context, false),
+                      icon: const Icon(
+                        Icons.close_rounded,
+                        size: 20,
+                        color: ModernAdminPalette.inkMuted,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                const Divider(height: 1, color: ModernAdminPalette.border),
+                const SizedBox(height: 18),
+                TextFormField(
+                  controller: _jobRole,
+                  enabled: !_saving,
+                  maxLength: 120,
+                  textCapitalization: TextCapitalization.words,
+                  onChanged: (_) => setState(() {}),
+                  decoration: _inputDecoration(
+                    label: 'Job role',
+                    hint: 'e.g. Cleaner, Technician, Security Guard',
+                    icon: Icons.work_outline_rounded,
+                  ),
+                ),
+                if (_isCleaner) ...[
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: _fixedShiftLabels.containsKey(_fixedShift)
+                        ? _fixedShift
+                        : '',
+                    decoration: _inputDecoration(
+                      label: 'Fixed shift',
+                      icon: Icons.schedule_rounded,
+                    ),
+                    items: [
+                      const DropdownMenuItem(
+                        value: '',
+                        child: Text('No fixed shift'),
+                      ),
+                      for (final entry in _fixedShiftLabels.entries)
+                        DropdownMenuItem(
+                          value: entry.key,
+                          child: Text(entry.value),
+                        ),
+                    ],
+                    onChanged: _saving
+                        ? null
+                        : (value) => setState(() => _fixedShift = value ?? ''),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _employmentStatus,
+                  enabled: !_saving,
+                  maxLength: 60,
+                  decoration: _inputDecoration(
+                    label: 'Employment status',
+                    hint: 'e.g. active, unconfigured',
+                    icon: Icons.badge_outlined,
+                  ),
+                  validator: (value) => (value ?? '').trim().isEmpty
+                      ? 'Employment status is required.'
+                      : null,
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        controller: _workload,
+                        enabled: !_saving,
+                        keyboardType: TextInputType.number,
+                        decoration: _inputDecoration(
+                          label: 'Current workload',
+                          icon: Icons.assignment_outlined,
+                        ),
+                        validator: (value) {
+                          final n = int.tryParse((value ?? '').trim());
+                          if (n == null || n < 0 || n > 2147483647) {
+                            return 'Enter 0 or more.';
+                          }
+                          return null;
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: TextFormField(
+                        controller: _dailyLimit,
+                        enabled: !_saving,
+                        keyboardType: TextInputType.number,
+                        decoration: _inputDecoration(
+                          label: 'Daily limit (min)',
+                          icon: Icons.timer_outlined,
+                        ),
+                        validator: (value) {
+                          final n = int.tryParse((value ?? '').trim());
+                          if (n == null || n < 1 || n > 1440) {
+                            return 'Enter 1–1440.';
+                          }
+                          return null;
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                if (_error case final msg?) ...[
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: ModernAdminPalette.roseSoft,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: ModernAdminPalette.roseBorder),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.error_outline_rounded,
+                          size: 18,
+                          color: ModernAdminPalette.rose,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            msg,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: ModernAdminPalette.roseDark,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 22),
+                const Divider(height: 1, color: ModernAdminPalette.border),
+                const SizedBox(height: 16),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        foregroundColor: ModernAdminPalette.inkSecondary,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 13,
+                        ),
+                      ),
+                      onPressed: _saving
+                          ? null
+                          : () => Navigator.pop(context, false),
+                      child: const Text(
+                        'Cancel',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: ModernAdminPalette.indigo,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 20,
+                          vertical: 13,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                        textStyle: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      onPressed: _saving ? null : _submit,
+                      icon: _saving
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.check_rounded, size: 18),
+                      label: Text(_saving ? 'Saving…' : 'Save changes'),
                     ),
                   ],
                 ),

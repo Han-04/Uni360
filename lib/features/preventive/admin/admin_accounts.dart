@@ -1357,6 +1357,8 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
   );
   final _email = TextEditingController();
   final _password = TextEditingController();
+  final _jobRole = TextEditingController();
+  List<String> _jobRoleSuggestions = const [];
 
   bool _obscurePassword = true;
   String _workerType = 'general';
@@ -1374,7 +1376,10 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
 
   bool get _isCreate => widget.existing == null;
   bool get _reporter => widget.targetRole == 'reporter';
-  bool get _autoEmployeeId => _isCreate && widget.targetRole == 'worker';
+  bool get _autoEmployeeId =>
+      _isCreate &&
+      (widget.targetRole == 'worker' || widget.targetRole == 'administrator');
+  bool get _creatingWorker => _isCreate && widget.targetRole == 'worker';
   bool get _canEditAvatar => !_isCreate && widget.targetRole == 'worker';
 
   @override
@@ -1382,6 +1387,26 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
     super.initState();
     if (_autoEmployeeId) {
       _loadNextEmployeeId();
+    }
+    if (_creatingWorker) {
+      _loadJobRoleSuggestions();
+    }
+  }
+
+  Future<void> _loadJobRoleSuggestions() async {
+    try {
+      final roles = await widget.data.workerJobRoles();
+      if (!mounted) return;
+      setState(() {
+        _jobRoleSuggestions = [
+          for (final role in roles)
+            if (role.trim().isNotEmpty &&
+                !role.toLowerCase().contains('security'))
+              role.trim(),
+        ];
+      });
+    } catch (_) {
+      // Suggestions are optional; the admin can still type a role.
     }
   }
 
@@ -1391,7 +1416,9 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
       _error = null;
     });
     try {
-      final nextId = await widget.data.nextWorkerEmployeeId();
+      final nextId = widget.targetRole == 'administrator'
+          ? await widget.data.nextAdministratorEmployeeId()
+          : await widget.data.nextWorkerEmployeeId();
       if (!mounted) return;
       setState(() {
         _employeeId.text = nextId;
@@ -1413,6 +1440,7 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
     _phone.dispose();
     _email.dispose();
     _password.dispose();
+    _jobRole.dispose();
     super.dispose();
   }
 
@@ -1498,7 +1526,13 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
   Future<void> _submit() async {
     if (_saving) return;
     if (!_formKey.currentState!.validate()) return;
-    final creatingGuard = _autoEmployeeId && _workerType == 'guard';
+    final creatingGuard = _creatingWorker && _workerType == 'guard';
+    final creatingGeneral = _creatingWorker && _workerType == 'general';
+    final jobRole = _jobRole.text.trim();
+    if (creatingGeneral && jobRole.length < 2) {
+      setState(() => _error = 'Enter the worker\'s job role.');
+      return;
+    }
     if (creatingGuard && _guardDays == 0) {
       setState(() => _error = 'Choose at least one repeating workday.');
       return;
@@ -1525,6 +1559,12 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
         if (_avatarBytes case final Uint8List photo) 'avatar': photo,
         if (_removeAvatar) 'removeAvatar': true,
       });
+      if (creatingGeneral) {
+        await widget.data.setWorkerJobRoleByEmployeeId(
+          _employeeId.text.trim(),
+          jobRole,
+        );
+      }
       if (mounted) Navigator.pop(context, result['notice'] ?? true);
     } catch (failure) {
       if (mounted) {
@@ -1918,7 +1958,7 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
                           },
                         ),
                       ],
-                      if (_autoEmployeeId) ...[
+                      if (_creatingWorker) ...[
                         const SizedBox(height: 14),
                         const Text(
                           'WORKER TYPE',
@@ -2012,6 +2052,54 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
                             ],
                           ),
                         ),
+                        if (_workerType == 'general') ...[
+                          const SizedBox(height: 14),
+                          TextFormField(
+                            controller: _jobRole,
+                            enabled: !_saving,
+                            maxLength: 120,
+                            textCapitalization: TextCapitalization.words,
+                            onChanged: (_) {
+                              if (_error != null) {
+                                setState(() => _error = null);
+                              } else {
+                                setState(() {});
+                              }
+                            },
+                            decoration: _inputDecoration(
+                              label: 'Job role',
+                              hint: 'e.g. Cleaner, Technician, Electrician',
+                              icon: Icons.work_outline_rounded,
+                            ),
+                            validator: (value) =>
+                                _workerType == 'general' &&
+                                    (value ?? '').trim().length < 2
+                                ? 'Enter the worker\'s job role.'
+                                : null,
+                          ),
+                          if (_jobRoleSuggestions.isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                for (final role in _jobRoleSuggestions)
+                                  _JobRoleChip(
+                                    label: role,
+                                    selected:
+                                        _jobRole.text.trim().toLowerCase() ==
+                                        role.toLowerCase(),
+                                    onTap: _saving
+                                        ? null
+                                        : () => setState(() {
+                                            _jobRole.text = role;
+                                            _error = null;
+                                          }),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ],
                         if (_workerType == 'guard') ...[
                           const SizedBox(height: 14),
                           Container(
@@ -2512,6 +2600,49 @@ class _DayTogglePill extends StatelessWidget {
               : enabled
               ? ModernAdminPalette.inkSecondary
               : ModernAdminPalette.inkFaint,
+        ),
+      ),
+    ),
+  );
+}
+
+class _JobRoleChip extends StatelessWidget {
+  const _JobRoleChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+    borderRadius: BorderRadius.circular(20),
+    onTap: onTap,
+    child: AnimatedContainer(
+      duration: const Duration(milliseconds: 130),
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+      decoration: BoxDecoration(
+        color: selected
+            ? ModernAdminPalette.indigoSoft
+            : ModernAdminPalette.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: selected
+              ? ModernAdminPalette.indigo
+              : ModernAdminPalette.border,
+        ),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: selected
+              ? ModernAdminPalette.indigoDark
+              : ModernAdminPalette.inkSecondary,
         ),
       ),
     ),
