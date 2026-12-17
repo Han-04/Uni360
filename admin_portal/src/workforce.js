@@ -73,7 +73,6 @@ export function mountWorkforce(content, client) {
           <dl class="worker-facts"><div><dt>Job role</dt><dd>${escape(profile.job_role ?? '—')}</dd></div>
           ${Object.hasOwn(profile, 'assigned_zone') ? `<div><dt>Assigned zone</dt><dd>${escape(profile.assigned_zone ?? '-')}</dd></div>` : ''}
           <div><dt>Employment status</dt><dd>${escape(profile.employment_status)}</dd></div>
-          <div><dt>Current workload</dt><dd>${escape(profile.current_workload)}</dd></div>
           <div><dt>Daily work limit</dt><dd>${escape(profile.daily_work_limit_minutes)} min</dd></div>
           <div><dt>Standby</dt><dd>${profile.standby_status ? 'Yes' : 'No'}</dd></div></dl></section>
         <section class="card workforce-section"><header class="workforce-heading"><h2>Skills</h2>
@@ -99,15 +98,11 @@ export function mountWorkforce(content, client) {
     openForm(content, 'Edit worker profile', `${field('Job role', 'job_role', profile.job_role, 'maxlength="120"')}
       ${hasZone ? field('Assigned zone', 'assigned_zone', profile.assigned_zone, 'maxlength="120"') : ''}
       ${field('Employment status', 'employment_status', profile.employment_status, 'required maxlength="60"')}
-      ${field('Current workload', 'current_workload', profile.current_workload, 'type="number" min="0" max="2147483647" step="1" required')}
-      ${field('Daily work limit (minutes)', 'daily_work_limit_minutes', profile.daily_work_limit_minutes, 'type="number" min="1" max="1440" step="1" required')}
       ${checkbox('Available for standby', 'standby_status', profile.standby_status)}`,
     values => write(client.schema('maintenance_api').from('worker_profile').update({
       job_role: optional(values.get('job_role')),
       ...(hasZone ? { assigned_zone: optional(values.get('assigned_zone')) } : {}),
       employment_status: values.get('employment_status').trim(),
-      current_workload: Number(values.get('current_workload')),
-      daily_work_limit_minutes: Number(values.get('daily_work_limit_minutes')),
       standby_status: values.has('standby_status'),
     }).eq('worker_id', profile.worker_id), 'worker_id'), () => updated('Worker profile saved.'));
   }

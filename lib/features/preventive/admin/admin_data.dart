@@ -1146,6 +1146,12 @@ class AdminData {
   Future<List<String>> workerJobRoles() async =>
       (await client.rpc<List<dynamic>>('workforce_job_roles')).cast<String>();
 
+  Future<List<AdminRow>> workforceSkills() => all(
+    client.rpc<PostgrestList>('assigned_workforce_skills'),
+    'skill_name',
+    'skill_id',
+  );
+
   Future<List<AdminRow>> withWorkerPhotoUrls(List<AdminRow> rows) async {
     final paths = {
       for (final row in rows)

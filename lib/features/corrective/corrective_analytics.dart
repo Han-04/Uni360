@@ -477,6 +477,7 @@ class _CorrectiveAnalyticsState extends State<CorrectiveAnalyticsScreen> {
               _ReportCounts('Most reported facilities', analytics.facilities),
               correctiveGap(16),
               _FakeReportSection(
+                key: const ValueKey('fake-report-browser-pagination'),
                 reports: analytics.flaggedReports,
                 total: analytics.incidents.length,
                 onOpen: widget.onOpenIncident,
@@ -953,6 +954,7 @@ class _ReportCounts extends StatelessWidget {
 
 class _FakeReportSection extends StatefulWidget {
   const _FakeReportSection({
+    super.key,
     required this.reports,
     required this.total,
     required this.onOpen,
@@ -971,7 +973,8 @@ class _FakeReportSectionState extends State<_FakeReportSection> {
   String _query = '';
   String? _category, _facility;
   bool _latestFirst = true;
-  int _limit = _pageSize;
+  bool _showReports = false;
+  int _page = 0;
 
   DateTime _flaggedAt(CorrectiveIncident incident) =>
       DateTime.tryParse('${incident.data['fake_report_at']}') ??
@@ -1003,6 +1006,10 @@ class _FakeReportSectionState extends State<_FakeReportSection> {
             return _latestFirst ? -order : order;
           });
     final rate = widget.total == 0 ? 0.0 : 100 * reports.length / widget.total;
+    final lastPage = visible.isEmpty ? 0 : (visible.length - 1) ~/ _pageSize;
+    final page = _page.clamp(0, lastPage).toInt();
+    final start = page * _pageSize;
+    final pageReports = visible.skip(start).take(_pageSize).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 14,
@@ -1031,20 +1038,33 @@ class _FakeReportSectionState extends State<_FakeReportSection> {
               ),
               if (reports.isEmpty)
                 const Text('No reports marked as fake in this period'),
+              if (reports.isNotEmpty)
+                OutlinedButton.icon(
+                  icon: Icon(_showReports ? Icons.expand_less : Icons.flag_outlined),
+                  label: Text(_showReports ? 'Hide fake reports' : 'Browse fake reports'),
+                  onPressed: () => setState(() {
+                    _showReports = !_showReports;
+                    if (!_showReports) {
+                      _query = '';
+                      _category = _facility = null;
+                      _latestFirst = true;
+                      _page = 0;
+                    }
+                  }),
+                ),
             ],
           ),
         ),
-        if (reports.isNotEmpty)
+        if (reports.isNotEmpty && _showReports)
           CorrectivePanel(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: 12,
               children: [
-                const CorrectiveHeading('Browse flagged reports'),
                 TextField(
                   onChanged: (value) => setState(() {
                     _query = value.trim().toLowerCase();
-                    _limit = _pageSize;
+                    _page = 0;
                   }),
                   decoration: const InputDecoration(
                     prefixIcon: Icon(Icons.search),
@@ -1087,24 +1107,25 @@ class _FakeReportSectionState extends State<_FakeReportSection> {
                         ],
                         onChanged: (value) => setState(() {
                           _latestFirst = value ?? true;
-                          _limit = _pageSize;
+                          _page = 0;
                         }),
                       ),
                     ),
                   ],
                 ),
-                Text('${visible.length} of ${reports.length} flagged reports'),
+                if (visible.isNotEmpty)
+                  Text('${start + 1}–${start + pageReports.length} of ${visible.length} matching fake reports'),
                 if (visible.isEmpty)
                   const CorrectiveMessage(
                     'No reports match your search and filters.',
                   ),
-                for (final incident in visible.take(_limit))
+                for (final incident in pageReports)
                   Card.outlined(
                     margin: EdgeInsets.zero,
                     child: ListTile(
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 14,
-                        vertical: 8,
+                        vertical: 2,
                       ),
                       leading: const Icon(Icons.flag_outlined, color: _red),
                       title: Text('${incident.reference} · ${incident.title}'),
@@ -1117,6 +1138,7 @@ class _FakeReportSectionState extends State<_FakeReportSection> {
                             spacing: 6,
                             runSpacing: 6,
                             children: [
+                              const CorrectiveBadge('Fake report', alert: true),
                               CorrectiveBadge(incident.category),
                               CorrectiveBadge.status(incident),
                               Text(
@@ -1130,13 +1152,19 @@ class _FakeReportSectionState extends State<_FakeReportSection> {
                       onTap: () => widget.onOpen(incident.id),
                     ),
                   ),
-                if (visible.length > _limit)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: OutlinedButton(
-                      onPressed: () => setState(() => _limit += _pageSize),
-                      child: const Text('Show more reports'),
-                    ),
+                if (lastPage > 0)
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      OutlinedButton(
+                        onPressed: page == 0 ? null : () => setState(() => _page = page - 1),
+                        child: const Text('Previous'),
+                      ),
+                      OutlinedButton(
+                        onPressed: page == lastPage ? null : () => setState(() => _page = page + 1),
+                        child: const Text('Next'),
+                      ),
+                    ],
                   ),
               ],
             ),
@@ -1167,7 +1195,7 @@ class _FakeReportSectionState extends State<_FakeReportSection> {
       ],
       onChanged: (value) => setState(() {
         apply(value == '' ? null : value);
-        _limit = _pageSize;
+        _page = 0;
       }),
     ),
   );

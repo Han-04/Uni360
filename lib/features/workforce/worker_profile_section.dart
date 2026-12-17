@@ -150,7 +150,7 @@ class _WorkerProfileSectionState extends State<WorkerProfileSection> {
                                     const SizedBox(height: 2),
                                     Text(
                                       isSkills
-                                          ? 'Verified skills assigned to you'
+                                          ? 'Skills assigned to you'
                                           : 'Certificates & uploaded documents',
                                       style: TextStyle(
                                         color: palette.muted,
@@ -386,7 +386,7 @@ class _CredentialList extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      isSkills ? 'Verified skills' : 'My certifications',
+                      isSkills ? 'My skills' : 'My certifications',
                       style: TextStyle(
                         color: palette.ink,
                         fontSize: 17,
@@ -399,7 +399,7 @@ class _CredentialList extends StatelessWidget {
                       isSkills
                           ? (count == 0
                                 ? 'Assigned by your administrator'
-                                : '$count verified ${count == 1 ? 'skill' : 'skills'} on your profile')
+                                : '$count ${count == 1 ? 'skill' : 'skills'} on your profile')
                           : (count == 0
                                 ? 'Managed by your administrator'
                                 : '$count on file · $docsCount with ${docsCount == 1 ? 'document' : 'documents'}'),
@@ -512,36 +512,6 @@ class _CredentialList extends StatelessWidget {
                             ),
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3.5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: emerald.withValues(alpha: dark ? 0.2 : 0.12),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.check_circle_rounded,
-                                size: 12.5,
-                                color: emerald,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                'Verified',
-                                style: TextStyle(
-                                  color: emerald,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
                       ],
                     ),
                   ),
@@ -629,29 +599,6 @@ class _CertificationCard extends StatelessWidget {
                                     fontSize: 15.5,
                                     fontWeight: FontWeight.w800,
                                     letterSpacing: -0.2,
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 3,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: emerald.withValues(
-                                      alpha: dark ? 0.18 : 0.12,
-                                    ),
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                  child: Text(
-                                    loadDocumentUrl != null
-                                        ? 'Verified · Document attached'
-                                        : 'Verified',
-                                    style: TextStyle(
-                                      color: emerald,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                    ),
                                   ),
                                 ),
                               ],
