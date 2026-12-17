@@ -513,10 +513,12 @@ class _AdminWorkforceState extends State<AdminWorkforce> {
     final name = (row['full_name'] ?? '').toString();
     final role = row['job_role']?.toString();
     final roleStyle = _roleBadgeStyle(role);
-    final shift = formatWorkerFixedShift(
-      row['fixed_shift']?.toString(),
-      jobRole: role,
-    );
+    final shift = _isRobotStaff(row)
+        ? 'Clocked in 24 hours'
+        : formatWorkerFixedShift(
+            row['fixed_shift']?.toString(),
+            jobRole: role,
+          );
 
     return InkWell(
       onTap: () => setState(() => worker = row),
@@ -697,7 +699,7 @@ class _WorkerProfileState extends State<_WorkerProfile> {
       data
           .table('worker_profile')
           .select(
-'worker_id,job_role,fixed_shift,fixed_workdays,employment_status,current_workload,daily_work_limit_minutes',
+'worker_id,job_role,fixed_shift,fixed_workdays,employment_status,daily_work_limit_minutes',
           )
           .eq('worker_id', workerId)
           .single(),
@@ -742,7 +744,13 @@ class _WorkerProfileState extends State<_WorkerProfile> {
           await data.write(
             data
                 .table('worker_profile')
-                .update(values)
+                .update({
+                  ...values,
+                  if (_isRobotStaff(widget.worker)) ...{
+                    'fixed_shift': null,
+                    'fixed_workdays': null,
+                  },
+                })
                 .eq('worker_id', workerId),
             'worker_id',
           );
@@ -1494,12 +1502,13 @@ class _WorkerProfileState extends State<_WorkerProfile> {
                         _ProfileStatTile(
                           icon: Icons.schedule_rounded,
                           label: 'Fixed shift',
-                          value:
-                              formatWorkerFixedShift(
-                                profile['fixed_shift']?.toString(),
-                                jobRole: role,
-                              ) ??
-                              'Standard / Roster',
+                          value: _isRobotStaff(widget.worker)
+                              ? 'Clocked in 24 hours'
+                              : formatWorkerFixedShift(
+                                      profile['fixed_shift']?.toString(),
+                                      jobRole: role,
+                                    ) ??
+                                    'Standard / Roster',
                         ),
                         _ProfileStatTile(
                           icon: Icons.calendar_today_outlined,
@@ -1507,11 +1516,6 @@ class _WorkerProfileState extends State<_WorkerProfile> {
                           value: formatWorkdaysMask(
                             (profile['fixed_workdays'] as num?)?.toInt(),
                           ),
-                        ),
-                        _ProfileStatTile(
-                          icon: Icons.work_outline_rounded,
-                          label: 'Current workload',
-                          value: '${profile['current_workload'] ?? 0}',
                         ),
                         _ProfileStatTile(
                           icon: Icons.timer_outlined,
@@ -2958,6 +2962,9 @@ class _CertificationDialogState extends State<_CertificationDialog> {
   }
 }
 
+bool _isRobotStaff(AdminRow row) =>
+    RegExp(r'^ROBOTSTAFF-(0[1-9]|10)$').hasMatch('${row['employee_id']}');
+
 class _EditWorkerProfileDialog extends StatefulWidget {
   const _EditWorkerProfileDialog({
     required this.data,
@@ -2990,14 +2997,8 @@ class _EditWorkerProfileDialogState extends State<_EditWorkerProfileDialog> {
   }();
   late int _fixedWorkdays =
       (widget.profile['fixed_workdays'] as num?)?.toInt() ?? 31;
-  late final _workload = TextEditingController(
-    text: (widget.profile['current_workload'] ?? 0).toString(),
-  );
   late final _employmentStatus = TextEditingController(
     text: (widget.profile['employment_status'] ?? 'unconfigured').toString(),
-  );
-  late final _dailyLimit = TextEditingController(
-    text: (widget.profile['daily_work_limit_minutes'] ?? 480).toString(),
   );
 
   bool _saving = false;
@@ -3005,9 +3006,7 @@ class _EditWorkerProfileDialogState extends State<_EditWorkerProfileDialog> {
 
   @override
   void dispose() {
-    _workload.dispose();
     _employmentStatus.dispose();
-    _dailyLimit.dispose();
     super.dispose();
   }
 
@@ -3076,8 +3075,6 @@ class _EditWorkerProfileDialogState extends State<_EditWorkerProfileDialog> {
         'job_role': roleText,
         'fixed_shift': effectiveShift,
         'fixed_workdays': _fixedWorkdays,
-        'current_workload': int.parse(_workload.text.trim()),
-        'daily_work_limit_minutes': int.parse(_dailyLimit.text.trim()),
         'employment_status': _employmentStatus.text.trim(),
       });
       if (mounted) Navigator.pop(context, true);
@@ -3143,7 +3140,7 @@ class _EditWorkerProfileDialogState extends State<_EditWorkerProfileDialog> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            'Update role, fixed shift, workdays, workload, and employment settings for ${widget.workerName}.'
+                            'Update role, fixed shift, workdays, and employment settings for ${widget.workerName}.',
                             style: const TextStyle(
                               fontSize: 13,
                               color: ModernAdminPalette.inkMuted,
@@ -3187,32 +3184,6 @@ class _EditWorkerProfileDialogState extends State<_EditWorkerProfileDialog> {
                     _error = null;
                   }),
                 ),
-                if (_isCleaner) ...[
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    initialValue: _fixedShiftLabels.containsKey(_fixedShift)
-                        ? _fixedShift
-                        : '',
-                    decoration: _inputDecoration(
-                      label: 'Fixed shift',
-                      icon: Icons.schedule_rounded,
-                    ),
-                    items: [
-                      const DropdownMenuItem(
-                        value: '',
-                        child: Text('No fixed shift'),
-                      ),
-                      for (final entry in _fixedShiftLabels.entries)
-                        DropdownMenuItem(
-                          value: entry.key,
-                          child: Text(entry.value),
-                        ),
-                    ],
-                    onChanged: _saving
-                        ? null
-                        : (value) => setState(() => _fixedShift = value ?? ''),
-                  ),
-                ],
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _employmentStatus,
@@ -3226,49 +3197,6 @@ class _EditWorkerProfileDialogState extends State<_EditWorkerProfileDialog> {
                   validator: (value) => (value ?? '').trim().isEmpty
                       ? 'Employment status is required.'
                       : null,
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: TextFormField(
-                        controller: _workload,
-                        enabled: !_saving,
-                        keyboardType: TextInputType.number,
-                        decoration: _inputDecoration(
-                          label: 'Current workload',
-                          icon: Icons.assignment_outlined,
-                        ),
-                        validator: (value) {
-                          final n = int.tryParse((value ?? '').trim());
-                          if (n == null || n < 0 || n > 2147483647) {
-                            return 'Enter 0 or more.';
-                          }
-                          return null;
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: TextFormField(
-                        controller: _dailyLimit,
-                        enabled: !_saving,
-                        keyboardType: TextInputType.number,
-                        decoration: _inputDecoration(
-                          label: 'Daily limit (min)',
-                          icon: Icons.timer_outlined,
-                        ),
-                        validator: (value) {
-                          final n = int.tryParse((value ?? '').trim());
-                          if (n == null || n < 1 || n > 1440) {
-                            return 'Enter 1–1440.';
-                          }
-                          return null;
-                        },
-                      ),
-                    ),
-                  ]
                 ),
                 if (_error case final msg?) ...[
                   const SizedBox(height: 14),
