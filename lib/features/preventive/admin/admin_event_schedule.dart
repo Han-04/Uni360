@@ -83,11 +83,10 @@ class _AdminEventScheduleState extends State<AdminEventSchedule> {
     final initial = index == null
         ? times.last.replacing(hour: (times.last.hour + 1) % 24)
         : times[index];
-    final value = await showTimePicker(
-      context: context,
-      initialTime: initial,
-      initialEntryMode: TimePickerEntryMode.input,
-      helpText: index == null ? 'Add start time' : 'Edit start time',
+    final value = await pickAdminTime(
+      context,
+      initial,
+      title: index == null ? 'Add start time' : 'Edit start time',
     );
     if (value == null || !mounted) return;
     if (index != null && times[index] == value) return;

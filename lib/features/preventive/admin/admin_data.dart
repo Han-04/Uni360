@@ -950,6 +950,21 @@ class AdminData {
     );
   }
 
+  Future<List<AdminRow>> eligibleWorkersForWorkOrder(String orderId) async =>
+      adminRows(
+        await client.rpc<dynamic>(
+          'admin_eligible_workers_for_work_order',
+          params: {'target_order': orderId},
+        ),
+      );
+
+  Future<void> assignCoverageWorker(String orderId, String workerId) async {
+    await client.rpc<void>(
+      'admin_assign_coverage_worker',
+      params: {'target_order': orderId, 'target_worker': workerId},
+    );
+  }
+
   Future<void> saveTaskTemplate(AdminRow values, {String? id}) {
     final templates = table('preventive_task_definition');
     return write(

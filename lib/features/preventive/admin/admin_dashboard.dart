@@ -1387,11 +1387,30 @@ class _WorkspaceState extends State<_Workspace> {
           _AdminSection.autoSchedule when overviewSchedule != null => Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              TextButton.icon(
-                onPressed: () => select(_AdminSection.overview),
-                icon: const Icon(Icons.arrow_back),
-                label: const Text('Back to Overview'),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: ModernAdminPalette.ink,
+                    backgroundColor: ModernAdminPalette.surface,
+                    side: const BorderSide(color: ModernAdminPalette.border),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 11,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                  ),
+                  onPressed: () => select(_AdminSection.overview),
+                  icon: const Icon(Icons.arrow_back_rounded, size: 17),
+                  label: const Text(
+                    'Back to Overview',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                  ),
+                ),
               ),
+              const SizedBox(height: 14),
               AdminScheduledTasks(
                 key: ValueKey(overviewSchedule),
                 data: data,

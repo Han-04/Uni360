@@ -367,18 +367,7 @@ class _AdminAvailabilityState extends State<AdminAvailability> {
         ),
         OutlinedButton(
           onPressed: () async {
-            final selected = await showTimePicker(
-              context: context,
-              initialTime: time,
-              builder: (context, child) => Theme(
-                data: Theme.of(context).copyWith(
-                  timePickerTheme: TimePickerTheme.of(
-                    context,
-                  ).copyWith(cancelButtonStyle: AdminCommandButton.pickerStyle),
-                ),
-                child: child!,
-              ),
-            );
+            final selected = await pickAdminTime(context, time);
             if (selected != null) {
               values[key] = DateTime.utc(
                 current.year,

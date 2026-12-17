@@ -184,11 +184,11 @@ class _AdminDailyCleaningScheduleState
   }
 
   Future<void> chooseDate() async {
-    final date = await showDatePicker(
-      context: context,
-      initialDate: starts,
+    final date = await pickAdminDate(
+      context,
+      starts,
       firstDate: adminToday(),
-      lastDate: DateTime(2200),
+      lastDate: DateTime.utc(2200),
     );
     if (date != null && mounted) setState(() => starts = date);
   }
@@ -199,11 +199,10 @@ class _AdminDailyCleaningScheduleState
         ? times.last.replacing(hour: (times.last.hour + 1) % 24)
         : times[index];
     final field = widget.eventOnly ? 'start time' : 'earliest start time';
-    final value = await showTimePicker(
-      context: context,
-      initialTime: initial,
-      initialEntryMode: TimePickerEntryMode.input,
-      helpText: index == null ? 'Add $field' : 'Edit $field',
+    final value = await pickAdminTime(
+      context,
+      initial,
+      title: index == null ? 'Add $field' : 'Edit $field',
     );
     if (value == null || !mounted) return;
     if (index != null && times[index] == value) return;

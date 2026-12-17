@@ -45,46 +45,12 @@ Widget _timeFields(
 
   Future<void> pickTime(int index, String? time) async {
     final parts = time?.split(':');
-    final picked = await showTimePicker(
-      context: context,
-      initialTime: parts == null
+    final picked = await pickAdminTime(
+      context,
+      parts == null
           ? const TimeOfDay(hour: 8, minute: 0)
           : TimeOfDay(hour: int.parse(parts[0]), minute: int.parse(parts[1])),
-      initialEntryMode: TimePickerEntryMode.input,
-      helpText: 'Start time · Malaysia time',
-      builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: false),
-        child: Theme(
-          data: Theme.of(context).copyWith(
-            timePickerTheme: TimePickerThemeData(
-              backgroundColor: Colors.white,
-              elevation: 24,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(24),
-              ),
-              helpTextStyle: Theme.of(context).textTheme.titleMedium
-                  ?.copyWith(fontWeight: FontWeight.w700),
-              hourMinuteTextColor: WidgetStateColor.resolveWith(
-                (states) => states.contains(WidgetState.selected)
-                    ? Colors.white
-                    : Colors.black,
-              ),
-              hourMinuteColor: WidgetStateColor.resolveWith(
-                (states) => states.contains(WidgetState.selected)
-                    ? Colors.black
-                    : const Color(0xFFF1F3F6),
-              ),
-              dialHandColor: Colors.black,
-              cancelButtonStyle: AdminCommandButton.pickerStyle,
-              confirmButtonStyle: TextButton.styleFrom(
-                foregroundColor: Colors.white,
-                backgroundColor: Colors.black,
-              ),
-            ),
-          ),
-          child: child!,
-        ),
-      ),
+      title: 'Start time',
     );
     if (picked != null && context.mounted) {
       times[index] =
@@ -1190,6 +1156,7 @@ class AdminScheduledTasks extends StatefulWidget {
 class _ScheduledTasksState extends State<AdminScheduledTasks> {
   int page = 0;
   String search = '';
+  bool _showingHistory = false;
   final _searchController = TextEditingController();
   Map<String, AdminRow> workers = {};
   late var listing = load();
@@ -1208,6 +1175,15 @@ class _ScheduledTasksState extends State<AdminScheduledTasks> {
         ? ',preventive_task_plan!inner(id)'
         : '';
     final rows = await widget.data.withCatalogWorkOrders((orders) async {
+      if (widget.coverageOnly && _showingHistory) {
+        return orders
+            .lt('scheduled_for', DateTime.now().toUtc().toIso8601String())
+            .eq('status', 'assigned')
+            .isFilter('worker_id', null)
+            .order('scheduled_for', ascending: false)
+            .order('id')
+            .range(page * 20, (page + 1) * 20);
+      }
       var query = orders.gte('scheduled_for', midnight(widget.first));
       if (widget.coverageOnly) {
         query = query
@@ -1267,10 +1243,36 @@ class _ScheduledTasksState extends State<AdminScheduledTasks> {
     reload();
   }
 
+  Future<void> _assignManually(AdminRow row) async {
+    final assigned = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _AssignCoverageDialog(
+        data: widget.data,
+        order: row,
+        location: widget.patrolPlan != null
+            ? 'Patrol route (${adminRows(row['preventive_work_order_target']).length} facilities)'
+            : orderLocation(row),
+      ),
+    );
+    if (assigned == true && mounted) {
+      reload();
+      adminMessage(context, 'Worker assigned.');
+    }
+  }
+
   Widget _statusPill(AdminRow row) {
     final uncovered = row['worker_id'] == null;
-    final label = uncovered ? 'Coverage needed' : orderStatus(row);
+    final label = uncovered
+        ? (_showingHistory ? 'Unassigned (passed)' : 'Coverage needed')
+        : orderStatus(row);
     final (bg, border, dot, fg) = switch (label) {
+      'Unassigned (passed)' => (
+        ModernAdminPalette.roseSoft,
+        ModernAdminPalette.roseBorder,
+        ModernAdminPalette.rose,
+        ModernAdminPalette.roseDark,
+      ),
       'Coverage needed' => (
         ModernAdminPalette.amberSoft,
         ModernAdminPalette.amberBorder,
@@ -1360,20 +1362,28 @@ class _ScheduledTasksState extends State<AdminScheduledTasks> {
                   horizontal: 16,
                   vertical: 12,
                 ),
-                child: const Row(
+                child: Row(
                   children: [
-                    SizedBox(width: dateWidth, child: _SchedHeader('DATE')),
-                    Expanded(flex: 2, child: _SchedHeader('TASK')),
-                    Expanded(flex: 3, child: _SchedHeader('LOCATION')),
-                    SizedBox(width: timeWidth, child: _SchedHeader('TIME')),
-                    Expanded(flex: 2, child: _SchedHeader('WORKER')),
-                    SizedBox(
+                    const SizedBox(width: dateWidth, child: _SchedHeader('DATE')),
+                    const Expanded(flex: 2, child: _SchedHeader('TASK')),
+                    const Expanded(flex: 3, child: _SchedHeader('LOCATION')),
+                    const SizedBox(width: timeWidth, child: _SchedHeader('TIME')),
+                    const Expanded(flex: 2, child: _SchedHeader('WORKER')),
+                    const SizedBox(
                       width: statusWidth,
                       child: Align(
                         alignment: Alignment.centerRight,
                         child: _SchedHeader('STATUS'),
                       ),
                     ),
+                    if (widget.coverageOnly && !_showingHistory)
+                      const SizedBox(
+                        width: 170,
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: _SchedHeader('ACTIONS'),
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -1492,6 +1502,38 @@ class _ScheduledTasksState extends State<AdminScheduledTasks> {
                           child: _statusPill(visibleRows[i]),
                         ),
                       ),
+                      if (widget.coverageOnly && !_showingHistory)
+                        SizedBox(
+                          width: 170,
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: FilledButton.tonalIcon(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: ModernAdminPalette.indigoSoft,
+                                foregroundColor: ModernAdminPalette.indigoDark,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 13,
+                                  vertical: 10,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(9),
+                                ),
+                              ),
+                              onPressed: () => _assignManually(visibleRows[i]),
+                              icon: const Icon(
+                                Icons.person_add_alt_1_outlined,
+                                size: 16,
+                              ),
+                              label: const Text(
+                                'Assign manually',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -1510,7 +1552,9 @@ class _ScheduledTasksState extends State<AdminScheduledTasks> {
 
   @override
   Widget build(BuildContext context) {
-    final subtitle = widget.last == null
+    final subtitle = widget.coverageOnly && _showingHistory
+        ? 'Passed-date unassigned tasks that were not assigned · Malaysia time'
+        : widget.last == null
         ? 'Upcoming from ${isoDate(widget.first)} · Malaysia time'
         : '${isoDate(widget.first)}${widget.first == widget.last ? "" : " to ${isoDate(widget.last!)}"} · Malaysia time';
 
@@ -1519,85 +1563,203 @@ class _ScheduledTasksState extends State<AdminScheduledTasks> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Hero Header
-          Wrap(
-            spacing: 16,
-            runSpacing: 14,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Row(
+          if (widget.coverageOnly && _showingHistory) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: ModernAdminPalette.surface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: ModernAdminPalette.border),
+              ),
+              child: const Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      color: widget.coverageOnly
-                          ? ModernAdminPalette.amberSoft
-                          : ModernAdminPalette.indigoSoft,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: widget.coverageOnly
-                            ? ModernAdminPalette.amberBorder
-                            : ModernAdminPalette.indigoBorder,
-                      ),
-                    ),
-                    child: Icon(
-                      widget.coverageOnly
-                          ? Icons.person_search_outlined
-                          : Icons.event_note_rounded,
-                      color: widget.coverageOnly
-                          ? ModernAdminPalette.amberDark
-                          : ModernAdminPalette.indigo,
-                      size: 25,
+                  Icon(
+                    Icons.person_search_outlined,
+                    size: 14,
+                    color: ModernAdminPalette.indigo,
+                  ),
+                  SizedBox(width: 6),
+                  Text(
+                    'Tasks needing coverage',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: ModernAdminPalette.indigoDark,
                     ),
                   ),
-                  const SizedBox(width: 14),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        widget.coverageOnly
-                            ? 'Tasks needing coverage'
-                            : 'Scheduled tasks',
-                        style: const TextStyle(
-                          fontSize: 26,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.6,
-                          color: ModernAdminPalette.ink,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        subtitle,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          color: ModernAdminPalette.inkMuted,
-                        ),
-                      ),
-                    ],
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6),
+                    child: Icon(
+                      Icons.chevron_right_rounded,
+                      size: 15,
+                      color: ModernAdminPalette.inkFaint,
+                    ),
+                  ),
+                  Text(
+                    'History',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: ModernAdminPalette.ink,
+                    ),
                   ),
                 ],
               ),
-              FilledButton.tonalIcon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: ModernAdminPalette.indigoSoft,
-                  foregroundColor: ModernAdminPalette.indigoDark,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 18,
-                    vertical: 14,
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
+            ),
+            const SizedBox(height: 14),
+          ],
+          // Hero Header
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Row(
+                  children: [
+                    Container(
+                      width: 48,
+                      height: 48,
+                      decoration: BoxDecoration(
+                        color: widget.coverageOnly && !_showingHistory
+                            ? ModernAdminPalette.amberSoft
+                            : ModernAdminPalette.indigoSoft,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: widget.coverageOnly && !_showingHistory
+                              ? ModernAdminPalette.amberBorder
+                              : ModernAdminPalette.indigoBorder,
+                        ),
+                      ),
+                      child: Icon(
+                        widget.coverageOnly && _showingHistory
+                            ? Icons.history_rounded
+                            : widget.coverageOnly
+                            ? Icons.person_search_outlined
+                            : Icons.event_note_rounded,
+                        color: widget.coverageOnly && !_showingHistory
+                            ? ModernAdminPalette.amberDark
+                            : ModernAdminPalette.indigo,
+                        size: 25,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            widget.coverageOnly && _showingHistory
+                                ? 'Coverage history'
+                                : widget.coverageOnly
+                                ? 'Tasks needing coverage'
+                                : 'Scheduled tasks',
+                            style: const TextStyle(
+                              fontSize: 26,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.6,
+                              color: ModernAdminPalette.ink,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            subtitle,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              color: ModernAdminPalette.inkMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-                onPressed: reload,
-                icon: const Icon(Icons.refresh_rounded, size: 19),
-                label: const Text(
-                  'Refresh',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-                ),
+              ),
+              const SizedBox(width: 12),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  FilledButton.tonalIcon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: ModernAdminPalette.indigoSoft,
+                      foregroundColor: ModernAdminPalette.indigoDark,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 14,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: reload,
+                    icon: const Icon(Icons.refresh_rounded, size: 19),
+                    label: const Text(
+                      'Refresh',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ),
+                  if (widget.coverageOnly && !_showingHistory)
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: ModernAdminPalette.indigo,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 14,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onPressed: () {
+                        _showingHistory = true;
+                        page = 0;
+                        reload();
+                      },
+                      icon: const Icon(Icons.history_rounded, size: 19),
+                      label: const Text(
+                        'History',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                        ),
+                      ),
+                    )
+                  else if (widget.coverageOnly && _showingHistory)
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: ModernAdminPalette.ink,
+                        backgroundColor: ModernAdminPalette.surface,
+                        side: const BorderSide(
+                          color: ModernAdminPalette.border,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 14,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onPressed: () {
+                        _showingHistory = false;
+                        page = 0;
+                        reload();
+                      },
+                      icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                      label: const Text(
+                        'Back to coverage',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ],
           ),
@@ -1627,7 +1789,9 @@ class _ScheduledTasksState extends State<AdminScheduledTasks> {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text(
-                        widget.coverageOnly
+                        widget.coverageOnly && _showingHistory
+                            ? 'Passed unassigned work orders'
+                            : widget.coverageOnly
                             ? 'Upcoming unassigned work orders'
                             : 'Scheduled work orders',
                         style: const TextStyle(
@@ -1764,7 +1928,9 @@ class _ScheduledTasksState extends State<AdminScheduledTasks> {
                               ),
                               const SizedBox(height: 12),
                               Text(
-                                widget.coverageOnly
+                                widget.coverageOnly && _showingHistory
+                                    ? 'No passed unassigned tasks'
+                                    : widget.coverageOnly
                                     ? 'No tasks need coverage'
                                     : 'No scheduled tasks found',
                                 style: const TextStyle(
@@ -1775,7 +1941,9 @@ class _ScheduledTasksState extends State<AdminScheduledTasks> {
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                widget.coverageOnly
+                                widget.coverageOnly && _showingHistory
+                                    ? 'There are no past-date tasks that remained unassigned.'
+                                    : widget.coverageOnly
                                     ? 'All upcoming preventive tasks currently have an assigned worker.'
                                     : 'No scheduled assignments match these filters.',
                                 style: const TextStyle(
@@ -2105,6 +2273,496 @@ class _ScheduleDraftState extends State<_ScheduleDraft> {
           ),
         ],
       ],
+    );
+  }
+}
+
+class _AssignCoverageDialog extends StatefulWidget {
+  const _AssignCoverageDialog({
+    required this.data,
+    required this.order,
+    required this.location,
+  });
+
+  final AdminData data;
+  final AdminRow order;
+  final String location;
+
+  @override
+  State<_AssignCoverageDialog> createState() => _AssignCoverageDialogState();
+}
+
+class _AssignCoverageDialogState extends State<_AssignCoverageDialog> {
+  final _search = TextEditingController();
+  List<AdminRow> _workers = const [];
+  bool _loading = true;
+  bool _saving = false;
+  String? _selectedWorkerId;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final rows = await widget.data.eligibleWorkersForWorkOrder(
+        widget.order['id'] as String,
+      );
+      if (!mounted) return;
+      setState(() {
+        _workers = rows;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = adminError(e);
+      });
+    }
+  }
+
+  Future<void> _assign() async {
+    final workerId = _selectedWorkerId;
+    if (_saving || workerId == null) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.data.assignCoverageWorker(
+        widget.order['id'] as String,
+        workerId,
+      );
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = adminError(e);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final q = _search.text.trim().toLowerCase();
+    final filtered = q.isEmpty
+        ? _workers
+        : [
+            for (final w in _workers)
+              if ((w['full_name'] ?? '').toString().toLowerCase().contains(q) ||
+                  (w['employee_id'] ?? '').toString().toLowerCase().contains(q))
+                w,
+          ];
+
+    return Dialog(
+      backgroundColor: ModernAdminPalette.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 500, maxHeight: 680),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: ModernAdminPalette.indigoSoft,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: ModernAdminPalette.indigoBorder,
+                      ),
+                    ),
+                    child: const Icon(
+                      Icons.person_add_alt_1_rounded,
+                      color: ModernAdminPalette.indigo,
+                      size: 22,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Assign manually',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: ModernAdminPalette.ink,
+                          ),
+                        ),
+                        Text(
+                          'Select an eligible, available worker for this task.',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: ModernAdminPalette.inkMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Close',
+                    onPressed: _saving
+                        ? null
+                        : () => Navigator.pop(context, false),
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      size: 20,
+                      color: ModernAdminPalette.inkMuted,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: ModernAdminPalette.canvas,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: ModernAdminPalette.border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      (widget.order['title'] ?? '').toString(),
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: ModernAdminPalette.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      widget.location,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: ModernAdminPalette.inkSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '${isoDate(adminDay(widget.order['scheduled_for']))} · ${scheduleTime(widget.order)}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: ModernAdminPalette.indigoDark,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              if (_loading)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 32),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (_workers.isEmpty)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 28,
+                  ),
+                  decoration: BoxDecoration(
+                    color: ModernAdminPalette.amberSoft,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: ModernAdminPalette.amberBorder),
+                  ),
+                  child: const Column(
+                    children: [
+                      Icon(
+                        Icons.person_off_outlined,
+                        size: 30,
+                        color: ModernAdminPalette.amberDark,
+                      ),
+                      SizedBox(height: 8),
+                      Text(
+                        'No eligible worker',
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w800,
+                          color: ModernAdminPalette.amberDark,
+                        ),
+                      ),
+                      SizedBox(height: 4),
+                      Text(
+                        'No active worker with the required role, skills, and shift availability is free during this time slot.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: ModernAdminPalette.inkSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else ...[
+                TextField(
+                  controller: _search,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    hintText: 'Search eligible workers by name or ID…',
+                    hintStyle: const TextStyle(
+                      fontSize: 13,
+                      color: ModernAdminPalette.inkFaint,
+                    ),
+                    prefixIcon: const Icon(
+                      Icons.search_rounded,
+                      size: 18,
+                      color: ModernAdminPalette.inkMuted,
+                    ),
+                    filled: true,
+                    fillColor: ModernAdminPalette.subtle,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 11,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(11),
+                      borderSide: const BorderSide(
+                        color: ModernAdminPalette.border,
+                      ),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(11),
+                      borderSide: const BorderSide(
+                        color: ModernAdminPalette.border,
+                      ),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(11),
+                      borderSide: const BorderSide(
+                        color: ModernAdminPalette.indigo,
+                        width: 1.5,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Flexible(
+                  child: filtered.isEmpty
+                      ? const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 24),
+                          child: Center(
+                            child: Text(
+                              'No matching eligible workers.',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: ModernAdminPalette.inkMuted,
+                              ),
+                            ),
+                          ),
+                        )
+                      : ListView.separated(
+                          shrinkWrap: true,
+                          itemCount: filtered.length,
+                          separatorBuilder: (_, _) => const SizedBox(height: 6),
+                          itemBuilder: (_, index) {
+                            final w = filtered[index];
+                            final id = w['worker_id'] as String;
+                            final selected = _selectedWorkerId == id;
+                            final count =
+                                (w['assigned_today'] as num?)?.toInt() ?? 0;
+                            return Material(
+                              color: selected
+                                  ? ModernAdminPalette.indigoSoft
+                                  : ModernAdminPalette.canvas,
+                              borderRadius: BorderRadius.circular(11),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(11),
+                                onTap: _saving
+                                    ? null
+                                    : () => setState(() {
+                                        _selectedWorkerId = id;
+                                        _error = null;
+                                      }),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 10,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(11),
+                                    border: Border.all(
+                                      color: selected
+                                          ? ModernAdminPalette.indigo
+                                          : ModernAdminPalette.border,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        selected
+                                            ? Icons.radio_button_checked_rounded
+                                            : Icons
+                                                  .radio_button_unchecked_rounded,
+                                        size: 18,
+                                        color: selected
+                                            ? ModernAdminPalette.indigo
+                                            : ModernAdminPalette.inkFaint,
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              (w['full_name'] ?? '').toString(),
+                                              style: TextStyle(
+                                                fontSize: 13.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: selected
+                                                    ? ModernAdminPalette
+                                                          .indigoDark
+                                                    : ModernAdminPalette.ink,
+                                              ),
+                                            ),
+                                            Text(
+                                              '${w['employee_id'] ?? ''} · ${w['job_role'] ?? ''}',
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                                color:
+                                                    ModernAdminPalette.inkMuted,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 3,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: ModernAdminPalette.surface,
+                                          borderRadius: BorderRadius.circular(
+                                            20,
+                                          ),
+                                          border: Border.all(
+                                            color: ModernAdminPalette.border,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          '$count ${count == 1 ? 'task' : 'tasks'} today',
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                            color: ModernAdminPalette.inkMuted,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+              if (_error case final msg?) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(11),
+                  decoration: BoxDecoration(
+                    color: ModernAdminPalette.roseSoft,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: ModernAdminPalette.roseBorder),
+                  ),
+                  child: Text(
+                    msg,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: ModernAdminPalette.roseDark,
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 20),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      foregroundColor: ModernAdminPalette.inkMuted,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 12,
+                      ),
+                    ),
+                    onPressed: _saving
+                        ? null
+                        : () => Navigator.pop(context, false),
+                    child: Text(
+                      _workers.isEmpty ? 'Close' : 'Cancel',
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  if (_workers.isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: ModernAdminPalette.indigo,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 12,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      onPressed: _saving || _selectedWorkerId == null
+                          ? null
+                          : _assign,
+                      icon: _saving
+                          ? const SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.check_rounded, size: 17),
+                      label: Text(
+                        _saving ? 'Assigning…' : 'Assign worker',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

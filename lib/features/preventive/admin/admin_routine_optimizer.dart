@@ -216,11 +216,11 @@ class _AdminRoutineOptimizerState extends State<AdminRoutineOptimizer> {
 
   Future<void> pickDate({required bool end}) async {
     final min = end ? first : adminToday();
-    final next = await showDatePicker(
-      context: context,
+    final next = await pickAdminDate(
+      context,
+      end ? last : first,
       firstDate: min,
-      lastDate: end ? first.add(const Duration(days: 30)) : DateTime(2200),
-      initialDate: end ? last : first,
+      lastDate: end ? first.add(const Duration(days: 30)) : DateTime.utc(2200),
     );
     if (next == null || !mounted) return;
     setState(() {
@@ -250,11 +250,10 @@ class _AdminRoutineOptimizerState extends State<AdminRoutineOptimizer> {
                   hour: (patrolRoundTimes.last.hour + 2) % 24,
                 ))
         : patrolRoundTimes[index];
-    final picked = await showTimePicker(
-      context: context,
-      initialTime: initial,
-      initialEntryMode: TimePickerEntryMode.input,
-      helpText: index == null ? 'Add patrol round time' : 'Edit round time',
+    final picked = await pickAdminTime(
+      context,
+      initial,
+      title: index == null ? 'Add patrol round time' : 'Edit round time',
     );
     if (picked == null || !mounted) return;
     if (patrolRoundTimes.contains(picked)) {
