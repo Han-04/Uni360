@@ -93,6 +93,21 @@ class AdminData {
   SupabaseQueryBuilder table(String name) =>
       client.schema('maintenance_api').from(name);
 
+  Future<List<AdminRow>> plannedWorkerAvailability(
+    String workerId,
+    DateTime firstDate,
+    DateTime endDate,
+  ) async => adminRows(
+    await client.rpc(
+      'admin_planned_worker_availability',
+      params: {
+        'target_worker': workerId,
+        'first_date': isoDate(firstDate),
+        'end_date': isoDate(endDate),
+      },
+    ),
+  );
+
   Future<AdminRow> workerAttendance(String workerId, DateTime date) =>
       client.rpc<AdminRow>(
         'admin_worker_attendance',
@@ -153,11 +168,13 @@ class AdminData {
   Future<String> nextAdministratorEmployeeId() =>
       _nextEmployeeId(prefix: 'AD', minDigits: 3, role: 'administrator');
 
-  /// Sets the job role on a freshly created worker's profile.
-  Future<void> setWorkerJobRoleByEmployeeId(
-    String employeeId,
-    String jobRole,
-  ) async {
+  /// Sets the job role, fixed shift, and repeating workdays on a freshly created worker's profile.
+  Future<void> setWorkerProfileScheduleByEmployeeId({
+    required String employeeId,
+    required String jobRole,
+    required String fixedShift,
+    required int fixedWorkdays,
+  }) async {
     final result = await client.rpc<AdminRow>(
       'list_managed_accounts',
       params: {
@@ -174,12 +191,43 @@ class AdminData {
     );
     if (match.isEmpty) {
       throw const FormatException(
-        'Worker created, but the job role could not be saved. Set it in Workforce Management.',
+        'Worker created, but the job role and shift could not be saved. Set them in Workforce Management.',
       );
     }
     await table('worker_profile')
-        .update({'job_role': jobRole})
+        .update({
+          'job_role': jobRole,
+          'fixed_shift': fixedShift,
+          'fixed_workdays': fixedWorkdays,
+        })
         .eq('worker_id', match.first['user_id'] as String);
+  }
+
+  /// Lists all manageable job roles along with the number of workers currently using each role.
+  Future<List<({String name, int workerCount})>> listWorkerJobRoles() async {
+    final rows = adminRows(await client.rpc<dynamic>('list_worker_job_roles'));
+    return [
+      for (final row in rows)
+        (
+          name: (row['name'] ?? '').toString().trim(),
+          workerCount: (row['worker_count'] as num?)?.toInt() ?? 0,
+        ),
+    ];
+  }
+
+  Future<String> addWorkerJobRole(String name) async {
+    final result = await client.rpc<dynamic>(
+      'add_worker_job_role',
+      params: {'role_name': name.trim()},
+    );
+    return result.toString();
+  }
+
+  Future<void> deleteWorkerJobRole(String name) async {
+    await client.rpc<void>(
+      'delete_worker_job_role',
+      params: {'role_name': name.trim()},
+    );
   }
 
   Future<String> _nextEmployeeId({
@@ -231,6 +279,18 @@ class AdminData {
   }
 
   Future<AdminRow> accounts(String action, AdminRow values) async {
+    if ((action == 'activate' || action == 'deactivate') &&
+        values['targetRole'] != 'reporter') {
+      await client.rpc<void>(
+        'set_managed_account_active',
+        params: {
+          'target_user': values['id'],
+          'target_role': values['targetRole'],
+          'next_active': action == 'activate',
+        },
+      );
+      return {'ok': true};
+    }
     if (action == 'list' && values['targetRole'] != 'reporter') {
       final result = await client.rpc<AdminRow>(
         'list_managed_accounts',
@@ -866,6 +926,28 @@ class AdminData {
       }
       rethrow;
     }
+  }
+
+  Future<void> updateTaskCategory(
+    String oldName,
+    String newName,
+    List<String> checklist,
+  ) async {
+    await client.rpc<void>(
+      'update_preventive_task_category',
+      params: {
+        'old_name': oldName.trim(),
+        'new_name': newName.trim(),
+        'checklist': checklist,
+      },
+    );
+  }
+
+  Future<void> deleteTaskCategory(String name) async {
+    await client.rpc<void>(
+      'delete_preventive_task_category',
+      params: {'target_name': name.trim()},
+    );
   }
 
   Future<void> saveTaskTemplate(AdminRow values, {String? id}) {

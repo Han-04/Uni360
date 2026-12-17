@@ -9,11 +9,14 @@ import 'package:uni360/app/uni360_app.dart';
 import 'package:uni360/core/widgets/worker_calendar_dialog.dart';
 import 'package:uni360/features/corrective/corrective_repository.dart';
 import 'package:uni360/features/preventive/admin/admin_approvals.dart';
+import 'package:uni360/features/preventive/admin/admin_availability.dart';
 import 'package:uni360/features/preventive/admin/admin_catalog.dart';
 import 'package:uni360/features/preventive/admin/admin_cleaning_optimizer.dart';
 import 'package:uni360/features/preventive/admin/admin_daily_cleaning_schedule.dart';
 import 'package:uni360/features/preventive/admin/admin_data.dart';
 import 'package:uni360/features/preventive/admin/admin_day_timetable.dart';
+import 'package:uni360/features/preventive/admin/admin_location_picker.dart'
+    show ModernAdminPalette;
 import 'package:uni360/features/preventive/admin/admin_overview_chart.dart';
 import 'package:uni360/features/preventive/admin/admin_schedule_review.dart';
 import 'package:uni360/features/preventive/admin/admin_scheduling.dart';
@@ -586,16 +589,32 @@ class _TestAdministration extends AdminData {
 class _WorkforceProfileFixture extends _TestAdministration {
   _WorkforceProfileFixture({
     this.availability = const [],
+    this.plannedAvailability = const [],
     this.orders = const [],
     this.certifications = const [],
     this.attendance = const {},
   });
 
   final List<AdminRow> availability;
+  final List<AdminRow> plannedAvailability;
+  final plannedMonths = <DateTime>[];
   final List<AdminRow> orders;
   final List<AdminRow> certifications;
   AdminRow attendance;
   String? editedWorker;
+
+  @override
+  Future<List<AdminRow>> plannedWorkerAvailability(
+    String workerId,
+    DateTime firstDate,
+    DateTime endDate,
+  ) async {
+    plannedMonths.add(firstDate);
+    return plannedAvailability.where((row) {
+      final date = adminDay(row['shift_start']!);
+      return !date.isBefore(firstDate) && date.isBefore(endDate);
+    }).toList();
+  }
 
   @override
   Future<AdminRow> workerAttendance(String workerId, DateTime date) async =>
@@ -1940,6 +1959,86 @@ void main() {
     );
   });
 
+  testWidgets('Date availability shows planned shifts only going forward', (
+    tester,
+  ) async {
+    final today = adminToday();
+    final previousMonth = DateTime.utc(today.year, today.month - 1);
+    final pastSaved = previousMonth.add(const Duration(days: 2));
+    final pastWithoutSaved = previousMonth.add(const Duration(days: 3));
+    final leave = DateTime.utc(today.year, today.month + 1, 2);
+    AdminRow shift(DateTime date, {String? id, bool approved = false}) => {
+      if (id != null) 'availability_id': id,
+      'availability': approved ? 'Approved leave' : 'Planned shift',
+      'availability_status': approved ? 'unavailable' : 'available',
+      'leave_status': approved ? 'approved' : 'none',
+      'shift_start': '${isoDate(date)}T08:00:00+08:00',
+      'shift_end': '${isoDate(date)}T12:00:00+08:00',
+    };
+    final data = _WorkforceProfileFixture(
+      availability: [shift(pastSaved, id: 'saved')],
+      plannedAvailability: [shift(today), shift(leave, approved: true)],
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: AdminAvailability(
+              data: data,
+              workerId: 'worker-1',
+              workerName: 'Test Worker',
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Finder dateButton(DateTime date, [String suffix = '']) => find.byTooltip(
+      '${const DefaultMaterialLocalizations().formatFullDate(date)}$suffix',
+    );
+    Color? dateColor(Finder button) =>
+        (tester
+                    .widget<AnimatedContainer>(
+                      find.descendant(
+                        of: button,
+                        matching: find.byType(AnimatedContainer),
+                      ),
+                    )
+                    .decoration!
+                as BoxDecoration)
+            .color;
+
+    final available = dateButton(today, ' · Available');
+    expect(dateColor(available), ModernAdminPalette.emeraldSoft);
+    await tester.ensureVisible(available);
+    await tester.tap(available);
+    await tester.pumpAndSettle();
+    expect(find.text('Planned shift'), findsOneWidget);
+    expect(find.text('Edit availability'), findsNothing);
+
+    final previous = find.byTooltip('Previous month');
+    await tester.ensureVisible(previous);
+    await tester.tap(previous);
+    await tester.pumpAndSettle();
+    expect(data.plannedMonths, isNot(contains(previousMonth)));
+    expect(
+      dateColor(dateButton(pastSaved, ' · Available')),
+      ModernAdminPalette.emeraldSoft,
+    );
+    expect(dateColor(dateButton(pastWithoutSaved)), Colors.transparent);
+
+    final next = find.byTooltip('Next month');
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    expect(
+      dateColor(dateButton(leave, ' · Approved leave')),
+      ModernAdminPalette.amberSoft,
+    );
+  });
+
   testWidgets(
     'Admin can edit a worker’s attendance between availability and performance',
     (tester) async {
@@ -2500,7 +2599,10 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('Facility check-in settings'), findsOneWidget);
-        expect(find.text('Selected facility: Test Arena / Ground Floor / T001'), findsOneWidget);
+        expect(
+          find.text('Selected facility: Test Arena / Ground Floor / T001'),
+          findsOneWidget,
+        );
         expect(find.byType(CampusPinPicker), findsOneWidget);
         await tester.tap(find.text('Close'));
         await tester.pumpAndSettle();
@@ -3518,7 +3620,10 @@ void main() {
     );
     await tester.enterText(timeInputs.at(0), '4');
     await tester.tap(
-      find.descendant(of: find.byType(TimePickerDialog), matching: find.text('PM')),
+      find.descendant(
+        of: find.byType(TimePickerDialog),
+        matching: find.text('PM'),
+      ),
     );
     await tester.enterText(timeInputs.at(1), '37');
     await tester.tap(find.text('OK'));

@@ -830,6 +830,7 @@ class _TaskTemplateEditorDialogState extends State<_TaskTemplateEditorDialog> {
       final cert = _certificationController.text.trim();
       final equip = _equipmentController.text.trim();
       final isPatrolCategory = category.toLowerCase().contains('patrol');
+      final isToiletCleaning = category.toLowerCase() == 'toilet cleaning';
       await widget.data.saveTaskTemplate({
         'title': _titleController.text.trim(),
         'category': category,
@@ -843,7 +844,11 @@ class _TaskTemplateEditorDialogState extends State<_TaskTemplateEditorDialog> {
         'patrol_checkpoints': isPatrolCategory && _enablePatrolRoute
             ? [for (final cp in _checkpoints) cp.toTemplateJson()]
             : const [],
-        if (_spaces.isNotEmpty ||
+        if (isToiletCleaning) ...{
+          'cleaning_space_types': const ['toilet'],
+          'cleaning_certification': cert.isEmpty ? null : cert,
+          'cleaning_equipment': equip.isEmpty ? null : equip,
+        } else if (_spaces.isNotEmpty ||
             widget.template?['cleaning_space_types'] != null) ...{
           'cleaning_space_types': _spaces.toList(),
           'cleaning_certification': cert.isEmpty ? null : cert,
@@ -866,8 +871,10 @@ class _TaskTemplateEditorDialogState extends State<_TaskTemplateEditorDialog> {
     final names = _catalog.keys.toList()..sort();
     final category = _category ?? '';
     final steps = _stepsFor(_category);
+    final isToiletCleaning = category.trim().toLowerCase() == 'toilet cleaning';
     final showCleaningSection =
-        category.toLowerCase().contains('clean') || _spaces.isNotEmpty;
+        !isToiletCleaning &&
+        (category.toLowerCase().contains('clean') || _spaces.isNotEmpty);
     final showPatrolSection = category.toLowerCase().contains('patrol');
 
     return Dialog(
@@ -1056,6 +1063,109 @@ class _TaskTemplateEditorDialogState extends State<_TaskTemplateEditorDialog> {
                               ),
                             ),
                           ),
+                          if ((_category ?? '').trim().isNotEmpty) ...[
+                            const SizedBox(width: 8),
+                            Tooltip(
+                              message: 'Edit category',
+                              child: SizedBox(
+                                height: 50,
+                                width: 46,
+                                child: OutlinedButton(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor:
+                                        ModernAdminPalette.indigoDark,
+                                    backgroundColor:
+                                        ModernAdminPalette.indigoSoft,
+                                    side: const BorderSide(
+                                      color: ModernAdminPalette.indigoBorder,
+                                    ),
+                                    padding: EdgeInsets.zero,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                  ),
+                                  onPressed: _busy
+                                      ? null
+                                      : () async {
+                                          final current = _category!;
+                                          final updated = await _editCategory(
+                                            context,
+                                            widget.data,
+                                            name: current,
+                                            checklist:
+                                                _catalog[current] ?? const [],
+                                          );
+                                          if (updated == null || !mounted) {
+                                            return;
+                                          }
+                                          setState(() {
+                                            if (updated.name != current) {
+                                              _catalog.remove(current);
+                                              _drafts.remove(current);
+                                            }
+                                            _catalog[updated.name] =
+                                                updated.checklist;
+                                            _drafts[updated.name] = [
+                                              for (final item
+                                                  in updated.checklist)
+                                                AdminChecklistStep(item),
+                                            ];
+                                            _category = updated.name;
+                                          });
+                                        },
+                                  child: const Icon(
+                                    Icons.edit_outlined,
+                                    size: 18,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Tooltip(
+                              message: 'Remove category',
+                              child: SizedBox(
+                                height: 50,
+                                width: 46,
+                                child: OutlinedButton(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor:
+                                        ModernAdminPalette.roseDark,
+                                    backgroundColor:
+                                        ModernAdminPalette.roseSoft,
+                                    side: const BorderSide(
+                                      color: ModernAdminPalette.roseBorder,
+                                    ),
+                                    padding: EdgeInsets.zero,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                  ),
+                                  onPressed: _busy
+                                      ? null
+                                      : () async {
+                                          final current = _category!;
+                                          final removed = await _deleteCategory(
+                                            context,
+                                            widget.data,
+                                            name: current,
+                                          );
+                                          if (removed != true || !mounted) {
+                                            return;
+                                          }
+                                          setState(() {
+                                            _catalog.remove(current);
+                                            _drafts.remove(current);
+                                            _category = null;
+                                          });
+                                        },
+                                  child: const Icon(
+                                    Icons.delete_outline_rounded,
+                                    size: 18,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                       const SizedBox(height: 14),
@@ -1548,10 +1658,41 @@ Future<({String name, List<String> checklist})?> _createCategory(
   builder: (_) => _CreateCategoryDialog(data: data),
 );
 
+Future<({String name, List<String> checklist})?> _editCategory(
+  BuildContext context,
+  AdminData data, {
+  required String name,
+  required List<String> checklist,
+}) => showDialog<({String name, List<String> checklist})>(
+  context: context,
+  barrierDismissible: false,
+  builder: (_) => _CreateCategoryDialog(
+    data: data,
+    initialName: name,
+    initialChecklist: checklist,
+  ),
+);
+
+Future<bool?> _deleteCategory(
+  BuildContext context,
+  AdminData data, {
+  required String name,
+}) => showDialog<bool>(
+  context: context,
+  barrierDismissible: false,
+  builder: (_) => _DeleteCategoryDialog(data: data, categoryName: name),
+);
+
 class _CreateCategoryDialog extends StatefulWidget {
-  const _CreateCategoryDialog({required this.data});
+  const _CreateCategoryDialog({
+    required this.data,
+    this.initialName,
+    this.initialChecklist = const [],
+  });
 
   final AdminData data;
+  final String? initialName;
+  final List<String> initialChecklist;
 
   @override
   State<_CreateCategoryDialog> createState() => _CreateCategoryDialogState();
@@ -1559,10 +1700,16 @@ class _CreateCategoryDialog extends StatefulWidget {
 
 class _CreateCategoryDialogState extends State<_CreateCategoryDialog> {
   final _formKey = GlobalKey<FormState>();
-  final _nameController = TextEditingController();
-  final _steps = <AdminChecklistStep>[];
+  late final _nameController = TextEditingController(
+    text: widget.initialName ?? '',
+  );
+  late final _steps = <AdminChecklistStep>[
+    for (final item in widget.initialChecklist) AdminChecklistStep(item),
+  ];
   bool _busy = false;
   String? _error;
+
+  bool get _isEdit => (widget.initialName ?? '').isNotEmpty;
 
   @override
   void dispose() {
@@ -1579,7 +1726,15 @@ class _CreateCategoryDialogState extends State<_CreateCategoryDialog> {
     try {
       final name = _nameController.text.trim();
       final checklist = [for (final step in _steps) step.text.trim()];
-      await widget.data.createTaskCategory(name, checklist);
+      if (_isEdit) {
+        await widget.data.updateTaskCategory(
+          widget.initialName!,
+          name,
+          checklist,
+        );
+      } else {
+        await widget.data.createTaskCategory(name, checklist);
+      }
       if (mounted) Navigator.pop(context, (name: name, checklist: checklist));
     } catch (error) {
       if (mounted) {
@@ -1627,23 +1782,25 @@ class _CreateCategoryDialogState extends State<_CreateCategoryDialog> {
                     ),
                   ),
                   const SizedBox(width: 14),
-                  const Expanded(
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Create category',
-                          style: TextStyle(
+                          _isEdit ? 'Edit category' : 'Create category',
+                          style: const TextStyle(
                             fontSize: 19,
                             fontWeight: FontWeight.w800,
                             letterSpacing: -0.3,
                             color: ModernAdminPalette.ink,
                           ),
                         ),
-                        SizedBox(height: 3),
+                        const SizedBox(height: 3),
                         Text(
-                          'Add a reusable task category and optional default checklist.',
-                          style: TextStyle(
+                          _isEdit
+                              ? 'Update the category name and its default checklist.'
+                              : 'Add a reusable task category and optional default checklist.',
+                          style: const TextStyle(
                             fontSize: 13,
                             color: ModernAdminPalette.inkMuted,
                           ),
@@ -1744,9 +1901,14 @@ class _CreateCategoryDialogState extends State<_CreateCategoryDialog> {
                               color: Colors.white,
                             ),
                           )
-                        : const Icon(Icons.add_rounded, size: 18),
+                        : Icon(
+                            _isEdit ? Icons.check_rounded : Icons.add_rounded,
+                            size: 18,
+                          ),
                     label: Text(
-                      _busy ? 'Creating…' : 'Create category',
+                      _busy
+                          ? (_isEdit ? 'Saving…' : 'Creating…')
+                          : (_isEdit ? 'Save category' : 'Create category'),
                       style: const TextStyle(
                         fontWeight: FontWeight.w700,
                         fontSize: 14,
@@ -1757,6 +1919,168 @@ class _CreateCategoryDialogState extends State<_CreateCategoryDialog> {
               ),
             ],
           ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _DeleteCategoryDialog extends StatefulWidget {
+  const _DeleteCategoryDialog({
+    required this.data,
+    required this.categoryName,
+  });
+
+  final AdminData data;
+  final String categoryName;
+
+  @override
+  State<_DeleteCategoryDialog> createState() => _DeleteCategoryDialogState();
+}
+
+class _DeleteCategoryDialogState extends State<_DeleteCategoryDialog> {
+  bool _busy = false;
+  String? _error;
+
+  Future<void> _confirm() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.data.deleteTaskCategory(widget.categoryName);
+      if (mounted) Navigator.pop(context, true);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = adminError(error);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Dialog(
+    backgroundColor: ModernAdminPalette.surface,
+    surfaceTintColor: Colors.transparent,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 420),
+      child: Padding(
+        padding: const EdgeInsets.all(22),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: ModernAdminPalette.roseSoft,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: ModernAdminPalette.roseBorder),
+                  ),
+                  child: const Icon(
+                    Icons.delete_outline_rounded,
+                    color: ModernAdminPalette.rose,
+                    size: 21,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Text(
+                    'Remove category?',
+                    style: TextStyle(
+                      fontSize: 17.5,
+                      fontWeight: FontWeight.w800,
+                      color: ModernAdminPalette.ink,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Text(
+              'Remove "${widget.categoryName}" from task categories? Categories used by active templates cannot be removed.',
+              style: const TextStyle(
+                fontSize: 13.5,
+                color: ModernAdminPalette.inkSecondary,
+                height: 1.45,
+              ),
+            ),
+            if (_error case final msg?) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(11),
+                decoration: BoxDecoration(
+                  color: ModernAdminPalette.roseSoft,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: ModernAdminPalette.roseBorder),
+                ),
+                child: Text(
+                  msg,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: ModernAdminPalette.roseDark,
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 20),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  style: TextButton.styleFrom(
+                    foregroundColor: ModernAdminPalette.inkMuted,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 11,
+                    ),
+                  ),
+                  onPressed: _busy ? null : () => Navigator.pop(context, false),
+                  child: const Text(
+                    'Cancel',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: ModernAdminPalette.rose,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 11,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  onPressed: _busy ? null : _confirm,
+                  icon: _busy
+                      ? const SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.delete_outline_rounded, size: 17),
+                  label: Text(
+                    _busy ? 'Removing…' : 'Remove',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     ),

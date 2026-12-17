@@ -168,20 +168,7 @@ class _AdminWorkerAttendanceState extends State<AdminWorkerAttendance> {
         ),
         const Divider(height: 1, color: ModernAdminPalette.border),
         AdminLoad(_attendance, (row) {
-          if (row.isEmpty) {
-            return const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 20, vertical: 28),
-              child: Center(
-                child: Text(
-                  'No attendance recorded for this date.',
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    color: ModernAdminPalette.inkMuted,
-                  ),
-                ),
-              ),
-            );
-          }
+          final clockIn = row['clock_in'] as String?;
           final clockOut = row['clock_out'] as String?;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -254,15 +241,21 @@ class _AdminWorkerAttendanceState extends State<AdminWorkerAttendance> {
                             vertical: 5,
                           ),
                           decoration: BoxDecoration(
-                            color: ModernAdminPalette.emeraldSoft,
+                            color: clockIn != null
+                                ? ModernAdminPalette.emeraldSoft
+                                : ModernAdminPalette.subtle,
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: Text(
-                            malaysiaClock(row['clock_in']!),
-                            style: const TextStyle(
+                            clockIn != null
+                                ? malaysiaClock(clockIn)
+                                : 'Not clocked in',
+                            style: TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w700,
-                              color: ModernAdminPalette.emeraldDark,
+                              color: clockIn != null
+                                  ? ModernAdminPalette.emeraldDark
+                                  : ModernAdminPalette.inkMuted,
                             ),
                           ),
                         ),
@@ -280,19 +273,25 @@ class _AdminWorkerAttendanceState extends State<AdminWorkerAttendance> {
                           decoration: BoxDecoration(
                             color: clockOut != null
                                 ? ModernAdminPalette.subtle
-                                : ModernAdminPalette.amberSoft,
+                                : clockIn != null
+                                ? ModernAdminPalette.amberSoft
+                                : ModernAdminPalette.subtle,
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: Text(
                             clockOut != null
                                 ? malaysiaClock(clockOut)
-                                : 'Pending',
+                                : clockIn != null
+                                ? 'Pending'
+                                : '—',
                             style: TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w700,
                               color: clockOut != null
                                   ? ModernAdminPalette.inkSecondary
-                                  : ModernAdminPalette.amberDark,
+                                  : clockIn != null
+                                  ? ModernAdminPalette.amberDark
+                                  : ModernAdminPalette.inkMuted,
                             ),
                           ),
                         ),
@@ -353,17 +352,20 @@ class _EditAttendanceDialog extends StatefulWidget {
 }
 
 class _EditAttendanceDialogState extends State<_EditAttendanceDialog> {
-  late String _clockIn = widget.original['clock_in'] as String;
+  late String? _clockIn = widget.original['clock_in'] as String?;
   late String? _clockOut = widget.original['clock_out'] as String?;
   bool _saving = false;
   String? _error;
 
   Future<void> _pick(bool isClockOut) async {
     final base = isClockOut ? (_clockOut ?? _clockIn) : _clockIn;
-    final picked = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay.fromDateTime(malaysiaDateTime(base)),
-      initialEntryMode: TimePickerEntryMode.input,
+    final initialTime = base != null
+        ? TimeOfDay.fromDateTime(malaysiaDateTime(base))
+        : TimeOfDay(hour: isClockOut ? 17 : 8, minute: 0);
+    final picked = await pickAdminTime(
+      context,
+      initialTime,
+      title: isClockOut ? 'Select clock-out time' : 'Select clock-in time',
     );
     if (picked == null || !mounted) return;
     final local = DateTime.utc(
@@ -386,12 +388,17 @@ class _EditAttendanceDialogState extends State<_EditAttendanceDialog> {
 
   Future<void> _save() async {
     if (_saving) return;
+    final clockIn = _clockIn;
+    if (clockIn == null) {
+      setState(() => _error = 'Choose a clock-in time first.');
+      return;
+    }
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
-      await widget.onSave(_clockIn, _clockOut);
+      await widget.onSave(clockIn, _clockOut);
       if (mounted) Navigator.pop(context, true);
     } catch (failure) {
       if (mounted) {
@@ -456,7 +463,9 @@ class _EditAttendanceDialogState extends State<_EditAttendanceDialog> {
             const SizedBox(height: 20),
             _timeButton(
               label: 'Clock in',
-              value: malaysiaClock(_clockIn),
+              value: _clockIn == null
+                  ? 'Choose time'
+                  : malaysiaClock(_clockIn!),
               onTap: _saving ? null : () => _pick(false),
             ),
             const SizedBox(height: 12),

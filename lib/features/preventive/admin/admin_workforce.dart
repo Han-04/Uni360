@@ -9,11 +9,7 @@ import 'admin_availability.dart';
 import 'admin_data.dart';
 import 'admin_location_picker.dart' show ModernAdminPalette;
 import 'admin_widgets.dart';
-
-const _fixedShiftLabels = {
-  'morning': 'Morning · 8:00 AM–4:00 PM',
-  'afternoon': 'Afternoon · 2:00 PM–10:00 PM',
-};
+import 'admin_worker_schedule_fields.dart';
 
 ({Color fg, Color bg, Color border}) _roleBadgeStyle(String? role) {
   final lower = (role ?? '').trim().toLowerCase();
@@ -82,19 +78,26 @@ class _AdminWorkforceState extends State<AdminWorkforce> {
     if (pageRows.isEmpty) return (rows: pageRows, hasNext: false);
     final (withPhotos, profiles) = await (
       data.withWorkerPhotoUrls(pageRows),
-      data.table('worker_profile').select('worker_id,fixed_shift').inFilter(
+      data
+          .table('worker_profile')
+          .select('worker_id,fixed_shift,fixed_workdays')
+          .inFilter(
         'worker_id',
         [for (final row in pageRows) row['worker_id']],
       ),
     ).wait;
-    final shiftByWorker = {
-      for (final profile in profiles)
-        profile['worker_id']: profile['fixed_shift'],
+    final profileByWorker = {
+      for (final profile in profiles) profile['worker_id']: profile,
     };
     return (
       rows: [
         for (final row in withPhotos)
-          {...row, 'fixed_shift': shiftByWorker[row['worker_id']]},
+          {
+            ...row,
+            'fixed_shift': profileByWorker[row['worker_id']]?['fixed_shift'],
+            'fixed_workdays':
+                profileByWorker[row['worker_id']]?['fixed_workdays'],
+          },
       ],
       hasNext: rows.length > _pageSize,
     );
@@ -510,7 +513,10 @@ class _AdminWorkforceState extends State<AdminWorkforce> {
     final name = (row['full_name'] ?? '').toString();
     final role = row['job_role']?.toString();
     final roleStyle = _roleBadgeStyle(role);
-    final shift = _fixedShiftLabels[row['fixed_shift']];
+    final shift = formatWorkerFixedShift(
+      row['fixed_shift']?.toString(),
+      jobRole: role,
+    );
 
     return InkWell(
       onTap: () => setState(() => worker = row),
@@ -681,6 +687,7 @@ class _WorkerProfileState extends State<_WorkerProfile> {
   AdminData get data => widget.data;
   String get workerId => widget.worker['worker_id'] as String;
   late var details = load();
+  int _availabilityVersion = 0;
   late final photo = data.workerPhotoUrl(
     widget.worker['profile_photo_path'] as String?,
   );
@@ -690,7 +697,7 @@ class _WorkerProfileState extends State<_WorkerProfile> {
       data
           .table('worker_profile')
           .select(
-            'worker_id,job_role,fixed_shift,employment_status,current_workload,daily_work_limit_minutes',
+            'worker_id,job_role,fixed_shift,fixed_workdays,employment_status,current_workload,daily_work_limit_minutes',
           )
           .eq('worker_id', workerId)
           .single(),
@@ -719,6 +726,7 @@ class _WorkerProfileState extends State<_WorkerProfile> {
     final next = load();
     setState(() {
       details = next;
+      _availabilityVersion++;
     });
   }
 
@@ -727,6 +735,7 @@ class _WorkerProfileState extends State<_WorkerProfile> {
       context: context,
       barrierDismissible: false,
       builder: (_) => _EditWorkerProfileDialog(
+        data: data,
         workerName: workerName,
         profile: profile,
         onSave: (values) async {
@@ -766,6 +775,96 @@ class _WorkerProfileState extends State<_WorkerProfile> {
     if (saved == true && mounted) {
       reload();
       adminMessage(context, 'Skill added.');
+    }
+  }
+
+  Future<void> editSkill(AdminRow row) async {
+    final oldName = (row['skill']?['skill_name'] ?? '').toString().trim();
+    final oldId = row['worker_skill_id'] as String?;
+    if (oldId == null) return;
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _AddSkillDialog(
+        workerName: workerName,
+        initialName: oldName,
+        onSave: (name) async {
+          if (name.trim().toLowerCase() == oldName.toLowerCase()) return;
+          await data.client.rpc(
+            'add_worker_skill',
+            params: {'target_worker': workerId, 'name': name},
+          );
+          await data
+              .table('worker_skill')
+              .delete()
+              .eq('worker_skill_id', oldId)
+              .eq('worker_id', workerId);
+        },
+      ),
+    );
+    if (saved == true && mounted) {
+      reload();
+      adminMessage(context, 'Skill updated.');
+    }
+  }
+
+  Future<void> deleteSkill(AdminRow row) async {
+    final skillName = (row['skill']?['skill_name'] ?? 'this skill').toString();
+    final id = row['worker_skill_id'] as String?;
+    if (id == null) return;
+    final deleted = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _DeleteConfirmDialog(
+        title: 'Delete skill?',
+        message: 'Remove "$skillName" from $workerName\'s profile?',
+        onConfirm: () async {
+          await data
+              .table('worker_skill')
+              .delete()
+              .eq('worker_skill_id', id)
+              .eq('worker_id', workerId);
+        },
+      ),
+    );
+    if (deleted == true && mounted) {
+      reload();
+      adminMessage(context, 'Skill removed.');
+    }
+  }
+
+  Future<void> deleteCertificate(AdminRow row) async {
+    final certName = (row['certification_name'] ?? 'this certification')
+        .toString();
+    final id = row['certification_id'] as String?;
+    final docPath = row['document_path'] as String?;
+    if (id == null) return;
+    final deleted = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _DeleteConfirmDialog(
+        title: 'Delete certification?',
+        message:
+            'Remove "$certName" from $workerName\'s profile? This cannot be undone.',
+        onConfirm: () async {
+          await data
+              .table('worker_certification')
+              .delete()
+              .eq('certification_id', id)
+              .eq('worker_id', workerId);
+          if (docPath != null && docPath.isNotEmpty) {
+            try {
+              await documents.remove([docPath]);
+            } catch (_) {
+              // Storage cleanup is best-effort once the DB record is deleted.
+            }
+          }
+        },
+      ),
+    );
+    if (deleted == true && mounted) {
+      reload();
+      adminMessage(context, 'Certification removed.');
     }
   }
 
@@ -1396,8 +1495,18 @@ class _WorkerProfileState extends State<_WorkerProfile> {
                           icon: Icons.schedule_rounded,
                           label: 'Fixed shift',
                           value:
-                              _fixedShiftLabels[profile['fixed_shift']] ??
+                              formatWorkerFixedShift(
+                                profile['fixed_shift']?.toString(),
+                                jobRole: role,
+                              ) ??
                               'Standard / Roster',
+                        ),
+                        _ProfileStatTile(
+                          icon: Icons.calendar_today_outlined,
+                          label: 'Repeating workdays',
+                          value: formatWorkdaysMask(
+                            (profile['fixed_workdays'] as num?)?.toInt(),
+                          ),
                         ),
                         _ProfileStatTile(
                           icon: Icons.work_outline_rounded,
@@ -1492,9 +1601,11 @@ class _WorkerProfileState extends State<_WorkerProfile> {
                           for (final row in skills)
                             if (row['skill']?['skill_name'] case final String s)
                               Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 7,
+                                padding: const EdgeInsets.fromLTRB(
+                                  12,
+                                  5,
+                                  6,
+                                  5,
                                 ),
                                 decoration: BoxDecoration(
                                   color: ModernAdminPalette.indigoSoft,
@@ -1503,13 +1614,49 @@ class _WorkerProfileState extends State<_WorkerProfile> {
                                     color: ModernAdminPalette.indigoBorder,
                                   ),
                                 ),
-                                child: Text(
-                                  s,
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                    color: ModernAdminPalette.indigoDark,
-                                  ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      s,
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                        color: ModernAdminPalette.indigoDark,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Tooltip(
+                                      message: 'Edit skill',
+                                      child: InkWell(
+                                        borderRadius: BorderRadius.circular(12),
+                                        onTap: () => editSkill(row),
+                                        child: const Padding(
+                                          padding: EdgeInsets.all(4),
+                                          child: Icon(
+                                            Icons.edit_outlined,
+                                            size: 14,
+                                            color: ModernAdminPalette.indigo,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    Tooltip(
+                                      message: 'Delete skill',
+                                      child: InkWell(
+                                        borderRadius: BorderRadius.circular(12),
+                                        onTap: () => deleteSkill(row),
+                                        child: const Padding(
+                                          padding: EdgeInsets.all(4),
+                                          child: Icon(
+                                            Icons.delete_outline_rounded,
+                                            size: 14,
+                                            color: ModernAdminPalette.roseDark,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                         ],
@@ -1611,7 +1758,7 @@ class _WorkerProfileState extends State<_WorkerProfile> {
                               child: _WfHeader('CERTIFICATE ID'),
                             ),
                             SizedBox(
-                              width: 150,
+                              width: 216,
                               child: Align(
                                 alignment: Alignment.centerRight,
                                 child: _WfHeader('ACTIONS'),
@@ -1673,37 +1820,75 @@ class _WorkerProfileState extends State<_WorkerProfile> {
                                 ),
                               ),
                               SizedBox(
-                                width: 150,
-                                child: Align(
-                                  alignment: Alignment.centerRight,
-                                  child: FilledButton.tonalIcon(
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor:
-                                          ModernAdminPalette.indigoSoft,
-                                      foregroundColor:
-                                          ModernAdminPalette.indigoDark,
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 14,
-                                        vertical: 10,
+                                width: 216,
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.end,
+                                  children: [
+                                    FilledButton.tonalIcon(
+                                      style: FilledButton.styleFrom(
+                                        backgroundColor:
+                                            ModernAdminPalette.indigoSoft,
+                                        foregroundColor:
+                                            ModernAdminPalette.indigoDark,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 13,
+                                          vertical: 10,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            9,
+                                          ),
+                                        ),
                                       ),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(9),
+                                      onPressed: () =>
+                                          editCertificate(certificates[i]),
+                                      icon: const Icon(
+                                        Icons.edit_outlined,
+                                        size: 16,
+                                      ),
+                                      label: const Text(
+                                        'Edit',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                        ),
                                       ),
                                     ),
-                                    onPressed: () =>
-                                        editCertificate(certificates[i]),
-                                    icon: const Icon(
-                                      Icons.edit_outlined,
-                                      size: 16,
-                                    ),
-                                    label: const Text(
-                                      'Edit',
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w700,
+                                    const SizedBox(width: 8),
+                                    OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor:
+                                            ModernAdminPalette.roseDark,
+                                        backgroundColor:
+                                            ModernAdminPalette.roseSoft,
+                                        side: const BorderSide(
+                                          color: ModernAdminPalette.roseBorder,
+                                        ),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                          vertical: 10,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            9,
+                                          ),
+                                        ),
+                                      ),
+                                      onPressed: () =>
+                                          deleteCertificate(certificates[i]),
+                                      icon: const Icon(
+                                        Icons.delete_outline_rounded,
+                                        size: 16,
+                                      ),
+                                      label: const Text(
+                                        'Delete',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                        ),
                                       ),
                                     ),
-                                  ),
+                                  ],
                                 ),
                               ),
                             ],
@@ -1724,6 +1909,7 @@ class _WorkerProfileState extends State<_WorkerProfile> {
         }, retry: reload),
         const SizedBox(height: 22),
         AdminAvailability(
+          key: ValueKey('$workerId-$_availabilityVersion'),
           data: data,
           workerId: workerId,
           workerName: widget.worker['full_name'] as String,
@@ -1865,9 +2051,14 @@ Widget _wfDialogErrorBanner(String message) => Container(
 );
 
 class _AddSkillDialog extends StatefulWidget {
-  const _AddSkillDialog({required this.workerName, required this.onSave});
+  const _AddSkillDialog({
+    required this.workerName,
+    required this.onSave,
+    this.initialName,
+  });
 
   final String workerName;
+  final String? initialName;
   final Future<void> Function(String name) onSave;
 
   @override
@@ -1876,9 +2067,11 @@ class _AddSkillDialog extends StatefulWidget {
 
 class _AddSkillDialogState extends State<_AddSkillDialog> {
   final _form = GlobalKey<FormState>();
-  final _name = TextEditingController();
+  late final _name = TextEditingController(text: widget.initialName ?? '');
   bool _saving = false;
   String? _error;
+
+  bool get _isEditing => (widget.initialName ?? '').isNotEmpty;
 
   @override
   void dispose() {
@@ -1900,14 +2093,14 @@ class _AddSkillDialogState extends State<_AddSkillDialog> {
         setState(() {
           _error = error.message.isNotEmpty
               ? error.message
-              : 'Could not add skill. Try again.';
+              : 'Could not save skill. Try again.';
         });
       }
     } on FormatException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } catch (_) {
       if (mounted) {
-        setState(() => _error = 'Could not add skill. Try again.');
+        setState(() => _error = 'Could not save skill. Try again.');
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -1955,9 +2148,9 @@ class _AddSkillDialogState extends State<_AddSkillDialog> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'Add skill',
-                          style: TextStyle(
+                        Text(
+                          _isEditing ? 'Edit skill' : 'Add skill',
+                          style: const TextStyle(
                             fontSize: 19,
                             fontWeight: FontWeight.w800,
                             letterSpacing: -0.3,
@@ -1966,7 +2159,9 @@ class _AddSkillDialogState extends State<_AddSkillDialog> {
                         ),
                         const SizedBox(height: 3),
                         Text(
-                          'Add a verified skill to ${widget.workerName}.',
+                          _isEditing
+                              ? 'Update this skill for ${widget.workerName}.'
+                              : 'Add a verified skill to ${widget.workerName}.',
                           style: const TextStyle(
                             fontSize: 13,
                             color: ModernAdminPalette.inkMuted,
@@ -2069,13 +2264,175 @@ class _AddSkillDialogState extends State<_AddSkillDialog> {
                               color: Colors.white,
                             ),
                           )
-                        : const Icon(Icons.add_rounded, size: 18),
-                    label: Text(_saving ? 'Adding…' : 'Add skill'),
+                        : Icon(
+                            _isEditing
+                                ? Icons.check_rounded
+                                : Icons.add_rounded,
+                            size: 18,
+                          ),
+                    label: Text(
+                      _saving
+                          ? (_isEditing ? 'Saving…' : 'Adding…')
+                          : (_isEditing ? 'Save skill' : 'Add skill'),
+                    ),
                   ),
                 ],
               ),
             ],
           ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _DeleteConfirmDialog extends StatefulWidget {
+  const _DeleteConfirmDialog({
+    required this.title,
+    required this.message,
+    required this.onConfirm,
+  });
+
+  final String title;
+  final String message;
+  final Future<void> Function() onConfirm;
+
+  @override
+  State<_DeleteConfirmDialog> createState() => _DeleteConfirmDialogState();
+}
+
+class _DeleteConfirmDialogState extends State<_DeleteConfirmDialog> {
+  bool _busy = false;
+  String? _error;
+
+  Future<void> _confirm() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.onConfirm();
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = adminError(e);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Dialog(
+    backgroundColor: ModernAdminPalette.surface,
+    surfaceTintColor: Colors.transparent,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 420),
+      child: Padding(
+        padding: const EdgeInsets.all(22),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: ModernAdminPalette.roseSoft,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: ModernAdminPalette.roseBorder),
+                  ),
+                  child: const Icon(
+                    Icons.delete_outline_rounded,
+                    color: ModernAdminPalette.rose,
+                    size: 21,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    widget.title,
+                    style: const TextStyle(
+                      fontSize: 17.5,
+                      fontWeight: FontWeight.w800,
+                      color: ModernAdminPalette.ink,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Text(
+              widget.message,
+              style: const TextStyle(
+                fontSize: 13.5,
+                color: ModernAdminPalette.inkSecondary,
+                height: 1.45,
+              ),
+            ),
+            if (_error case final msg?) ...[
+              const SizedBox(height: 12),
+              _wfDialogErrorBanner(msg),
+            ],
+            const SizedBox(height: 20),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: ModernAdminPalette.inkSecondary,
+                    side: const BorderSide(color: ModernAdminPalette.border),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 11,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  onPressed: _busy ? null : () => Navigator.pop(context, false),
+                  child: const Text(
+                    'Cancel',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: ModernAdminPalette.rose,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 11,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  onPressed: _busy ? null : _confirm,
+                  icon: _busy
+                      ? const SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.delete_outline_rounded, size: 17),
+                  label: Text(
+                    _busy ? 'Deleting…' : 'Delete',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     ),
@@ -2603,11 +2960,13 @@ class _CertificationDialogState extends State<_CertificationDialog> {
 
 class _EditWorkerProfileDialog extends StatefulWidget {
   const _EditWorkerProfileDialog({
+    required this.data,
     required this.workerName,
     required this.profile,
     required this.onSave,
   });
 
+  final AdminData data;
   final String workerName;
   final AdminRow profile;
   final Future<void> Function(AdminRow values) onSave;
@@ -2619,13 +2978,18 @@ class _EditWorkerProfileDialog extends StatefulWidget {
 
 class _EditWorkerProfileDialogState extends State<_EditWorkerProfileDialog> {
   final _form = GlobalKey<FormState>();
-  late final _jobRole = TextEditingController(
-    text: (widget.profile['job_role'] ?? '').toString(),
-  );
-  late String _fixedShift = (widget.profile['fixed_shift'] ?? '').toString();
-  late final _employmentStatus = TextEditingController(
-    text: (widget.profile['employment_status'] ?? 'unconfigured').toString(),
-  );
+  late String? _jobRole = () {
+    final v = (widget.profile['job_role'] ?? '').toString().trim();
+    return v.isEmpty ? null : v;
+  }();
+  late String _fixedShift = () {
+    final v = (widget.profile['fixed_shift'] ?? '').toString().trim();
+    if (v == 'morning' || v == 'afternoon') return v;
+    if (v == 'overnight' && isSecurityGuardRole(_jobRole)) return v;
+    return 'morning';
+  }();
+  late int _fixedWorkdays =
+      (widget.profile['fixed_workdays'] as num?)?.toInt() ?? 31;
   late final _workload = TextEditingController(
     text: (widget.profile['current_workload'] ?? 0).toString(),
   );
@@ -2636,12 +3000,8 @@ class _EditWorkerProfileDialogState extends State<_EditWorkerProfileDialog> {
   bool _saving = false;
   String? _error;
 
-  bool get _isCleaner => _jobRole.text.trim().toLowerCase() == 'cleaner';
-
   @override
   void dispose() {
-    _jobRole.dispose();
-    _employmentStatus.dispose();
     _workload.dispose();
     _dailyLimit.dispose();
     super.dispose();
@@ -2690,20 +3050,28 @@ class _EditWorkerProfileDialogState extends State<_EditWorkerProfileDialog> {
 
   Future<void> _submit() async {
     if (_saving || !_form.currentState!.validate()) return;
+    final roleText = (_jobRole ?? '').trim();
+    if (roleText.length < 2) {
+      setState(() => _error = 'Select a job role for this worker.');
+      return;
+    }
+    if (_fixedWorkdays == 0) {
+      setState(() => _error = 'Choose at least one repeating workday.');
+      return;
+    }
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
-      final roleText = _jobRole.text.trim();
-      final shiftText = _fixedShift.trim();
+      final effectiveShift =
+          !isSecurityGuardRole(roleText) && _fixedShift == 'overnight'
+          ? 'morning'
+          : _fixedShift;
       await widget.onSave({
-        'job_role': roleText.isEmpty ? null : roleText,
-        'fixed_shift':
-            roleText.toLowerCase() == 'cleaner' && shiftText.isNotEmpty
-            ? shiftText
-            : null,
-        'employment_status': _employmentStatus.text.trim(),
+        'job_role': roleText,
+        'fixed_shift': effectiveShift,
+        'fixed_workdays': _fixedWorkdays,
         'current_workload': int.parse(_workload.text.trim()),
         'daily_work_limit_minutes': int.parse(_dailyLimit.text.trim()),
       });
@@ -2726,7 +3094,7 @@ class _EditWorkerProfileDialogState extends State<_EditWorkerProfileDialog> {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 500),
+        constraints: const BoxConstraints(maxWidth: 540, maxHeight: 760),
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: Form(
@@ -2770,7 +3138,7 @@ class _EditWorkerProfileDialogState extends State<_EditWorkerProfileDialog> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            'Update role, employment status, and workload for ${widget.workerName}.',
+                            'Update role, fixed shift, workdays, and workload for ${widget.workerName}.',
                             style: const TextStyle(
                               fontSize: 13,
                               color: ModernAdminPalette.inkMuted,
@@ -2795,59 +3163,26 @@ class _EditWorkerProfileDialogState extends State<_EditWorkerProfileDialog> {
                 const SizedBox(height: 18),
                 const Divider(height: 1, color: ModernAdminPalette.border),
                 const SizedBox(height: 18),
-                TextFormField(
-                  controller: _jobRole,
+                AdminWorkerScheduleFields(
+                  data: widget.data,
+                  selectedRole: _jobRole,
+                  selectedShift: _fixedShift,
+                  selectedWorkdays: _fixedWorkdays,
                   enabled: !_saving,
-                  maxLength: 120,
-                  textCapitalization: TextCapitalization.words,
-                  onChanged: (_) => setState(() {}),
-                  decoration: _inputDecoration(
-                    label: 'Job role',
-                    hint: 'e.g. Cleaner, Technician, Security Guard',
-                    icon: Icons.work_outline_rounded,
-                  ),
+                  onRoleChanged: (role) => setState(() {
+                    _jobRole = role;
+                    _error = null;
+                  }),
+                  onShiftChanged: (shift) => setState(() {
+                    _fixedShift = shift;
+                    _error = null;
+                  }),
+                  onWorkdaysChanged: (days) => setState(() {
+                    _fixedWorkdays = days;
+                    _error = null;
+                  }),
                 ),
-                if (_isCleaner) ...[
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    initialValue: _fixedShiftLabels.containsKey(_fixedShift)
-                        ? _fixedShift
-                        : '',
-                    decoration: _inputDecoration(
-                      label: 'Fixed shift',
-                      icon: Icons.schedule_rounded,
-                    ),
-                    items: [
-                      const DropdownMenuItem(
-                        value: '',
-                        child: Text('No fixed shift'),
-                      ),
-                      for (final entry in _fixedShiftLabels.entries)
-                        DropdownMenuItem(
-                          value: entry.key,
-                          child: Text(entry.value),
-                        ),
-                    ],
-                    onChanged: _saving
-                        ? null
-                        : (value) => setState(() => _fixedShift = value ?? ''),
-                  ),
-                ],
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _employmentStatus,
-                  enabled: !_saving,
-                  maxLength: 60,
-                  decoration: _inputDecoration(
-                    label: 'Employment status',
-                    hint: 'e.g. active, unconfigured',
-                    icon: Icons.badge_outlined,
-                  ),
-                  validator: (value) => (value ?? '').trim().isEmpty
-                      ? 'Employment status is required.'
-                      : null,
-                ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [

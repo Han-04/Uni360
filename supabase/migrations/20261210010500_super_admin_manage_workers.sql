@@ -106,7 +106,7 @@ begin
   update public.worker_profile set job_role='Security Guard',employment_status='active'
   where worker_id=guard_id;
 
-  insert into public.patrol_guard_roster(worker_id,start_hour,workdays)
+  insert into uni360_private.fixed_patrol_roster(worker_id,shift_hour,weekdays)
   values (guard_id,start_hour,workdays);
 end;
 $$;

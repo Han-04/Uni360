@@ -339,31 +339,30 @@ class _AdminEventScheduleState extends State<AdminEventSchedule> {
   }
 
   Future<void> _publish(AdminRow result) async {
-    final total = AdminDraftDaysView.assignedCount(result);
-    var count = 0;
-    final confirmed = await adminForm(
-      context,
-      'Publish event schedule?',
-      {},
-      (_, _) => [
-        Text(
-          'Create $total work orders for "${eventName.trim()}" across ${sortedDates.length} day(s). Published tasks will appear in workers’ My tasks and the Event Schedule table.',
-        ),
-      ],
-      (_) async {
-        final response = await widget.data.publishEventScheduleDraft(
-          eventName: eventName.trim(),
-          eventDates: sortedDates,
-          templateIds: selectedTemplateTimes.keys.toList(),
-          allowOverlap: allowOverlapUsed,
-          draft: result,
-        );
-        count = response['count'] as int;
-      },
-      action: 'Publish',
+    final assigned = AdminDraftDaysView.assignedCount(result);
+    final unassigned = AdminDraftDaysView.unassignedCount(result);
+    final publishedCount = await showDialog<int>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _PublishEventDialog(
+        eventName: eventName.trim(),
+        assignedCount: assigned,
+        unassignedCount: unassigned,
+        dayCount: sortedDates.length,
+        onPublish: () async {
+          final response = await widget.data.publishEventScheduleDraft(
+            eventName: eventName.trim(),
+            eventDates: sortedDates,
+            templateIds: selectedTemplateTimes.keys.toList(),
+            allowOverlap: allowOverlapUsed,
+            draft: result,
+          );
+          return response['count'] as int;
+        },
+      ),
     );
-    if (confirmed && mounted) {
-      adminMessage(context, '$count event assignments published.');
+    if (publishedCount != null && mounted) {
+      adminMessage(context, '$publishedCount event work orders published.');
       (widget.onPublished ?? widget.back)();
     }
   }
@@ -1041,7 +1040,10 @@ class _AdminEventScheduleState extends State<AdminEventSchedule> {
                       borderRadius: BorderRadius.circular(10),
                     ),
                   ),
-                  onPressed: AdminDraftDaysView.assignedCount(result) > 0
+                  onPressed:
+                      AdminDraftDaysView.assignedCount(result) +
+                              AdminDraftDaysView.unassignedCount(result) >
+                          0
                       ? () => _publish(result)
                       : null,
                   icon: const Icon(Icons.publish_rounded, size: 18),
@@ -1451,6 +1453,229 @@ class _EventTemplateChip extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    ),
+  );
+}
+
+class _PublishEventDialog extends StatefulWidget {
+  const _PublishEventDialog({
+    required this.eventName,
+    required this.assignedCount,
+    required this.unassignedCount,
+    required this.dayCount,
+    required this.onPublish,
+  });
+
+  final String eventName;
+  final int assignedCount;
+  final int unassignedCount;
+  final int dayCount;
+  final Future<int> Function() onPublish;
+
+  @override
+  State<_PublishEventDialog> createState() => _PublishEventDialogState();
+}
+
+class _PublishEventDialogState extends State<_PublishEventDialog> {
+  bool _busy = false;
+  String? _error;
+
+  Future<void> _confirm() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final count = await widget.onPublish();
+      if (mounted) Navigator.pop(context, count);
+    } catch (failure) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = adminError(failure);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Dialog(
+    backgroundColor: ModernAdminPalette.surface,
+    surfaceTintColor: Colors.transparent,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+    insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 460),
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: ModernAdminPalette.emeraldSoft,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: ModernAdminPalette.emeraldBorder),
+                  ),
+                  child: const Icon(
+                    Icons.publish_rounded,
+                    color: ModernAdminPalette.emerald,
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 14),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Publish event schedule?',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: ModernAdminPalette.ink,
+                        ),
+                      ),
+                      Text(
+                        'Dispatch assigned tasks to workers immediately.',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: ModernAdminPalette.inkMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: ModernAdminPalette.canvas,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: ModernAdminPalette.border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    widget.eventName,
+                    style: const TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                      color: ModernAdminPalette.ink,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    widget.unassignedCount > 0
+                        ? '${widget.assignedCount} assigned · ${widget.unassignedCount} to Needs coverage · ${widget.dayCount} ${widget.dayCount == 1 ? 'day' : 'days'}'
+                        : '${widget.assignedCount} work ${widget.assignedCount == 1 ? 'order' : 'orders'} · ${widget.dayCount} ${widget.dayCount == 1 ? 'day' : 'days'}',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: ModernAdminPalette.indigoDark,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              widget.unassignedCount > 0
+                  ? 'Publish ${widget.assignedCount} assigned work order(s) to workers’ My tasks and send ${widget.unassignedCount} unassigned task(s) to Needs coverage for manual assignment.'
+                  : 'Create ${widget.assignedCount} work orders for "${widget.eventName}" across ${widget.dayCount} day(s). Published tasks will appear in workers’ My tasks and the Event Schedule table.',
+              style: const TextStyle(
+                fontSize: 13.5,
+                color: ModernAdminPalette.inkSecondary,
+                height: 1.45,
+              ),
+            ),
+            if (_error case final msg?) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: ModernAdminPalette.roseSoft,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: ModernAdminPalette.roseBorder),
+                ),
+                child: Text(
+                  msg,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: ModernAdminPalette.roseDark,
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 22),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  style: TextButton.styleFrom(
+                    foregroundColor: ModernAdminPalette.inkMuted,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 13,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  onPressed: _busy ? null : () => Navigator.pop(context),
+                  child: const Text(
+                    'Cancel',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: ModernAdminPalette.emerald,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 14,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                  ),
+                  onPressed: _busy ? null : _confirm,
+                  icon: _busy
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.publish_rounded, size: 18),
+                  label: Text(
+                    _busy ? 'Publishing…' : 'Publish',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     ),
   );

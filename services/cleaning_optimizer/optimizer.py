@@ -174,7 +174,15 @@ def optimize(snapshot, time_limit=18):
                 reason = "Equipment capacity has not been set"
             else:
                 reason = "No available slot within the task window and shift capacity"
-            unassigned.append({"title": job["title"], "path": job["path"], "reason": reason})
+            unassigned.append({
+                "title": job["title"],
+                "path": job["path"],
+                "reason": reason,
+                "template_id": job.get("template_id"),
+                "facility_id": job.get("facility_id"),
+                "starts": job["earliest"],
+                "ends": job["earliest"] + job["duration"],
+            })
         else:
             worker, starts = match
             assignments.append({

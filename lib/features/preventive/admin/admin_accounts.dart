@@ -9,8 +9,8 @@ import '../../../shared/account/presentation/profile_avatar.dart';
 import '../../../shared/account/supabase_account_repository.dart';
 import 'admin_data.dart';
 import 'admin_location_picker.dart' show ModernAdminPalette;
-import 'admin_patrol_roster_fields.dart';
 import 'admin_widgets.dart';
+import 'admin_worker_schedule_fields.dart';
 import 'modern_admin_theme.dart';
 
 class AdminAccounts extends StatefulWidget {
@@ -406,9 +406,10 @@ class _AdminAccountsState extends State<AdminAccounts> {
     final saved = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => _DeactivateAccountDialog(
+      builder: (_) => _AccountStatusDialog(
         row: row,
         superAdmin: _managingAdmins,
+        activate: false,
         onConfirm: () => data.accounts('deactivate', {
           'id': row['user_id'],
           'targetRole': _targetRole,
@@ -419,6 +420,27 @@ class _AdminAccountsState extends State<AdminAccounts> {
       page = 0;
       reload();
       adminMessage(context, 'Account deactivated.');
+    }
+  }
+
+  Future<void> _reactivateRecord(AdminRow row) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _AccountStatusDialog(
+        row: row,
+        superAdmin: _managingAdmins,
+        activate: true,
+        onConfirm: () => data.accounts('activate', {
+          'id': row['user_id'],
+          'targetRole': _targetRole,
+        }),
+      ),
+    );
+    if (saved == true && mounted) {
+      page = 0;
+      reload();
+      adminMessage(context, 'Account reactivated.');
     }
   }
 
@@ -1314,6 +1336,36 @@ class _AdminAccountsState extends State<AdminAccounts> {
                         ),
                       ),
                     ),
+                  ] else ...[
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: ModernAdminPalette.emeraldDark,
+                        backgroundColor: ModernAdminPalette.emeraldSoft,
+                        side: const BorderSide(
+                          color: ModernAdminPalette.emeraldBorder,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 11,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      onPressed: () => _reactivateRecord(row),
+                      icon: const Icon(
+                        Icons.person_add_alt_1_outlined,
+                        size: 17,
+                      ),
+                      label: const Text(
+                        'Reactivate',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
                   ],
                 ],
               ),
@@ -1357,13 +1409,11 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
   );
   final _email = TextEditingController();
   final _password = TextEditingController();
-  final _jobRole = TextEditingController();
-  List<String> _jobRoleSuggestions = const [];
 
   bool _obscurePassword = true;
-  String _workerType = 'general';
-  String _guardShift = '8';
-  int _guardDays = 0;
+  String? _selectedJobRole;
+  String _selectedShift = 'morning';
+  int _selectedWorkdays = 31;
 
   Uint8List? _avatarBytes;
   bool _removeAvatar = false;
@@ -1387,26 +1437,6 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
     super.initState();
     if (_autoEmployeeId) {
       _loadNextEmployeeId();
-    }
-    if (_creatingWorker) {
-      _loadJobRoleSuggestions();
-    }
-  }
-
-  Future<void> _loadJobRoleSuggestions() async {
-    try {
-      final roles = await widget.data.workerJobRoles();
-      if (!mounted) return;
-      setState(() {
-        _jobRoleSuggestions = [
-          for (final role in roles)
-            if (role.trim().isNotEmpty &&
-                !role.toLowerCase().contains('security'))
-              role.trim(),
-        ];
-      });
-    } catch (_) {
-      // Suggestions are optional; the admin can still type a role.
     }
   }
 
@@ -1440,7 +1470,6 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
     _phone.dispose();
     _email.dispose();
     _password.dispose();
-    _jobRole.dispose();
     super.dispose();
   }
 
@@ -1526,14 +1555,13 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
   Future<void> _submit() async {
     if (_saving) return;
     if (!_formKey.currentState!.validate()) return;
-    final creatingGuard = _creatingWorker && _workerType == 'guard';
-    final creatingGeneral = _creatingWorker && _workerType == 'general';
-    final jobRole = _jobRole.text.trim();
-    if (creatingGeneral && jobRole.length < 2) {
-      setState(() => _error = 'Enter the worker\'s job role.');
+    final jobRole = (_selectedJobRole ?? '').trim();
+    final creatingGuard = _creatingWorker && isSecurityGuardRole(jobRole);
+    if (_creatingWorker && jobRole.length < 2) {
+      setState(() => _error = 'Select a job role for this worker.');
       return;
     }
-    if (creatingGuard && _guardDays == 0) {
+    if (_creatingWorker && _selectedWorkdays == 0) {
       setState(() => _error = 'Choose at least one repeating workday.');
       return;
     }
@@ -1552,17 +1580,19 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
         if (_isCreate) 'password': _password.text,
         if (creatingGuard)
           'guardRoster': {
-            'startHour': int.parse(_guardShift),
-            'workdays': _guardDays,
+            'startHour': securityStartHourForShift(_selectedShift),
+            'workdays': _selectedWorkdays,
           },
         if (!_isCreate) 'id': widget.existing!['user_id'],
         if (_avatarBytes case final Uint8List photo) 'avatar': photo,
         if (_removeAvatar) 'removeAvatar': true,
       });
-      if (creatingGeneral) {
-        await widget.data.setWorkerJobRoleByEmployeeId(
-          _employeeId.text.trim(),
-          jobRole,
+      if (_creatingWorker && !creatingGuard) {
+        await widget.data.setWorkerProfileScheduleByEmployeeId(
+          employeeId: _employeeId.text.trim(),
+          jobRole: jobRole,
+          fixedShift: _selectedShift,
+          fixedWorkdays: _selectedWorkdays,
         );
       }
       if (mounted) Navigator.pop(context, result['notice'] ?? true);
@@ -1581,10 +1611,6 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
     final hasExistingPhoto = widget.existing?['profile_photo_path'] != null;
     final hasAnyPhoto =
         _avatarBytes != null || (hasExistingPhoto && !_removeAvatar);
-    final selectedDayCount = [
-      for (var i = 0; i < patrolWeekdays.length; i++)
-        if ((_guardDays & (1 << i)) != 0) i,
-    ].length;
 
     return Dialog(
       backgroundColor: ModernAdminPalette.surface,
@@ -1960,254 +1986,25 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
                       ],
                       if (_creatingWorker) ...[
                         const SizedBox(height: 14),
-                        const Text(
-                          'WORKER TYPE',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.7,
-                            color: ModernAdminPalette.inkMuted,
-                          ),
+                        AdminWorkerScheduleFields(
+                          data: widget.data,
+                          selectedRole: _selectedJobRole,
+                          selectedShift: _selectedShift,
+                          selectedWorkdays: _selectedWorkdays,
+                          enabled: !_saving,
+                          onRoleChanged: (role) => setState(() {
+                            _selectedJobRole = role;
+                            _error = null;
+                          }),
+                          onShiftChanged: (shift) => setState(() {
+                            _selectedShift = shift;
+                            _error = null;
+                          }),
+                          onWorkdaysChanged: (days) => setState(() {
+                            _selectedWorkdays = days;
+                            _error = null;
+                          }),
                         ),
-                        const SizedBox(height: 8),
-                        Container(
-                          padding: const EdgeInsets.all(4),
-                          decoration: BoxDecoration(
-                            color: ModernAdminPalette.subtle,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: ModernAdminPalette.border,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              for (final (key, label, icon) in const [
-                                (
-                                  'general',
-                                  'General worker',
-                                  Icons.engineering_outlined,
-                                ),
-                                (
-                                  'guard',
-                                  'Security Guard',
-                                  Icons.shield_outlined,
-                                ),
-                              ])
-                                Expanded(
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(9),
-                                    onTap: _saving
-                                        ? null
-                                        : () => setState(() {
-                                            _workerType = key;
-                                            _error = null;
-                                          }),
-                                    child: AnimatedContainer(
-                                      duration: const Duration(
-                                        milliseconds: 140,
-                                      ),
-                                      padding: const EdgeInsets.symmetric(
-                                        vertical: 10,
-                                        horizontal: 10,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: _workerType == key
-                                            ? ModernAdminPalette.surface
-                                            : Colors.transparent,
-                                        borderRadius: BorderRadius.circular(9),
-                                        border: Border.all(
-                                          color: _workerType == key
-                                              ? ModernAdminPalette.indigoBorder
-                                              : Colors.transparent,
-                                        ),
-                                      ),
-                                      child: Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                        children: [
-                                          Icon(
-                                            icon,
-                                            size: 17,
-                                            color: _workerType == key
-                                                ? ModernAdminPalette.indigo
-                                                : ModernAdminPalette.inkMuted,
-                                          ),
-                                          const SizedBox(width: 7),
-                                          Text(
-                                            label,
-                                            style: TextStyle(
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w700,
-                                              color: _workerType == key
-                                                  ? ModernAdminPalette
-                                                        .indigoDark
-                                                  : ModernAdminPalette.inkMuted,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                        if (_workerType == 'general') ...[
-                          const SizedBox(height: 14),
-                          TextFormField(
-                            controller: _jobRole,
-                            enabled: !_saving,
-                            maxLength: 120,
-                            textCapitalization: TextCapitalization.words,
-                            onChanged: (_) {
-                              if (_error != null) {
-                                setState(() => _error = null);
-                              } else {
-                                setState(() {});
-                              }
-                            },
-                            decoration: _inputDecoration(
-                              label: 'Job role',
-                              hint: 'e.g. Cleaner, Technician, Electrician',
-                              icon: Icons.work_outline_rounded,
-                            ),
-                            validator: (value) =>
-                                _workerType == 'general' &&
-                                    (value ?? '').trim().length < 2
-                                ? 'Enter the worker\'s job role.'
-                                : null,
-                          ),
-                          if (_jobRoleSuggestions.isNotEmpty) ...[
-                            const SizedBox(height: 2),
-                            Wrap(
-                              spacing: 6,
-                              runSpacing: 6,
-                              children: [
-                                for (final role in _jobRoleSuggestions)
-                                  _JobRoleChip(
-                                    label: role,
-                                    selected:
-                                        _jobRole.text.trim().toLowerCase() ==
-                                        role.toLowerCase(),
-                                    onTap: _saving
-                                        ? null
-                                        : () => setState(() {
-                                            _jobRole.text = role;
-                                            _error = null;
-                                          }),
-                                  ),
-                              ],
-                            ),
-                          ],
-                        ],
-                        if (_workerType == 'guard') ...[
-                          const SizedBox(height: 14),
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: ModernAdminPalette.canvas,
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
-                                color: ModernAdminPalette.border,
-                              ),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text(
-                                  'SECURITY PATROL SHIFT',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: 0.7,
-                                    color: ModernAdminPalette.inkMuted,
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                DropdownButtonFormField<String>(
-                                  initialValue: _guardShift,
-                                  decoration: _inputDecoration(
-                                    label: 'Shift window',
-                                    icon: Icons.schedule_rounded,
-                                  ),
-                                  items: [
-                                    for (final entry
-                                        in patrolShiftLabels.entries)
-                                      DropdownMenuItem(
-                                        value: entry.key,
-                                        child: Text(entry.value),
-                                      ),
-                                  ],
-                                  onChanged: _saving
-                                      ? null
-                                      : (v) {
-                                          if (v != null) {
-                                            setState(() => _guardShift = v);
-                                          }
-                                        },
-                                ),
-                                const SizedBox(height: 14),
-                                Row(
-                                  children: [
-                                    const Text(
-                                      'REPEATING WORKDAYS',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w700,
-                                        letterSpacing: 0.7,
-                                        color: ModernAdminPalette.inkMuted,
-                                      ),
-                                    ),
-                                    const Spacer(),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 3,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: ModernAdminPalette.indigoSoft,
-                                        borderRadius: BorderRadius.circular(20),
-                                      ),
-                                      child: Text(
-                                        '${selectedDayCount * 7} / 35 hrs',
-                                        style: const TextStyle(
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: ModernAdminPalette.indigoDark,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 8),
-                                Wrap(
-                                  spacing: 6,
-                                  runSpacing: 6,
-                                  children: [
-                                    for (
-                                      var i = 0;
-                                      i < patrolWeekdays.length;
-                                      i++
-                                    )
-                                      _DayTogglePill(
-                                        label: patrolWeekdays[i],
-                                        selected: (_guardDays & (1 << i)) != 0,
-                                        enabled:
-                                            !_saving &&
-                                            ((_guardDays & (1 << i)) != 0 ||
-                                                selectedDayCount < 5),
-                                        onTap: () => setState(() {
-                                          _guardDays ^= (1 << i);
-                                          _error = null;
-                                        }),
-                                      ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
                       ],
                       if (_error case final msg?) ...[
                         const SizedBox(height: 14),
@@ -2325,23 +2122,24 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
   }
 }
 
-class _DeactivateAccountDialog extends StatefulWidget {
-  const _DeactivateAccountDialog({
+class _AccountStatusDialog extends StatefulWidget {
+  const _AccountStatusDialog({
     required this.row,
     required this.superAdmin,
+    required this.activate,
     required this.onConfirm,
   });
 
   final AdminRow row;
   final bool superAdmin;
+  final bool activate;
   final Future<void> Function() onConfirm;
 
   @override
-  State<_DeactivateAccountDialog> createState() =>
-      _DeactivateAccountDialogState();
+  State<_AccountStatusDialog> createState() => _AccountStatusDialogState();
 }
 
-class _DeactivateAccountDialogState extends State<_DeactivateAccountDialog> {
+class _AccountStatusDialogState extends State<_AccountStatusDialog> {
   bool _busy = false;
   String? _error;
 
@@ -2368,6 +2166,7 @@ class _DeactivateAccountDialogState extends State<_DeactivateAccountDialog> {
   Widget build(BuildContext context) {
     final name = (widget.row['full_name'] ?? '').toString();
     final empId = (widget.row['employee_id'] ?? '').toString();
+    final activate = widget.activate;
     return Dialog(
       backgroundColor: ModernAdminPalette.surface,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
@@ -2385,32 +2184,46 @@ class _DeactivateAccountDialogState extends State<_DeactivateAccountDialog> {
                     width: 44,
                     height: 44,
                     decoration: BoxDecoration(
-                      color: ModernAdminPalette.roseSoft,
+                      color: activate
+                          ? ModernAdminPalette.emeraldSoft
+                          : ModernAdminPalette.roseSoft,
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: ModernAdminPalette.roseBorder),
+                      border: Border.all(
+                        color: activate
+                            ? ModernAdminPalette.emeraldBorder
+                            : ModernAdminPalette.roseBorder,
+                      ),
                     ),
-                    child: const Icon(
-                      Icons.person_off_rounded,
-                      color: ModernAdminPalette.rose,
+                    child: Icon(
+                      activate
+                          ? Icons.person_add_alt_1_rounded
+                          : Icons.person_off_rounded,
+                      color: activate
+                          ? ModernAdminPalette.emerald
+                          : ModernAdminPalette.rose,
                       size: 22,
                     ),
                   ),
                   const SizedBox(width: 14),
-                  const Expanded(
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Deactivate account?',
-                          style: TextStyle(
+                          activate
+                              ? 'Reactivate account?'
+                              : 'Deactivate account?',
+                          style: const TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.w800,
                             color: ModernAdminPalette.ink,
                           ),
                         ),
                         Text(
-                          'This revokes Uni360 sign-in access immediately.',
-                          style: TextStyle(
+                          activate
+                              ? 'This restores Uni360 sign-in access immediately.'
+                              : 'This revokes Uni360 sign-in access immediately.',
+                          style: const TextStyle(
                             fontSize: 12.5,
                             color: ModernAdminPalette.inkMuted,
                           ),
@@ -2466,7 +2279,9 @@ class _DeactivateAccountDialogState extends State<_DeactivateAccountDialog> {
               ),
               const SizedBox(height: 14),
               Text(
-                '$name will lose Uni360 access. Their account record and historical work orders will be kept.',
+                activate
+                    ? '$name will regain Uni360 access with their existing account record and profile.'
+                    : '$name will lose Uni360 access. Their account record and historical work orders will be kept.',
                 style: const TextStyle(
                   fontSize: 13.5,
                   color: ModernAdminPalette.inkSecondary,
@@ -2518,7 +2333,9 @@ class _DeactivateAccountDialogState extends State<_DeactivateAccountDialog> {
                   const SizedBox(width: 10),
                   FilledButton.icon(
                     style: FilledButton.styleFrom(
-                      backgroundColor: ModernAdminPalette.rose,
+                      backgroundColor: activate
+                          ? ModernAdminPalette.emerald
+                          : ModernAdminPalette.rose,
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 20,
@@ -2538,9 +2355,18 @@ class _DeactivateAccountDialogState extends State<_DeactivateAccountDialog> {
                               color: Colors.white,
                             ),
                           )
-                        : const Icon(Icons.person_off_outlined, size: 18),
+                        : Icon(
+                            activate
+                                ? Icons.person_add_alt_1_outlined
+                                : Icons.person_off_outlined,
+                            size: 18,
+                          ),
                     label: Text(
-                      _busy ? 'Deactivating…' : 'Deactivate account',
+                      _busy
+                          ? (activate ? 'Reactivating…' : 'Deactivating…')
+                          : (activate
+                                ? 'Reactivate account'
+                                : 'Deactivate account'),
                       style: const TextStyle(
                         fontWeight: FontWeight.w700,
                         fontSize: 14,
@@ -2555,98 +2381,6 @@ class _DeactivateAccountDialogState extends State<_DeactivateAccountDialog> {
       ),
     );
   }
-}
-
-class _DayTogglePill extends StatelessWidget {
-  const _DayTogglePill({
-    required this.label,
-    required this.selected,
-    required this.enabled,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final bool enabled;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => InkWell(
-    borderRadius: BorderRadius.circular(9),
-    onTap: enabled ? onTap : null,
-    child: AnimatedContainer(
-      duration: const Duration(milliseconds: 130),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-      decoration: BoxDecoration(
-        color: selected
-            ? ModernAdminPalette.indigo
-            : enabled
-            ? ModernAdminPalette.surface
-            : ModernAdminPalette.subtle,
-        borderRadius: BorderRadius.circular(9),
-        border: Border.all(
-          color: selected
-              ? ModernAdminPalette.indigo
-              : ModernAdminPalette.border,
-        ),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 12.5,
-          fontWeight: FontWeight.w700,
-          color: selected
-              ? Colors.white
-              : enabled
-              ? ModernAdminPalette.inkSecondary
-              : ModernAdminPalette.inkFaint,
-        ),
-      ),
-    ),
-  );
-}
-
-class _JobRoleChip extends StatelessWidget {
-  const _JobRoleChip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) => InkWell(
-    borderRadius: BorderRadius.circular(20),
-    onTap: onTap,
-    child: AnimatedContainer(
-      duration: const Duration(milliseconds: 130),
-      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-      decoration: BoxDecoration(
-        color: selected
-            ? ModernAdminPalette.indigoSoft
-            : ModernAdminPalette.surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: selected
-              ? ModernAdminPalette.indigo
-              : ModernAdminPalette.border,
-        ),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          color: selected
-              ? ModernAdminPalette.indigoDark
-              : ModernAdminPalette.inkSecondary,
-        ),
-      ),
-    ),
-  );
 }
 
 class _AcctHeader extends StatelessWidget {
