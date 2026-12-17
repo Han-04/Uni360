@@ -8,6 +8,7 @@ import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/worker_calendar_dialog.dart';
 import 'admin_catalog.dart' show isToilet, namedOptions, taskCategory;
 import 'admin_data.dart';
+import 'admin_location_picker.dart' show ModernAdminPalette;
 import 'admin_task_template_form.dart';
 import 'admin_widgets.dart';
 
@@ -1189,8 +1190,15 @@ class AdminScheduledTasks extends StatefulWidget {
 class _ScheduledTasksState extends State<AdminScheduledTasks> {
   int page = 0;
   String search = '';
+  final _searchController = TextEditingController();
   Map<String, AdminRow> workers = {};
   late var listing = load();
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
 
   Future<List<AdminRow>> load() async {
     if (widget.overviewSearch) {
@@ -1240,77 +1248,693 @@ class _ScheduledTasksState extends State<AdminScheduledTasks> {
     });
   }
 
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      AdminHeading(
-        widget.coverageOnly ? 'Tasks needing coverage' : 'Scheduled tasks',
-        subtitle: widget.last == null
-            ? 'Upcoming from ${isoDate(widget.first)} · Malaysia time'
-            : '${isoDate(widget.first)}${widget.first == widget.last ? "" : " to ${isoDate(widget.last!)}"} · Malaysia time',
-        actions: [
-          OutlinedButton(onPressed: reload, child: const Text('Refresh')),
+  void _applySearch() {
+    final next = _searchController.text.trim();
+    if (next == search && page == 0) return;
+    search = next;
+    page = 0;
+    reload();
+  }
+
+  void _clearSearch() {
+    _searchController.clear();
+    if (search.isEmpty) {
+      setState(() {});
+      return;
+    }
+    search = '';
+    page = 0;
+    reload();
+  }
+
+  Widget _statusPill(AdminRow row) {
+    final uncovered = row['worker_id'] == null;
+    final label = uncovered ? 'Coverage needed' : orderStatus(row);
+    final (bg, border, dot, fg) = switch (label) {
+      'Coverage needed' => (
+        ModernAdminPalette.amberSoft,
+        ModernAdminPalette.amberBorder,
+        ModernAdminPalette.amber,
+        ModernAdminPalette.amberDark,
+      ),
+      'Overdue' => (
+        ModernAdminPalette.roseSoft,
+        ModernAdminPalette.roseBorder,
+        ModernAdminPalette.rose,
+        ModernAdminPalette.roseDark,
+      ),
+      'Completed' => (
+        ModernAdminPalette.emeraldSoft,
+        ModernAdminPalette.emeraldBorder,
+        ModernAdminPalette.emerald,
+        ModernAdminPalette.emeraldDark,
+      ),
+      'Awaiting approval' || 'In progress' => (
+        const Color(0xFFF0F9FF),
+        const Color(0xFFBAE6FD),
+        const Color(0xFF0284C7),
+        const Color(0xFF0369A1),
+      ),
+      _ => (
+        ModernAdminPalette.indigoSoft,
+        ModernAdminPalette.indigoBorder,
+        ModernAdminPalette.indigo,
+        ModernAdminPalette.indigoDark,
+      ),
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.circle, size: 7, color: dot),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: fg,
+            ),
+          ),
         ],
       ),
-      if (widget.overviewSearch) ...[
-        AdminSearch('Search by location, worker, or task', (value) {
-          search = value;
-          page = 0;
-          reload();
-        }),
-        const SizedBox(height: 12),
-      ],
-      AdminLoad(
-        listing,
-        (rows) => Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            AdminTable(
-              ['Date', 'Task', 'Location', 'Time', 'Worker', 'Status'],
-              [
-                for (final row in rows.take(20))
-                  [
-                    adminCell(isoDate(adminDay(row['scheduled_for']))),
-                    adminCell(row['title']),
-                    adminCell(
-                      widget.patrolPlan != null
-                          ? 'Patrol route (${adminRows(row['preventive_work_order_target']).length} facilities)'
-                          : orderLocation(row),
-                    ),
-                    adminCell(scheduleTime(row)),
-                    adminCell(
-                      row['worker_id'] == null
-                          ? '—'
-                          : workerLabel(
-                              widget.overviewSearch && row['full_name'] != null
-                                  ? row
-                                  : workers[row['worker_id']],
-                            ),
-                    ),
-                    adminCell(
-                      row['worker_id'] == null
-                          ? 'Coverage needed'
-                          : orderStatus(row),
+    );
+  }
+
+  Widget _buildTable(List<AdminRow> visibleRows) {
+    const dateWidth = 112.0;
+    const timeWidth = 136.0;
+    const statusWidth = 148.0;
+    const minTaskWidth = 160.0;
+    const minLocationWidth = 190.0;
+    const minWorkerWidth = 160.0;
+    const horizontalPadding = 32.0;
+    const minTableWidth =
+        horizontalPadding +
+        dateWidth +
+        minTaskWidth +
+        minLocationWidth +
+        timeWidth +
+        minWorkerWidth +
+        statusWidth;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final tableWidth = constraints.maxWidth > minTableWidth
+            ? constraints.maxWidth
+            : minTableWidth;
+        final content = SizedBox(
+          width: tableWidth,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                color: ModernAdminPalette.canvas,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
+                child: const Row(
+                  children: [
+                    SizedBox(width: dateWidth, child: _SchedHeader('DATE')),
+                    Expanded(flex: 2, child: _SchedHeader('TASK')),
+                    Expanded(flex: 3, child: _SchedHeader('LOCATION')),
+                    SizedBox(width: timeWidth, child: _SchedHeader('TIME')),
+                    Expanded(flex: 2, child: _SchedHeader('WORKER')),
+                    SizedBox(
+                      width: statusWidth,
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: _SchedHeader('STATUS'),
+                      ),
                     ),
                   ],
+                ),
+              ),
+              const Divider(height: 1, color: ModernAdminPalette.border),
+              for (var i = 0; i < visibleRows.length; i++) ...[
+                if (i > 0)
+                  const Divider(height: 1, color: ModernAdminPalette.subtle),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: dateWidth,
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: ModernAdminPalette.subtle,
+                              borderRadius: BorderRadius.circular(7),
+                            ),
+                            child: Text(
+                              isoDate(
+                                adminDay(visibleRows[i]['scheduled_for']),
+                              ),
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: ModernAdminPalette.inkSecondary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 2,
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: 10),
+                          child: Text(
+                            (visibleRows[i]['title'] ?? '').toString(),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: ModernAdminPalette.ink,
+                            ),
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 3,
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: 10),
+                          child: Text(
+                            widget.patrolPlan != null
+                                ? 'Patrol route (${adminRows(visibleRows[i]['preventive_work_order_target']).length} facilities)'
+                                : orderLocation(visibleRows[i]),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: ModernAdminPalette.inkSecondary,
+                            ),
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: timeWidth,
+                        child: Text(
+                          scheduleTime(visibleRows[i]),
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: ModernAdminPalette.inkSecondary,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 2,
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: 10),
+                          child: Text(
+                            visibleRows[i]['worker_id'] == null
+                                ? 'Unassigned'
+                                : workerLabel(
+                                    widget.overviewSearch &&
+                                            visibleRows[i]['full_name'] != null
+                                        ? visibleRows[i]
+                                        : workers[visibleRows[i]['worker_id']],
+                                  ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: visibleRows[i]['worker_id'] == null
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              color: visibleRows[i]['worker_id'] == null
+                                  ? ModernAdminPalette.amberDark
+                                  : ModernAdminPalette.inkSecondary,
+                            ),
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: statusWidth,
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: _statusPill(visibleRows[i]),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ],
-              empty: 'No scheduled assignments match these filters.',
-              darkHeading: true,
+            ],
+          ),
+        );
+        if (constraints.maxWidth >= minTableWidth) return content;
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: content,
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final subtitle = widget.last == null
+        ? 'Upcoming from ${isoDate(widget.first)} · Malaysia time'
+        : '${isoDate(widget.first)}${widget.first == widget.last ? "" : " to ${isoDate(widget.last!)}"} · Malaysia time';
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 32),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Hero Header
+          Wrap(
+            spacing: 16,
+            runSpacing: 14,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: widget.coverageOnly
+                          ? ModernAdminPalette.amberSoft
+                          : ModernAdminPalette.indigoSoft,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: widget.coverageOnly
+                            ? ModernAdminPalette.amberBorder
+                            : ModernAdminPalette.indigoBorder,
+                      ),
+                    ),
+                    child: Icon(
+                      widget.coverageOnly
+                          ? Icons.person_search_outlined
+                          : Icons.event_note_rounded,
+                      color: widget.coverageOnly
+                          ? ModernAdminPalette.amberDark
+                          : ModernAdminPalette.indigo,
+                      size: 25,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        widget.coverageOnly
+                            ? 'Tasks needing coverage'
+                            : 'Scheduled tasks',
+                        style: const TextStyle(
+                          fontSize: 26,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.6,
+                          color: ModernAdminPalette.ink,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        subtitle,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          color: ModernAdminPalette.inkMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              FilledButton.tonalIcon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: ModernAdminPalette.indigoSoft,
+                  foregroundColor: ModernAdminPalette.indigoDark,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 14,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                onPressed: reload,
+                icon: const Icon(Icons.refresh_rounded, size: 19),
+                label: const Text(
+                  'Refresh',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 22),
+
+          // Main Elevated Card
+          Container(
+            decoration: BoxDecoration(
+              color: ModernAdminPalette.surface,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: ModernAdminPalette.border),
+              boxShadow: ModernAdminPalette.cardShadow,
             ),
-            AdminPager(
-              page: page,
-              next: rows.length > 20,
-              change: (number) {
-                page = number;
-                reload();
-              },
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 15,
+                  ),
+                  child: Wrap(
+                    spacing: 12,
+                    runSpacing: 10,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        widget.coverageOnly
+                            ? 'Upcoming unassigned work orders'
+                            : 'Scheduled work orders',
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: ModernAdminPalette.ink,
+                        ),
+                      ),
+                      if (widget.overviewSearch)
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 320),
+                              child: TextField(
+                                controller: _searchController,
+                                onChanged: (_) => setState(() {}),
+                                onSubmitted: (_) => _applySearch(),
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  color: ModernAdminPalette.ink,
+                                ),
+                                decoration: InputDecoration(
+                                  hintText:
+                                      'Search by location, worker, or task…',
+                                  hintStyle: const TextStyle(
+                                    fontSize: 13.5,
+                                    color: ModernAdminPalette.inkFaint,
+                                  ),
+                                  prefixIcon: const Icon(
+                                    Icons.search_rounded,
+                                    size: 19,
+                                    color: ModernAdminPalette.inkMuted,
+                                  ),
+                                  suffixIcon: _searchController.text.isNotEmpty
+                                      ? IconButton(
+                                          tooltip: 'Clear search',
+                                          onPressed: _clearSearch,
+                                          icon: const Icon(
+                                            Icons.close_rounded,
+                                            size: 17,
+                                            color: ModernAdminPalette.inkMuted,
+                                          ),
+                                        )
+                                      : null,
+                                  filled: true,
+                                  fillColor: ModernAdminPalette.canvas,
+                                  isDense: true,
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 11,
+                                  ),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(11),
+                                    borderSide: const BorderSide(
+                                      color: ModernAdminPalette.border,
+                                    ),
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(11),
+                                    borderSide: const BorderSide(
+                                      color: ModernAdminPalette.border,
+                                    ),
+                                  ),
+                                  focusedBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(11),
+                                    borderSide: const BorderSide(
+                                      color: ModernAdminPalette.indigo,
+                                      width: 1.5,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            FilledButton.tonalIcon(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: ModernAdminPalette.indigoSoft,
+                                foregroundColor: ModernAdminPalette.indigoDark,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 15,
+                                  vertical: 12,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(11),
+                                ),
+                              ),
+                              onPressed: _applySearch,
+                              icon: const Icon(Icons.search_rounded, size: 17),
+                              label: const Text(
+                                'Search',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1, color: ModernAdminPalette.border),
+                AdminLoad(
+                  listing,
+                  (rows) {
+                    final visibleRows = rows.take(20).toList();
+                    final hasNext = rows.length > 20;
+                    if (visibleRows.isEmpty) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 24,
+                          vertical: 52,
+                        ),
+                        child: Center(
+                          child: Column(
+                            children: [
+                              Container(
+                                width: 56,
+                                height: 56,
+                                decoration: BoxDecoration(
+                                  color: ModernAdminPalette.emeraldSoft,
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: ModernAdminPalette.emeraldBorder,
+                                  ),
+                                ),
+                                child: const Icon(
+                                  Icons.task_alt_rounded,
+                                  size: 28,
+                                  color: ModernAdminPalette.emerald,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                widget.coverageOnly
+                                    ? 'No tasks need coverage'
+                                    : 'No scheduled tasks found',
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                  color: ModernAdminPalette.ink,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                widget.coverageOnly
+                                    ? 'All upcoming preventive tasks currently have an assigned worker.'
+                                    : 'No scheduled assignments match these filters.',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: ModernAdminPalette.inkMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _buildTable(visibleRows),
+                        if (page > 0 || hasNext) ...[
+                          const Divider(
+                            height: 1,
+                            color: ModernAdminPalette.border,
+                          ),
+                          Container(
+                            color: ModernAdminPalette.canvas,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 20,
+                              vertical: 12,
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: ModernAdminPalette.surface,
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: ModernAdminPalette.border,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    'Page ${page + 1}',
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: ModernAdminPalette.inkSecondary,
+                                    ),
+                                  ),
+                                ),
+                                Row(
+                                  children: [
+                                    OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor:
+                                            ModernAdminPalette.inkSecondary,
+                                        backgroundColor:
+                                            ModernAdminPalette.surface,
+                                        side: const BorderSide(
+                                          color: ModernAdminPalette.border,
+                                        ),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 10,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius:
+                                              BorderRadius.circular(9),
+                                        ),
+                                      ),
+                                      onPressed: page > 0
+                                          ? () {
+                                              page--;
+                                              reload();
+                                            }
+                                          : null,
+                                      icon: const Icon(
+                                        Icons.chevron_left_rounded,
+                                        size: 18,
+                                      ),
+                                      label: const Text(
+                                        'Previous',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor:
+                                            ModernAdminPalette.inkSecondary,
+                                        backgroundColor:
+                                            ModernAdminPalette.surface,
+                                        side: const BorderSide(
+                                          color: ModernAdminPalette.border,
+                                        ),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 10,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius:
+                                              BorderRadius.circular(9),
+                                        ),
+                                      ),
+                                      iconAlignment: IconAlignment.end,
+                                      onPressed: hasNext
+                                          ? () {
+                                              page++;
+                                              reload();
+                                            }
+                                          : null,
+                                      icon: const Icon(
+                                        Icons.chevron_right_rounded,
+                                        size: 18,
+                                      ),
+                                      label: const Text(
+                                        'Next',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                    );
+                  },
+                  retry: reload,
+                ),
+              ],
             ),
-          ],
-        ),
-        retry: reload,
+          ),
+        ],
       ),
-    ],
+    );
+  }
+}
+
+class _SchedHeader extends StatelessWidget {
+  const _SchedHeader(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    text,
+    style: const TextStyle(
+      fontSize: 11,
+      fontWeight: FontWeight.w700,
+      letterSpacing: 0.7,
+      color: ModernAdminPalette.inkMuted,
+    ),
   );
 }
 

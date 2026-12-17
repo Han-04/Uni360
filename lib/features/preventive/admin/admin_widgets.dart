@@ -5,6 +5,7 @@ import '../../../core/widgets/curved_back_button.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../shared/account/presentation/profile_avatar.dart';
 import 'admin_data.dart';
+import 'admin_location_picker.dart' show ModernAdminPalette;
 import 'pointer_hover_fill.dart';
 
 export 'admin_filter_menu.dart';
@@ -854,18 +855,14 @@ Widget adminCheck(
 Future<DateTime?> pickAdminDate(
   BuildContext context,
   DateTime date, {
+  DateTime? firstDate,
   DateTime? lastDate,
-}) => showDatePicker(
+}) => showDialog<DateTime>(
   context: context,
-  initialDate: date,
-  firstDate: DateTime(1900),
-  lastDate: lastDate ?? DateTime(2200),
-  builder: (context, child) => Theme(
-    data: Theme.of(context).copyWith(
-      datePickerTheme: DatePickerTheme.of(context)
-          .copyWith(cancelButtonStyle: AdminCommandButton.pickerStyle),
-    ),
-    child: child!,
+  builder: (_) => _AdminDatePickerDialog(
+    initialDate: date,
+    firstDate: firstDate ?? DateTime.utc(1900),
+    lastDate: lastDate ?? DateTime.utc(2200),
   ),
 );
 
@@ -957,3 +954,932 @@ Future<void> adminDetails(
         : dialog;
   },
 );
+
+class _AdminDatePickerDialog extends StatefulWidget {
+  const _AdminDatePickerDialog({
+    required this.initialDate,
+    required this.firstDate,
+    required this.lastDate,
+  });
+
+  final DateTime initialDate;
+  final DateTime firstDate;
+  final DateTime lastDate;
+
+  @override
+  State<_AdminDatePickerDialog> createState() => _AdminDatePickerDialogState();
+}
+
+class _AdminDatePickerDialogState extends State<_AdminDatePickerDialog> {
+  static const _months = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+  static const _shortMonths = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  static const _shortWeekdays = [
+    'Mon',
+    'Tue',
+    'Wed',
+    'Thu',
+    'Fri',
+    'Sat',
+    'Sun',
+  ];
+  static const _gridWeekdays = [
+    'SUN',
+    'MON',
+    'TUE',
+    'WED',
+    'THU',
+    'FRI',
+    'SAT',
+  ];
+
+  late DateTime _first;
+  late DateTime _last;
+  late DateTime _selected;
+  late DateTime _displayedMonth;
+  bool _pickingYear = false;
+
+  DateTime _dayOnly(DateTime d) => DateTime.utc(d.year, d.month, d.day);
+
+  @override
+  void initState() {
+    super.initState();
+    _first = _dayOnly(widget.firstDate);
+    _last = _dayOnly(widget.lastDate);
+    var init = _dayOnly(widget.initialDate);
+    if (init.isBefore(_first)) init = _first;
+    if (init.isAfter(_last)) init = _last;
+    _selected = init;
+    _displayedMonth = DateTime.utc(init.year, init.month, 1);
+  }
+
+  bool _isAllowed(DateTime day) => !day.isBefore(_first) && !day.isAfter(_last);
+
+  bool get _canPrevMonth {
+    final prevEnd = DateTime.utc(
+      _displayedMonth.year,
+      _displayedMonth.month,
+      0,
+    );
+    return !prevEnd.isBefore(_first);
+  }
+
+  bool get _canNextMonth {
+    final nextStart = DateTime.utc(
+      _displayedMonth.year,
+      _displayedMonth.month + 1,
+      1,
+    );
+    return !nextStart.isAfter(_last);
+  }
+
+  void _stepMonth(int delta) {
+    final next = DateTime.utc(
+      _displayedMonth.year,
+      _displayedMonth.month + delta,
+      1,
+    );
+    setState(() => _displayedMonth = next);
+  }
+
+  String _selectedLabel() {
+    final wd = _shortWeekdays[_selected.weekday - 1];
+    final mo = _shortMonths[_selected.month - 1];
+    return '$wd, $mo ${_selected.day}, ${_selected.year}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final today = adminToday();
+    final canSelectToday = _isAllowed(today);
+    final daysInMonth = DateTime.utc(
+      _displayedMonth.year,
+      _displayedMonth.month + 1,
+      0,
+    ).day;
+    final leadingBlanks = _displayedMonth.weekday % 7; // Sun = 0 .. Sat = 6
+
+    return Dialog(
+      backgroundColor: ModernAdminPalette.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Header
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 20, 14, 16),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        color: ModernAdminPalette.indigoSoft,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: ModernAdminPalette.indigoBorder,
+                        ),
+                      ),
+                      child: const Icon(
+                        Icons.calendar_month_rounded,
+                        color: ModernAdminPalette.indigo,
+                        size: 21,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Select date',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.4,
+                              color: ModernAdminPalette.inkMuted,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            _selectedLabel(),
+                            style: const TextStyle(
+                              fontSize: 18.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.3,
+                              color: ModernAdminPalette.ink,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Close',
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(
+                        Icons.close_rounded,
+                        size: 20,
+                        color: ModernAdminPalette.inkMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1, color: ModernAdminPalette.border),
+
+              // Body
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Month navigation toolbar
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: ModernAdminPalette.canvas,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: ModernAdminPalette.border),
+                      ),
+                      child: Row(
+                        children: [
+                          IconButton(
+                            tooltip: 'Previous month',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: !_pickingYear && _canPrevMonth
+                                ? () => _stepMonth(-1)
+                                : null,
+                            icon: Icon(
+                              Icons.chevron_left_rounded,
+                              size: 20,
+                              color: !_pickingYear && _canPrevMonth
+                                  ? ModernAdminPalette.inkSecondary
+                                  : ModernAdminPalette.inkFaint,
+                            ),
+                          ),
+                          Expanded(
+                            child: Center(
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: () => setState(
+                                  () => _pickingYear = !_pickingYear,
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 5,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        '${_months[_displayedMonth.month - 1]} ${_displayedMonth.year}',
+                                        style: const TextStyle(
+                                          fontSize: 14.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: ModernAdminPalette.ink,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Icon(
+                                        _pickingYear
+                                            ? Icons.keyboard_arrow_up_rounded
+                                            : Icons.keyboard_arrow_down_rounded,
+                                        size: 18,
+                                        color: ModernAdminPalette.indigo,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Next month',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: !_pickingYear && _canNextMonth
+                                ? () => _stepMonth(1)
+                                : null,
+                            icon: Icon(
+                              Icons.chevron_right_rounded,
+                              size: 20,
+                              color: !_pickingYear && _canNextMonth
+                                  ? ModernAdminPalette.inkSecondary
+                                  : ModernAdminPalette.inkFaint,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+
+                    if (_pickingYear)
+                      _buildYearGrid()
+                    else ...[
+                      // Weekday headers
+                      Row(
+                        children: [
+                          for (final label in _gridWeekdays)
+                            Expanded(
+                              child: Center(
+                                child: Text(
+                                  label,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.5,
+                                    color: ModernAdminPalette.inkMuted,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+
+                      // Days grid (matching admin_availability rounded 10px tiles)
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final cellWidth = constraints.maxWidth / 7;
+                          final cells = <Widget>[
+                            for (var i = 0; i < leadingBlanks; i++)
+                              SizedBox(width: cellWidth, height: 42),
+                            for (var day = 1; day <= daysInMonth; day++)
+                              _buildDayCell(
+                                DateTime.utc(
+                                  _displayedMonth.year,
+                                  _displayedMonth.month,
+                                  day,
+                                ),
+                                today: today,
+                                width: cellWidth,
+                              ),
+                          ];
+                          return Wrap(children: cells);
+                        },
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+
+              // Footer bar
+              const Divider(height: 1, color: ModernAdminPalette.border),
+              Container(
+                color: ModernAdminPalette.canvas,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 14,
+                ),
+                child: Row(
+                  children: [
+                    if (canSelectToday)
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          foregroundColor: ModernAdminPalette.indigo,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                        ),
+                        onPressed: () => setState(() {
+                          _selected = today;
+                          _displayedMonth = DateTime.utc(
+                            today.year,
+                            today.month,
+                            1,
+                          );
+                          _pickingYear = false;
+                        }),
+                        icon: const Icon(Icons.today_rounded, size: 16),
+                        label: const Text(
+                          'Today',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    const Spacer(),
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        foregroundColor: ModernAdminPalette.inkSecondary,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 11,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text(
+                        'Cancel',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: ModernAdminPalette.indigo,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 22,
+                          vertical: 12,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      onPressed: () => Navigator.pop(context, _selected),
+                      child: const Text(
+                        'OK',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildYearGrid() {
+    final startYear = (_first.year).clamp(1900, 2200);
+    final endYear = (_last.year).clamp(startYear, 2200);
+    final years = [for (var y = endYear; y >= startYear; y--) y];
+
+    return SizedBox(
+      height: 252,
+      child: GridView.builder(
+        itemCount: years.length,
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 4,
+          mainAxisSpacing: 8,
+          crossAxisSpacing: 8,
+          childAspectRatio: 2.0,
+        ),
+        itemBuilder: (_, index) {
+          final year = years[index];
+          final isSelected = year == _displayedMonth.year;
+          return InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () {
+              var month = _displayedMonth.month;
+              var candidate = DateTime.utc(year, month, 1);
+              if (candidate.isAfter(_last)) {
+                month = _last.month;
+              } else if (DateTime.utc(year, month + 1, 0).isBefore(_first)) {
+                month = _first.month;
+              }
+              setState(() {
+                _displayedMonth = DateTime.utc(year, month, 1);
+                _pickingYear = false;
+              });
+            },
+            child: Container(
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: isSelected
+                    ? ModernAdminPalette.indigo
+                    : ModernAdminPalette.subtle,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: isSelected
+                      ? ModernAdminPalette.indigo
+                      : ModernAdminPalette.border,
+                ),
+              ),
+              child: Text(
+                '$year',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: isSelected
+                      ? Colors.white
+                      : ModernAdminPalette.inkSecondary,
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildDayCell(
+    DateTime date, {
+    required DateTime today,
+    required double width,
+  }) {
+    final allowed = _isAllowed(date);
+    final isSelected = date == _selected;
+    final isToday = date == today;
+
+    final bg = isSelected
+        ? ModernAdminPalette.indigo
+        : isToday && allowed
+        ? ModernAdminPalette.indigoSoft
+        : Colors.transparent;
+    final fg = isSelected
+        ? Colors.white
+        : !allowed
+        ? ModernAdminPalette.inkFaint
+        : isToday
+        ? ModernAdminPalette.indigoDark
+        : ModernAdminPalette.ink;
+    final border = isSelected
+        ? ModernAdminPalette.indigo
+        : isToday && allowed
+        ? ModernAdminPalette.indigoBorder
+        : Colors.transparent;
+
+    return SizedBox(
+      width: width,
+      height: 42,
+      child: Padding(
+        padding: const EdgeInsets.all(2.5),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: allowed ? () => setState(() => _selected = date) : null,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: border),
+            ),
+            child: Text(
+              '${date.day}',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: isSelected || isToday
+                    ? FontWeight.w700
+                    : FontWeight.w500,
+                color: fg,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Future<TimeOfDay?> pickAdminTime(
+  BuildContext context,
+  TimeOfDay initialTime, {
+  String title = 'Select time',
+}) => showDialog<TimeOfDay>(
+  context: context,
+  builder: (_) => _AdminTimePickerDialog(
+    initialTime: initialTime,
+    title: title,
+  ),
+);
+
+class _AdminTimePickerDialog extends StatefulWidget {
+  const _AdminTimePickerDialog({
+    required this.initialTime,
+    required this.title,
+  });
+
+  final TimeOfDay initialTime;
+  final String title;
+
+  @override
+  State<_AdminTimePickerDialog> createState() => _AdminTimePickerDialogState();
+}
+
+class _AdminTimePickerDialogState extends State<_AdminTimePickerDialog> {
+  late int _hour12 = widget.initialTime.hourOfPeriod == 0
+      ? 12
+      : widget.initialTime.hourOfPeriod;
+  late int _minute = widget.initialTime.minute;
+  late bool _isPm = widget.initialTime.period == DayPeriod.pm;
+  late final _hourController = TextEditingController(text: '$_hour12');
+  late final _minuteController = TextEditingController(
+    text: _minute.toString().padLeft(2, '0'),
+  );
+  String? _error;
+
+  @override
+  void dispose() {
+    _hourController.dispose();
+    _minuteController.dispose();
+    super.dispose();
+  }
+
+  void _stepHour(int delta) {
+    final current = int.tryParse(_hourController.text.trim()) ?? _hour12;
+    var next = current + delta;
+    if (next > 12) next = 1;
+    if (next < 1) next = 12;
+    setState(() {
+      _hour12 = next;
+      _hourController.text = '$next';
+      _error = null;
+    });
+  }
+
+  void _stepMinute(int delta) {
+    final current = int.tryParse(_minuteController.text.trim()) ?? _minute;
+    var next = (current + delta) % 60;
+    if (next < 0) next += 60;
+    setState(() {
+      _minute = next;
+      _minuteController.text = next.toString().padLeft(2, '0');
+      _error = null;
+    });
+  }
+
+  void _confirm() {
+    final h = int.tryParse(_hourController.text.trim());
+    final m = int.tryParse(_minuteController.text.trim());
+    if (h == null || h < 1 || h > 12) {
+      setState(() => _error = 'Enter an hour between 1 and 12.');
+      return;
+    }
+    if (m == null || m < 0 || m > 59) {
+      setState(() => _error = 'Enter minutes between 00 and 59.');
+      return;
+    }
+    final hour24 = _isPm ? (h == 12 ? 12 : h + 12) : (h == 12 ? 0 : h);
+    Navigator.pop(context, TimeOfDay(hour: hour24, minute: m));
+  }
+
+  Widget _numberBox({
+    required String label,
+    required TextEditingController controller,
+    required VoidCallback onIncrement,
+    required VoidCallback onDecrement,
+  }) => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      IconButton(
+        tooltip: 'Increase $label',
+        visualDensity: VisualDensity.compact,
+        onPressed: onIncrement,
+        icon: const Icon(
+          Icons.keyboard_arrow_up_rounded,
+          color: ModernAdminPalette.inkMuted,
+          size: 22,
+        ),
+      ),
+      SizedBox(
+        width: 86,
+        child: TextField(
+          controller: controller,
+          keyboardType: TextInputType.number,
+          textAlign: TextAlign.center,
+          maxLength: 2,
+          onChanged: (_) {
+            if (_error != null) setState(() => _error = null);
+          },
+          onSubmitted: (_) => _confirm(),
+          style: const TextStyle(
+            fontSize: 28,
+            fontWeight: FontWeight.w800,
+            color: ModernAdminPalette.ink,
+          ),
+          decoration: InputDecoration(
+            counterText: '',
+            filled: true,
+            fillColor: ModernAdminPalette.subtle,
+            contentPadding: const EdgeInsets.symmetric(vertical: 14),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: const BorderSide(color: ModernAdminPalette.border),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: const BorderSide(color: ModernAdminPalette.border),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: const BorderSide(
+                color: ModernAdminPalette.indigo,
+                width: 1.8,
+              ),
+            ),
+          ),
+        ),
+      ),
+      IconButton(
+        tooltip: 'Decrease $label',
+        visualDensity: VisualDensity.compact,
+        onPressed: onDecrement,
+        icon: const Icon(
+          Icons.keyboard_arrow_down_rounded,
+          color: ModernAdminPalette.inkMuted,
+          size: 22,
+        ),
+      ),
+      Text(
+        label,
+        style: const TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w700,
+          color: ModernAdminPalette.inkMuted,
+        ),
+      ),
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) => Dialog(
+    backgroundColor: ModernAdminPalette.surface,
+    surfaceTintColor: Colors.transparent,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+    insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 380),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 14, 14),
+            child: Row(
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: ModernAdminPalette.indigoSoft,
+                    borderRadius: BorderRadius.circular(11),
+                    border: Border.all(color: ModernAdminPalette.indigoBorder),
+                  ),
+                  child: const Icon(
+                    Icons.schedule_rounded,
+                    color: ModernAdminPalette.indigo,
+                    size: 20,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        widget.title,
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          color: ModernAdminPalette.ink,
+                        ),
+                      ),
+                      const Text(
+                        'Malaysia time',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: ModernAdminPalette.inkMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Close',
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(
+                    Icons.close_rounded,
+                    size: 20,
+                    color: ModernAdminPalette.inkMuted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1, color: ModernAdminPalette.border),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(22, 18, 22, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    _numberBox(
+                      label: 'Hour',
+                      controller: _hourController,
+                      onIncrement: () => _stepHour(1),
+                      onDecrement: () => _stepHour(-1),
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(10, 0, 10, 20),
+                      child: Text(
+                        ':',
+                        style: TextStyle(
+                          fontSize: 28,
+                          fontWeight: FontWeight.w800,
+                          color: ModernAdminPalette.inkSecondary,
+                        ),
+                      ),
+                    ),
+                    _numberBox(
+                      label: 'Minute',
+                      controller: _minuteController,
+                      onIncrement: () => _stepMinute(5),
+                      onDecrement: () => _stepMinute(-5),
+                    ),
+                    const SizedBox(width: 14),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 18),
+                      child: Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: ModernAdminPalette.subtle,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: ModernAdminPalette.border),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (final (label, pm) in const [
+                              ('AM', false),
+                              ('PM', true),
+                            ])
+                              InkWell(
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: () => setState(() => _isPm = pm),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 130),
+                                  width: 52,
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 10,
+                                  ),
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: _isPm == pm
+                                        ? ModernAdminPalette.indigo
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    label,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: _isPm == pm
+                                          ? Colors.white
+                                          : ModernAdminPalette.inkMuted,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (_error case final msg?) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: ModernAdminPalette.roseSoft,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: ModernAdminPalette.roseBorder),
+                    ),
+                    child: Text(
+                      msg,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: ModernAdminPalette.roseDark,
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 20),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        foregroundColor: ModernAdminPalette.inkMuted,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                      ),
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text(
+                        'Cancel',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: ModernAdminPalette.indigo,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 20,
+                          vertical: 12,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      onPressed: _confirm,
+                      child: const Text(
+                        'OK',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}

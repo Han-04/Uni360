@@ -42,15 +42,28 @@ class _AdminAvailabilityState extends State<AdminAvailability> {
   );
   Future<List<AdminRow>>? tasks;
 
-  Future<List<AdminRow>> load() => data
-      .table('worker_availability')
-      .select(
-        'availability_id,availability,shift_start,shift_end,availability_status,leave_status',
-      )
-      .eq('worker_id', workerId)
-      .lt('shift_start', midnight(DateTime.utc(month.year, month.month + 1)))
-      .gt('shift_end', midnight(month))
-      .order('shift_start', ascending: true);
+  Future<List<AdminRow>> load() async {
+    final first = month;
+    final end = DateTime.utc(first.year, first.month + 1);
+    final results = await Future.wait<List<AdminRow>>([
+      data
+          .table('worker_availability')
+          .select(
+            'availability_id,availability,shift_start,shift_end,availability_status,leave_status',
+          )
+          .eq('worker_id', workerId)
+          .lt('shift_start', midnight(end))
+          .gt('shift_end', midnight(first))
+          .order('shift_start', ascending: true),
+      if (end.isAfter(adminToday()))
+        data.plannedWorkerAvailability(workerId, first, end),
+    ]);
+    return results.expand((rows) => rows).toList()..sort(
+      (a, b) => DateTime.parse(
+        a['shift_start'] as String,
+      ).compareTo(DateTime.parse(b['shift_start'] as String)),
+    );
+  }
 
   Future<List<AdminRow>> loadTasks(DateTime date) => data
       .table('preventive_work_order')
@@ -107,6 +120,47 @@ class _AdminAvailabilityState extends State<AdminAvailability> {
         (row) =>
             row['leave_status']?.toString().trim().toLowerCase() == 'approved',
       );
+
+  bool isAvailable(DateTime date, List<AdminRow> rows) {
+    final savedOrPlanned = dayRows(date, rows);
+    if (date.isBefore(adminToday())) {
+      return savedOrPlanned.any(
+        (row) => row['availability_status'] == 'available',
+      );
+    }
+
+    final startOfDay = DateTime.parse(midnight(date));
+    final endOfDay = startOfDay.add(const Duration(days: 1));
+    final blocked = savedOrPlanned.where(
+      (row) =>
+          row['availability_status']?.toString().trim().toLowerCase() ==
+          'unavailable',
+    );
+    for (final row in savedOrPlanned) {
+      final status = row['availability_status']
+          ?.toString()
+          .trim()
+          .toLowerCase();
+      final leaveStatus = row['leave_status']?.toString().trim().toLowerCase();
+      if (status != 'available' ||
+          (leaveStatus != 'none' && leaveStatus != 'rejected')) {
+        continue;
+      }
+
+      final starts = DateTime.parse(row['shift_start'] as String);
+      final ends = DateTime.parse(row['shift_end'] as String);
+      var cursor = starts.isBefore(startOfDay) ? startOfDay : starts;
+      final end = ends.isAfter(endOfDay) ? endOfDay : ends;
+      for (final block in blocked) {
+        final blockStart = DateTime.parse(block['shift_start'] as String);
+        final blockEnd = DateTime.parse(block['shift_end'] as String);
+        if (blockStart.isAfter(cursor)) break;
+        if (blockEnd.isAfter(cursor)) cursor = blockEnd;
+      }
+      if (cursor.isBefore(end)) return true;
+    }
+    return false;
+  }
 
   Widget calendar(List<AdminRow> rows) {
     final count = DateTime.utc(month.year, month.month + 1, 0).day;
@@ -214,12 +268,7 @@ class _AdminAvailabilityState extends State<AdminAvailability> {
 
   Widget dateButton(DateTime date, List<AdminRow> rows, double width) {
     final leave = onLeave(date, rows);
-    final available =
-        !leave &&
-        dayRows(
-          date,
-          rows,
-        ).any((row) => row['availability_status'] == 'available');
+    final available = !leave && isAvailable(date, rows);
     final isSelected = day == date;
     final label = MaterialLocalizations.of(context).formatFullDate(date);
 
@@ -347,70 +396,6 @@ class _AdminAvailabilityState extends State<AdminAvailability> {
     );
   }
 
-  Future<void> edit(AdminRow row) async {
-    final saved = await adminForm(
-      context,
-      'Edit availability',
-      {
-        'availability': row['availability'],
-        'start': malaysiaDateTime(row['shift_start']),
-        'end': malaysiaDateTime(row['shift_end']),
-        'availability_status': row['availability_status'] ?? 'available',
-        'leave_status': row['leave_status'] ?? 'none',
-      },
-      (values, refresh) => [
-        const Text('Malaysia time'),
-        const SizedBox(height: 10),
-        adminText(values, 'availability', 'Label', required: true, max: 120),
-        timestamp(values, 'start', 'Starts', refresh),
-        const SizedBox(height: 8),
-        timestamp(values, 'end', 'Ends', refresh),
-        const SizedBox(height: 8),
-        adminSelect(values, 'availability_status', 'Availability', {
-          if (row['availability_status'] case final String value) value: value,
-          'available': 'Available',
-          'unavailable': 'Unavailable',
-        }, refresh),
-        adminSelect(values, 'leave_status', 'Leave status', {
-          if (row['leave_status'] case final String value) value: value,
-          'none': 'None',
-          'pending': 'Pending',
-          'approved': 'Approved',
-          'rejected': 'Rejected',
-        }, refresh),
-      ],
-      (values) async {
-        final start = values['start'] as DateTime;
-        final end = values['end'] as DateTime;
-        if (!end.isAfter(start)) {
-          throw const FormatException('The end must be after the start.');
-        }
-        final payload = {
-          'availability': fieldText(values, 'availability'),
-          'shift_start': start
-              .subtract(const Duration(hours: 8))
-              .toIso8601String(),
-          'shift_end': end.subtract(const Duration(hours: 8)).toIso8601String(),
-          'availability_status': values['availability_status'],
-          'leave_status': values['leave_status'],
-        };
-        final table = data.table('worker_availability');
-        await data.write(
-          table
-              .update(payload)
-              .eq('worker_id', workerId)
-              .eq('availability_id', row['availability_id']),
-          'availability_id',
-        );
-        month = DateTime.utc(start.year, start.month);
-      },
-    );
-    if (saved && mounted) {
-      move(0);
-      adminMessage(context, 'Availability saved.');
-    }
-  }
-
   Future<void> workedTime(AdminRow row, AdminRow completion) async {
     final saved = await adminForm(
       context,
@@ -452,6 +437,7 @@ class _AdminAvailabilityState extends State<AdminAvailability> {
   Widget scoreSummary(AdminRow row) {
     final score = row['score'] as int;
     final penalties = adminRows(row['penalties']);
+    final deductions = adminRows(row['deductions']);
     final (accent, soft, dark) = score >= 80
         ? (
             ModernAdminPalette.emerald,
@@ -565,7 +551,73 @@ class _AdminAvailabilityState extends State<AdminAvailability> {
               ),
             ],
           ),
-          if (penalties.isNotEmpty) ...[
+          if (deductions.isNotEmpty) ...[
+            const SizedBox(height: 18),
+            const Divider(height: 1, color: ModernAdminPalette.border),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                const Text(
+                  'DEDUCTION BREAKDOWN',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.7,
+                    color: ModernAdminPalette.inkMuted,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: ModernAdminPalette.roseSoft,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    '${deductions.length}',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: ModernAdminPalette.roseDark,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            for (final item in deductions) _buildDeductionRow(item),
+          ] else if (penalties.isEmpty) ...[
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              decoration: BoxDecoration(
+                color: ModernAdminPalette.emeraldSoft,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: ModernAdminPalette.emeraldBorder),
+              ),
+              child: const Row(
+                children: [
+                  Icon(
+                    Icons.check_circle_outline_rounded,
+                    size: 18,
+                    color: ModernAdminPalette.emerald,
+                  ),
+                  SizedBox(width: 8),
+                  Text(
+                    'No performance deductions recorded for this month.',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: ModernAdminPalette.emeraldDark,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ] else ...[
             const SizedBox(height: 18),
             const Divider(height: 1, color: ModernAdminPalette.border),
             const SizedBox(height: 14),
@@ -635,6 +687,89 @@ class _AdminAvailabilityState extends State<AdminAvailability> {
                 ),
               ),
           ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDeductionRow(AdminRow item) {
+    final kind = (item['kind'] ?? '').toString().toLowerCase();
+    final label = (item['label'] ?? '').toString().trim();
+    final detail = (item['detail'] ?? '').toString().trim();
+    final points = (item['points'] as num?)?.toInt() ?? 0;
+    final isAmber = kind == 'late_clock_in';
+    final bg = isAmber
+        ? ModernAdminPalette.amberSoft
+        : ModernAdminPalette.roseSoft;
+    final border = isAmber
+        ? ModernAdminPalette.amberBorder
+        : ModernAdminPalette.roseBorder;
+    final fg = isAmber
+        ? ModernAdminPalette.amberDark
+        : ModernAdminPalette.roseDark;
+    final badgeBg = isAmber
+        ? ModernAdminPalette.amber
+        : ModernAdminPalette.rose;
+    final icon = switch (kind) {
+      'absence' => Icons.event_busy_rounded,
+      'overdue' => Icons.schedule_rounded,
+      'late_clock_in' => Icons.access_time_rounded,
+      _ => Icons.report_problem_outlined,
+    };
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: border),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: fg),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label.isEmpty ? 'Performance deduction' : label,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: fg,
+                  ),
+                ),
+                if (detail.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    detail,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: ModernAdminPalette.inkSecondary,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: badgeBg,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              points < 0 ? '−${points.abs()}' : '$points',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: Colors.white,
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -1177,34 +1312,6 @@ class _AdminAvailabilityState extends State<AdminAvailability> {
                                         fontSize: 12,
                                         fontWeight: FontWeight.w700,
                                         color: ModernAdminPalette.amberDark,
-                                      ),
-                                    ),
-                                  )
-                                else
-                                  FilledButton.tonalIcon(
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor:
-                                          ModernAdminPalette.indigoSoft,
-                                      foregroundColor:
-                                          ModernAdminPalette.indigoDark,
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 14,
-                                        vertical: 10,
-                                      ),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(9),
-                                      ),
-                                    ),
-                                    onPressed: () => edit(row),
-                                    icon: const Icon(
-                                      Icons.edit_outlined,
-                                      size: 16,
-                                    ),
-                                    label: const Text(
-                                      'Edit availability',
-                                      style: TextStyle(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w700,
                                       ),
                                     ),
                                   ),

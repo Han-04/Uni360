@@ -58,18 +58,20 @@ class CorrectiveFacilityQrScreen extends StatefulWidget {
 
 class _CorrectiveFacilityQrScreenState
     extends State<CorrectiveFacilityQrScreen> {
+  static const _pageSize = 30;
   final _searchController = TextEditingController();
+  final _scrollController = ScrollController();
   late Future<List<CorrectiveRow>> _sites = _loadSites();
   String _query = '';
   String _building = '';
   bool _descending = false;
   bool _changing = false;
-  bool _includeUnconfigured = false;
-  bool _excludeConfigured = false;
+  int _page = 0;
 
   @override
   void dispose() {
     _searchController.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -288,54 +290,12 @@ class _CorrectiveFacilityQrScreenState
     child: DropdownButtonHideUnderline(child: child),
   );
 
-  Widget _togglePill({
-    required String label,
-    required bool selected,
-    required ValueChanged<bool> onChanged,
-  }) => InkWell(
-    borderRadius: BorderRadius.circular(10),
-    onTap: () => onChanged(!selected),
-    child: AnimatedContainer(
-      duration: const Duration(milliseconds: 140),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-      decoration: BoxDecoration(
-        color: selected
-            ? ModernAdminPalette.indigoSoft
-            : ModernAdminPalette.canvas,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: selected
-              ? ModernAdminPalette.indigoBorder
-              : ModernAdminPalette.border,
-        ),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            selected
-                ? Icons.check_circle_rounded
-                : Icons.radio_button_unchecked_rounded,
-            size: 16,
-            color: selected
-                ? ModernAdminPalette.indigo
-                : ModernAdminPalette.inkFaint,
-          ),
-          const SizedBox(width: 7),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w600,
-              color: selected
-                  ? ModernAdminPalette.indigoDark
-                  : ModernAdminPalette.inkSecondary,
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
+  void _goToPage(int target) {
+    setState(() => _page = target);
+    if (_scrollController.hasClients) {
+      _scrollController.jumpTo(0);
+    }
+  }
 
   Widget _buildSiteRow(CorrectiveRow site) {
     final hasQr = site['qr_token'] != null;
@@ -564,9 +524,7 @@ class _CorrectiveFacilityQrScreenState
       final visible =
           sites.where((site) {
             final label = (site['label'] as String).toLowerCase();
-            final hasQr = site['qr_token'] != null;
-            return (hasQr ? !_excludeConfigured : _includeUnconfigured) &&
-                (building.isEmpty || _block(site) == building) &&
+            return (building.isEmpty || _block(site) == building) &&
                 (_query.isEmpty || matchesCampusLocation(label, _query));
           }).toList()..sort((a, b) {
             final order = (a['label'] as String).toLowerCase().compareTo(
@@ -574,9 +532,17 @@ class _CorrectiveFacilityQrScreenState
             );
             return _descending ? -order : order;
           });
+      final totalPages = visible.isEmpty
+          ? 1
+          : ((visible.length - 1) ~/ _pageSize) + 1;
+      final currentPage = _page.clamp(0, totalPages - 1);
+      final startIndex = currentPage * _pageSize;
+      final endIndex = (startIndex + _pageSize).clamp(0, visible.length);
+      final pageRows = visible.sublist(startIndex, endIndex);
       return Container(
         color: ModernAdminPalette.canvas,
         child: ListView(
+          controller: _scrollController,
           padding: const EdgeInsets.fromLTRB(28, 24, 28, 36),
           children: [
             // Hero Header
@@ -737,7 +703,10 @@ class _CorrectiveFacilityQrScreenState
                                           tooltip: 'Clear search',
                                           onPressed: () {
                                             _searchController.clear();
-                                            setState(() => _query = '');
+                                            setState(() {
+                                              _query = '';
+                                              _page = 0;
+                                            });
                                           },
                                           icon: const Icon(
                                             Icons.close_rounded,
@@ -773,9 +742,10 @@ class _CorrectiveFacilityQrScreenState
                                     ),
                                   ),
                                 ),
-                                onChanged: (query) => setState(
-                                  () => _query = query.trim().toLowerCase(),
-                                ),
+                                onChanged: (query) => setState(() {
+                                  _query = query.trim().toLowerCase();
+                                  _page = 0;
+                                }),
                               ),
                             ),
                             _dropdownContainer(
@@ -802,8 +772,10 @@ class _CorrectiveFacilityQrScreenState
                                       child: Text(block),
                                     ),
                                 ],
-                                onChanged: (value) =>
-                                    setState(() => _building = value!),
+                                onChanged: (value) => setState(() {
+                                  _building = value!;
+                                  _page = 0;
+                                }),
                               ),
                             ),
                             _dropdownContainer(
@@ -829,8 +801,10 @@ class _CorrectiveFacilityQrScreenState
                                     child: Text('Facility Z–A'),
                                   ),
                                 ],
-                                onChanged: (value) =>
-                                    setState(() => _descending = value!),
+                                onChanged: (value) => setState(() {
+                                  _descending = value!;
+                                  _page = 0;
+                                }),
                               ),
                             ),
                             if (snapshot.connectionState ==
@@ -857,31 +831,6 @@ class _CorrectiveFacilityQrScreenState
                                   ),
                                 ),
                               ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Wrap(
-                          spacing: 10,
-                          runSpacing: 8,
-                          children: [
-                            _togglePill(
-                              label: 'Include facilities without a QR',
-                              selected: _includeUnconfigured,
-                              onChanged: (value) {
-                                setState(() {
-                                  _includeUnconfigured = value;
-                                  if (!value) _excludeConfigured = false;
-                                });
-                              },
-                            ),
-                            _togglePill(
-                              label: 'Exclude facilities with a QR',
-                              selected: _excludeConfigured,
-                              onChanged: (value) => setState(() {
-                                _excludeConfigured = value;
-                                if (value) _includeUnconfigured = true;
-                              }),
-                            ),
                           ],
                         ),
                       ],
@@ -939,7 +888,7 @@ class _CorrectiveFacilityQrScreenState
                             Text(
                               sites.isEmpty
                                   ? 'Click "Set up facility QR" above to configure your first check-in pin.'
-                                  : 'Try adjusting your search or filter toggles.',
+                                  : 'Try adjusting your search or building filter.',
                               style: const TextStyle(
                                 fontSize: 13,
                                 color: ModernAdminPalette.inkMuted,
@@ -982,13 +931,132 @@ class _CorrectiveFacilityQrScreenState
                       ),
                     ),
                     const Divider(height: 1, color: ModernAdminPalette.border),
-                    for (var i = 0; i < visible.length; i++) ...[
+                    for (var i = 0; i < pageRows.length; i++) ...[
                       if (i > 0)
                         const Divider(
                           height: 1,
                           color: ModernAdminPalette.subtle,
                         ),
-                      _buildSiteRow(visible[i]),
+                      _buildSiteRow(pageRows[i]),
+                    ],
+                    if (totalPages > 1) ...[
+                      const Divider(
+                        height: 1,
+                        color: ModernAdminPalette.border,
+                      ),
+                      Container(
+                        color: ModernAdminPalette.canvas,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 20,
+                          vertical: 12,
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 6,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: ModernAdminPalette.surface,
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: ModernAdminPalette.border,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    'Page ${currentPage + 1} of $totalPages',
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: ModernAdminPalette.inkSecondary,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  'Showing ${startIndex + 1}–$endIndex of ${visible.length}',
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    color: ModernAdminPalette.inkMuted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Row(
+                              children: [
+                                OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor:
+                                        ModernAdminPalette.inkSecondary,
+                                    backgroundColor: ModernAdminPalette.surface,
+                                    side: const BorderSide(
+                                      color: ModernAdminPalette.border,
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 10,
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(9),
+                                    ),
+                                  ),
+                                  onPressed: currentPage > 0
+                                      ? () => _goToPage(currentPage - 1)
+                                      : null,
+                                  icon: const Icon(
+                                    Icons.chevron_left_rounded,
+                                    size: 18,
+                                  ),
+                                  label: const Text(
+                                    'Previous',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor:
+                                        ModernAdminPalette.inkSecondary,
+                                    backgroundColor: ModernAdminPalette.surface,
+                                    side: const BorderSide(
+                                      color: ModernAdminPalette.border,
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 10,
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(9),
+                                    ),
+                                  ),
+                                  iconAlignment: IconAlignment.end,
+                                  onPressed: currentPage + 1 < totalPages
+                                      ? () => _goToPage(currentPage + 1)
+                                      : null,
+                                  icon: const Icon(
+                                    Icons.chevron_right_rounded,
+                                    size: 18,
+                                  ),
+                                  label: const Text(
+                                    'Next',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
                     ],
                   ],
                 ],

@@ -88,6 +88,8 @@ Deno.serve(async (request) => {
         return json(data);
       }
       let query = client.from('account').select(fields).eq('role', targetRole);
+      if (input.status === 'active') query = query.eq('is_active', true);
+      else if (input.status === 'inactive') query = query.eq('is_active', false);
       if (search) {
         const pattern = `%${search.replace(/[\\%_*]/g, '\\$&')}%`;
         const quoted = JSON.stringify(pattern);
@@ -108,7 +110,7 @@ Deno.serve(async (request) => {
       return json({ ok: true });
     }
 
-    if (input.action === 'deactivate' || (input.action === 'activate' && targetRole === 'reporter')) {
+    if (input.action === 'deactivate' || input.action === 'activate') {
       const { data, error } = await client.from('account').update({ is_active: input.action === 'activate' })
         .eq('user_id', input.id).eq('role', targetRole).select('user_id').maybeSingle();
       if (error) throw error;

@@ -285,5 +285,13 @@ def optimize_building_routes(snapshot, time_limit):
             reason = "No eligible cleaner for this checklist"
         elif job["equipment"] and not snapshot["equipment"].get(job["equipment"]):
             reason = "Equipment capacity has not been set"
-        unassigned.append(dict(title=job["title"], path=job["path"], reason=reason))
+        unassigned.append(dict(
+            title=job["title"],
+            path=job["path"],
+            reason=reason,
+            template_id=job.get("template_id"),
+            facility_id=job.get("facility_id"),
+            starts=job["earliest"],
+            ends=job["earliest"] + job["duration"],
+        ))
     return dict(revision=snapshot["revision"], assignments=assignments, unassigned=unassigned, optimal=False)
