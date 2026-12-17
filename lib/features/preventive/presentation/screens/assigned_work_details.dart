@@ -394,7 +394,10 @@ class _AssignedWorkDetailsState extends State<AssignedWorkDetails> {
     final result = await navigator.push(
       correctivePage<IncidentReportResult>(
         context,
-        builder: (_) => IncidentReportScreen(repository),
+        builder: (_) => IncidentReportScreen(
+          repository,
+          darkAppearance: widget.darkAppearance,
+        ),
       ),
     );
     if (!mounted || !context.mounted || result?.openDetails != true) return;

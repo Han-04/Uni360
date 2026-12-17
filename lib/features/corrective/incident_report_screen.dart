@@ -52,11 +52,9 @@ class IncidentReportScreen extends StatefulWidget {
     super.key,
     this.darkAppearance,
     this.pending,
-    this.recentLocation,
     this.administrator = false,
     this.onExit,
     this.initialFacility,
-    this.fromReportingQr = false,
   }) : onGuestRegister = null,
        _publicLocation = null;
 
@@ -70,18 +68,14 @@ class IncidentReportScreen extends StatefulWidget {
   }) : initialFacility = facilityId,
        _publicLocation = location,
        pending = null,
-       recentLocation = null,
        administrator = false,
-       onExit = null,
-       fromReportingQr = false;
+       onExit = null;
   final CorrectiveRepository repository;
   final ValueNotifier<bool>? darkAppearance;
   final CorrectiveIncident? pending;
-  final CorrectiveIncident? recentLocation;
   final bool administrator;
   final ValueChanged<IncidentReportResult?>? onExit;
   final String? initialFacility;
-  final bool fromReportingQr;
   final ValueChanged<String>? onGuestRegister;
   final CorrectiveRow? _publicLocation;
 
@@ -99,23 +93,29 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
     text: widget.pending?.description,
   );
   late String _id = widget.pending?.id ?? widget.repository.newId();
-  late Future<CorrectiveRow> _catalog = _guest
-      ? Future.value(const <String, dynamic>{'facilities': []})
-      : widget.repository.catalog();
+  late Future<CorrectiveRow> _catalog =
+      widget.administrator && widget.pending == null
+      ? widget.repository.catalog()
+      : Future.value(const <String, dynamic>{});
   bool get _guest => widget._publicLocation != null;
-  String get _publicLocationLabel => const ['block', 'level', 'room']
-      .map((part) => widget._publicLocation?[part])
+  String _locationLabel(CorrectiveRow location) => const [
+    'block',
+    'level',
+    'room',
+  ]
+      .map((part) => location[part])
       .whereType<String>()
       .join(' / ');
   String? _guestEmail, _guestTicket;
-  late String? _facility = widget.pending?.facilityId ?? widget.initialFacility;
-  late bool _fixedReportingLocation = widget.fromReportingQr;
+  late String? _facility =
+      widget.pending?.facilityId ??
+      (widget.administrator || _guest ? widget.initialFacility : null);
   CorrectiveVoice? _voice;
   String? _voicePath;
   int _facilitySearchVersion = 0;
   _FaultStarter? _starter;
-  String? _suggestedLocation;
-  String? _error, _stagedPath, _qr;
+  String? _error, _scanError, _stagedPath, _qr, _scannedLocation;
+  bool _missingFacility = false;
   final _media = <_ReportMedia>[];
   final _uploads = <_ReportMedia, String>{};
   bool _busy = false;
@@ -138,25 +138,6 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
     }
     _starter = starter;
   });
-
-  void _useRecentLocation(CorrectiveIncident incident) => setState(() {
-    if (_facility != incident.facilityId) _clearSuggestedLocation();
-    _facility = incident.facilityId;
-    _qr = null;
-    _facilitySearchVersion++;
-    _suggestLocation(incident.location);
-  });
-
-  void _clearSuggestedLocation() {
-    if (_location.text == _suggestedLocation) _location.clear();
-    _suggestedLocation = null;
-  }
-
-  void _suggestLocation(String value) {
-    if (_location.text.trim().isNotEmpty || value.trim().length < 3) return;
-    _location.text = value;
-    _suggestedLocation = value;
-  }
 
   Widget _facilitySearch(List<CorrectiveRow> locations) {
     String label(CorrectiveRow row) => row['label'] as String;
@@ -188,7 +169,6 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
         final facilityId = row['id'] as String;
         if (_facility != facilityId) {
           _qr = null;
-          _clearSuggestedLocation();
         }
         _facility = facilityId;
       }),
@@ -203,7 +183,6 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
             setState(() {
               _facility = null;
               _qr = null;
-              _clearSuggestedLocation();
             });
           }
         },
@@ -293,40 +272,42 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
     setState(() {
       _busy = true;
       _error = null;
+      _scanError = null;
     });
     try {
-      final linkFacility = reportingQrFacility(code);
+      final linkFacility = reportingQrFacility(code)?.toLowerCase();
       final facility =
           linkFacility ?? await widget.repository.lookupFacility(code);
-      final locations = correctiveRows((await _catalog)['facilities']);
-      if (!locations.any(
-        (row) =>
-            row['id'] == facility &&
-            (widget.administrator || row['type'] != 'asset'),
-      )) {
+      final String? label;
+      if (linkFacility != null) {
+        final location = await widget.repository.reportingLocation(facility);
+        label = location == null ? null : _locationLabel(location);
+      } else {
+        final catalog = await widget.repository.catalog();
+        final location = correctiveRows(catalog['facilities'])
+            .where(
+              (row) =>
+                  row['id'] == facility &&
+                  (widget.administrator || row['type'] != 'asset'),
+            )
+            .firstOrNull;
+        label = location?['label'] as String?;
+      }
+      if (label == null || label.isEmpty) {
         throw const CorrectiveException(
           'Scan an active building, floor or room QR.',
         );
       }
       if (mounted) {
         setState(() {
-          if (_facility != facility) _clearSuggestedLocation();
           _facility = facility;
           _qr = linkFacility == null ? code : null;
-          _fixedReportingLocation = linkFacility != null;
-          _facilitySearchVersion++;
-          if (_location.text.trim().isEmpty) {
-            for (final row in locations) {
-              if (row['id'] == facility) {
-                _suggestLocation((row['label'] as String).split(' / ').last);
-                break;
-              }
-            }
-          }
+          _scannedLocation = label;
+          _missingFacility = false;
         });
       }
     } on Exception catch (error) {
-      if (mounted) setState(() => _error = correctiveError(error));
+      if (mounted) setState(() => _scanError = correctiveError(error));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -660,14 +641,15 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
   }
 
   Future<void> _submit() async {
-    if (_guest && _facility == null) {
-      setState(() => _error = 'Scan a Reporting QR to set the location first.');
+    if (_busy || !_canOpenForm) return;
+    if (_facility == null && !widget.administrator) {
+      setState(() {
+        _missingFacility = true;
+        _error = 'Scan a facility QR to set Campus location before submitting.';
+      });
       return;
     }
-    if (!_canOpenForm ||
-        !_form.currentState!.validate() ||
-        _facility == null ||
-        _busy) {
+    if (!_form.currentState!.validate() || _facility == null) {
       return;
     }
     final savedEvidence = [
@@ -690,7 +672,8 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
       final facilities = correctiveRows((await _catalog)['facilities']);
       final facilityName =
           widget.pending?.facility ??
-          (_guest ? _publicLocationLabel : null) ??
+          (_guest ? _locationLabel(widget._publicLocation!) : null) ??
+          _scannedLocation ??
           facilities.firstWhere((row) => row['id'] == _facility)['label']
               as String;
       if (!mounted) return;
@@ -853,6 +836,8 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
         ...issue,
         'id': _id,
         'qr': _qr,
+        if (_scannedLocation != null && _qr == null)
+          'reporting_qr_facility': _facility,
         'position': ?position,
         if (_voicePath != null) 'voice_path': _voicePath,
         if (paths.isNotEmpty) 'attachments': paths,
@@ -932,13 +917,17 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
               const {
                 'This campus location is inactive. Select another facility.',
                 'Select an existing campus facility.',
+                'This location QR is no longer valid. Scan the facility QR again.',
+                'Scan a facility QR to set Campus location before submitting.',
               }.contains(message)) {
             _facility = null;
-            _facilitySearchVersion++;
-            _clearSuggestedLocation();
+            _scannedLocation = null;
+            _missingFacility = !widget.administrator;
             _qr = null;
-            _catalog = widget.repository.catalog();
-            _error = 'This location is no longer available. Select another facility to continue.';
+            if (widget.administrator) {
+              _facilitySearchVersion++;
+              _catalog = widget.repository.catalog();
+            }
           }
         });
       } else if (_stagedPath case final path?) {
@@ -1037,23 +1026,12 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
                 return const Center(child: CircularProgressIndicator());
               }
               final locations = correctiveRows(snapshot.data!['facilities'])
-                  .where(
-                    (row) => widget.administrator
-                        ? row['can_manage'] == true
-                        : row['type'] != 'asset',
-                  )
+                  .where((row) => row['can_manage'] == true)
                   .toList();
-              final qrLocation = _fixedReportingLocation
-                  ? locations.where((row) => row['id'] == _facility).firstOrNull
-                  : null;
-              if (_fixedReportingLocation && qrLocation == null) {
-                return const Padding(
-                  padding: EdgeInsets.all(20),
-                  child: CorrectiveMessage(
-                    'This reporting QR points to an unavailable location.',
-                  ),
-                );
-              }
+              final lockedLocation =
+                  widget.pending?.facility ??
+                  (_guest ? _locationLabel(widget._publicLocation!) : null) ??
+                  _scannedLocation;
               return Form(
                 key: _form,
                 child: ListView(
@@ -1085,11 +1063,13 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
                       ),
                       correctiveGap(20),
                     ],
-                    if (!_guest && locations.isEmpty && widget.pending == null)
+                    if (widget.administrator &&
+                        locations.isEmpty &&
+                        widget.pending == null)
                       const CorrectiveMessage(
                         'No active facilities are available. Ask an administrator to check the campus catalog.',
                       ),
-                    if (_guest ||
+                    if (!widget.administrator ||
                         locations.isNotEmpty ||
                         widget.pending != null) ...[
                       if (widget.pending == null) ...[
@@ -1110,74 +1090,43 @@ class _IncidentReportScreenState extends State<IncidentReportScreen> {
                           ],
                         ),
                         correctiveGap(),
-                        if (widget.recentLocation case final recent?
-                            when !_fixedReportingLocation &&
-                                widget.repository.actorId != null &&
-                                recent.reporterId ==
-                                    widget.repository.actorId &&
-                                !recent.withdrawn &&
-                                locations.any(
-                                  (row) => row['id'] == recent.facilityId,
-                                )) ...[
-                          OutlinedButton.icon(
-                            onPressed: _busy
-                                ? null
-                                : () => _useRecentLocation(recent),
-                            icon: const Icon(Icons.history),
-                            label: Text(
-                              'Use last location: ${recent.facility}',
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          correctiveGap(),
-                        ],
                       ],
                       if (!_guest &&
                           !(widget.administrator && kIsWeb) &&
                           (kIsWeb || _nativeCamera) &&
-                          widget.pending == null &&
-                          !widget.fromReportingQr) ...[
+                          widget.pending == null) ...[
                         FilledButton.tonalIcon(
                           onPressed: _busy ? null : _scan,
                           icon: const Icon(Icons.qr_code_scanner),
                           label: Text(
-                            _qr != null || _fixedReportingLocation
+                            _scannedLocation != null
                                 ? 'Scan another facility QR'
                                 : 'Scan facility QR',
                           ),
                         ),
-                        if (_qr != null)
-                          const Text(
-                            'Location matched to a registered Uni360 QR.',
-                          ),
+                        if (_scanError case final message?
+                            when widget.administrator)
+                          CorrectiveMessage(message),
                         correctiveGap(),
                       ],
-                      if (widget.pending case final report?)
-                        Text(report.facility)
-                      else if (qrLocation != null)
+                      if (!widget.administrator || lockedLocation != null)
                         InputDecorator(
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             labelText: 'Campus location',
+                            prefixIcon: const Icon(Icons.lock_outline),
+                            errorText:
+                                _scanError ??
+                                (_missingFacility
+                                    ? 'A facility QR scan is required.'
+                                    : null),
                           ),
-                          child: Text(qrLocation['label'] as String),
+                          child: Text(
+                            lockedLocation ??
+                                (kIsWeb || _nativeCamera
+                                    ? 'Scan a facility QR to set the location'
+                                    : 'Use a device with a supported QR scanner'),
+                          ),
                         )
-                      else if (_guest)
-                        for (final label in const ['Block', 'Level', 'Room'])
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: InputDecorator(
-                              decoration: InputDecoration(
-                                labelText: label,
-                                suffixIcon: const Icon(Icons.lock_outline),
-                              ),
-                              child: Text(
-                                widget._publicLocation?[label.toLowerCase()]
-                                        as String? ??
-                                    'Not specified by QR',
-                              ),
-                            ),
-                          )
                       else
                         _facilitySearch(locations),
                       correctiveGap(),

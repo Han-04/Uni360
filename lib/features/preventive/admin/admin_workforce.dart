@@ -690,7 +690,7 @@ class _WorkerProfileState extends State<_WorkerProfile> {
       data
           .table('worker_profile')
           .select(
-            'worker_id,job_role,fixed_shift,employment_status,current_workload,daily_work_limit_minutes',
+            'worker_id,job_role,fixed_shift,employment_status,daily_work_limit_minutes',
           )
           .eq('worker_id', workerId)
           .single(),
@@ -1398,11 +1398,6 @@ class _WorkerProfileState extends State<_WorkerProfile> {
                           value:
                               _fixedShiftLabels[profile['fixed_shift']] ??
                               'Standard / Roster',
-                        ),
-                        _ProfileStatTile(
-                          icon: Icons.work_outline_rounded,
-                          label: 'Current workload',
-                          value: '${profile['current_workload'] ?? 0}',
                         ),
                         _ProfileStatTile(
                           icon: Icons.timer_outlined,
@@ -2626,12 +2621,6 @@ class _EditWorkerProfileDialogState extends State<_EditWorkerProfileDialog> {
   late final _employmentStatus = TextEditingController(
     text: (widget.profile['employment_status'] ?? 'unconfigured').toString(),
   );
-  late final _workload = TextEditingController(
-    text: (widget.profile['current_workload'] ?? 0).toString(),
-  );
-  late final _dailyLimit = TextEditingController(
-    text: (widget.profile['daily_work_limit_minutes'] ?? 480).toString(),
-  );
 
   bool _saving = false;
   String? _error;
@@ -2642,8 +2631,6 @@ class _EditWorkerProfileDialogState extends State<_EditWorkerProfileDialog> {
   void dispose() {
     _jobRole.dispose();
     _employmentStatus.dispose();
-    _workload.dispose();
-    _dailyLimit.dispose();
     super.dispose();
   }
 
@@ -2704,8 +2691,6 @@ class _EditWorkerProfileDialogState extends State<_EditWorkerProfileDialog> {
             ? shiftText
             : null,
         'employment_status': _employmentStatus.text.trim(),
-        'current_workload': int.parse(_workload.text.trim()),
-        'daily_work_limit_minutes': int.parse(_dailyLimit.text.trim()),
       });
       if (mounted) Navigator.pop(context, true);
     } catch (failure) {
@@ -2770,7 +2755,7 @@ class _EditWorkerProfileDialogState extends State<_EditWorkerProfileDialog> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            'Update role, employment status, and workload for ${widget.workerName}.',
+                            'Update role and employment settings for ${widget.workerName}.',
                             style: const TextStyle(
                               fontSize: 13,
                               color: ModernAdminPalette.inkMuted,
@@ -2846,49 +2831,6 @@ class _EditWorkerProfileDialogState extends State<_EditWorkerProfileDialog> {
                   validator: (value) => (value ?? '').trim().isEmpty
                       ? 'Employment status is required.'
                       : null,
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: TextFormField(
-                        controller: _workload,
-                        enabled: !_saving,
-                        keyboardType: TextInputType.number,
-                        decoration: _inputDecoration(
-                          label: 'Current workload',
-                          icon: Icons.assignment_outlined,
-                        ),
-                        validator: (value) {
-                          final n = int.tryParse((value ?? '').trim());
-                          if (n == null || n < 0 || n > 2147483647) {
-                            return 'Enter 0 or more.';
-                          }
-                          return null;
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: TextFormField(
-                        controller: _dailyLimit,
-                        enabled: !_saving,
-                        keyboardType: TextInputType.number,
-                        decoration: _inputDecoration(
-                          label: 'Daily limit (min)',
-                          icon: Icons.timer_outlined,
-                        ),
-                        validator: (value) {
-                          final n = int.tryParse((value ?? '').trim());
-                          if (n == null || n < 1 || n > 1440) {
-                            return 'Enter 1–1440.';
-                          }
-                          return null;
-                        },
-                      ),
-                    ),
-                  ],
                 ),
                 if (_error case final msg?) ...[
                   const SizedBox(height: 14),

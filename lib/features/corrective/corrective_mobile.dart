@@ -284,23 +284,12 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
   }
 
   Future<void> _report() async {
-    final ownReports =
-        (_items ?? [])
-            .where(
-              (incident) =>
-                  incident.reporterId == widget.account.id &&
-                  !incident.withdrawn &&
-                  incident.repeatOf == null,
-            )
-            .toList()
-          ..sort((a, b) => b.created.compareTo(a.created));
     final result = await Navigator.of(context).push(
       correctivePage<IncidentReportResult>(
         context,
         builder: (_) => _display(
           IncidentReportScreen(
             widget.repository,
-            recentLocation: ownReports.firstOrNull,
             darkAppearance: widget.darkAppearance,
           ),
         ),
@@ -1508,7 +1497,6 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
                               context,
                               builder: (_) => IncidentReportScreen(
                                 widget.repository,
-                                initialFacility: incident.facilityId,
                                 darkAppearance: widget.darkAppearance,
                               ),
                             ),

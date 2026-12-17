@@ -2,9 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -35,11 +38,13 @@ class _CorrectiveFixture extends CorrectiveRepository {
     required this.status,
     this.ownsReport = false,
     this.savedPhoto,
+    http.Client? httpClient,
   }) : super(
          SupabaseClient(
            'https://example.invalid',
            'test-key',
            authOptions: const AuthClientOptions(autoRefreshToken: false),
+           httpClient: httpClient,
          ),
        );
 
@@ -57,6 +62,9 @@ class _CorrectiveFixture extends CorrectiveRepository {
   bool withdrawn = false;
   final actions = <String>[];
   final candidates = <CorrectiveRow>[];
+  CorrectiveRow? savedRequirements;
+  String? assignedWorker;
+  CorrectiveRow incidentFields = const {};
   String? assistanceRequestedAt;
   CorrectiveRow? submittedReport;
   String? existingReport;
@@ -109,6 +117,7 @@ class _CorrectiveFixture extends CorrectiveRepository {
     'created_at': '2026-11-12T04:00:00Z',
     'attempt': 1,
     'checklist': ['Confirm the repair'],
+    ...incidentFields,
   });
 
   @override
@@ -237,6 +246,8 @@ class _CorrectiveFixture extends CorrectiveRepository {
     actions.add(command);
     if (command == 'acknowledge') status = 'acknowledged';
     if (command == 'start') status = 'in_progress';
+    if (command == 'requirements') savedRequirements = payload;
+    if (command == 'assign') assignedWorker = payload['worker_id'] as String;
     if (command == 'review_approve') {
       expect(admin, isTrue);
       expect(payload['category'], 'Plumbing');
@@ -341,6 +352,7 @@ Future<void> _openAdminQueue(
   WidgetTester tester,
   _CorrectiveFixture repository, {
   CorrectiveAdminPage page = CorrectiveAdminPage.incidents,
+  ValueChanged<CorrectiveAdminPage>? onNavigate,
 }) async {
   tester.view.physicalSize = const Size(790, 844);
   tester.view.devicePixelRatio = 1;
@@ -354,6 +366,7 @@ Future<void> _openAdminQueue(
           repository: repository,
           administratorId: repository.actor,
           page: page,
+          onNavigate: onNavigate,
         ),
       ),
     ),
@@ -467,7 +480,10 @@ void main() {
     );
     expect(form.initialFacility, active);
     expect(form.onGuestRegister, isNotNull);
-    expect(find.widgetWithText(InputDecorator, 'A118'), findsOneWidget);
+    expect(
+      find.widgetWithText(InputDecorator, 'Block A / Level 1 / A118'),
+      findsOneWidget,
+    );
     expect(find.text('Scan facility QR'), findsNothing);
 
     await tester.binding.handlePopRoute();
@@ -497,7 +513,7 @@ void main() {
     },
   );
 
-  testWidgets('Assistant opens report tracking and starters reuse a location', (
+  testWidgets('Assistant opens report tracking and fault starters', (
     tester,
   ) async {
     SharedPreferences.setMockInitialValues({});
@@ -566,7 +582,6 @@ void main() {
     await tester.tap(find.byTooltip('Report an incident'));
     await tester.pumpAndSettle();
     await _tapVisible(tester, find.widgetWithText(ChoiceChip, 'Water leak'));
-    await _tapVisible(tester, find.text('Use last location: Campus / Library'));
     final report = find.byType(IncidentReportScreen);
     expect(
       find.descendant(
@@ -575,14 +590,8 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(
-      find.descendant(of: report, matching: find.text('First floor')),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(of: report, matching: find.text('Library')),
-      findsOneWidget,
-    );
+    expect(find.text('Use last location: Campus / Library'), findsNothing);
+    expect(find.widgetWithText(InputDecorator, 'Campus location'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
     await tester.tap(find.text('Profile'));
@@ -599,6 +608,57 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  for (final role in [AccountRole.worker, AccountRole.reporter]) {
+    testWidgets('${role.name} needs a QR and keeps exact location separate', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      tester.view.physicalSize = const Size(390, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      const facility = '12345678-1234-1234-1234-123456789abc';
+      final repository = _CorrectiveFixture(
+        TestAccounts(role: role).profile.id,
+        status: 'reported',
+      )..reportingLocations[facility] = {
+          'block': 'Block A',
+          'level': 'Level 1',
+          'room': 'A118',
+        };
+      final previousCamera = MobileScannerPlatform.instance;
+      final camera = _ReportingCamera();
+      MobileScannerPlatform.instance = camera;
+      addTearDown(() async {
+        MobileScannerPlatform.instance = previousCamera;
+        await camera.captures.close();
+      });
+      await tester.pumpWidget(MaterialApp(home: IncidentReportScreen(repository)));
+      await tester.pumpAndSettle();
+      await _tapVisible(tester, find.text('Review and submit'));
+      expect(find.text('Scan a facility QR to set Campus location before submitting.'), findsOneWidget);
+      expect(repository.submittedReport, isNull);
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, 1200));
+      await tester.pumpAndSettle();
+      final exact = find.widgetWithText(TextFormField, 'Exact location (optional)');
+      final extraLocation = role == AccountRole.worker ? 'Beside the entrance' : '';
+      if (extraLocation.isNotEmpty) {
+        await tester.enterText(exact, extraLocation);
+      }
+      await tester.tap(find.text('Scan facility QR'));
+      await tester.pumpAndSettle();
+      camera.scan('uni360-report:$facility');
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(InputDecorator, 'Block A / Level 1 / A118'), findsOneWidget);
+      expect(find.widgetWithText(TextFormField, 'Campus location'), findsNothing);
+      expect(tester.widget<TextFormField>(exact).controller?.text, extraLocation);
+      await tester.pumpWidget(const SizedBox.shrink());
+      // The platform override must be cleared before Flutter verifies test invariants.
+      debugDefaultTargetPlatformOverride = null;
+    });
+  }
 
   testWidgets('Login field text stays centered when focus moves', (
     tester,
@@ -1117,7 +1177,8 @@ void main() {
     expect(find.text('Withdrawn repair'), findsOneWidget);
     await tester.tap(find.text('All statuses'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Active incidents'));
+    expect(find.text('Active incidents'), findsNothing);
+    await tester.tap(find.text('Needs review'));
     await tester.pumpAndSettle();
     expect(find.text('Burst pipe'), findsOneWidget);
     expect(find.text('Archived repair'), findsNothing);
@@ -1289,6 +1350,169 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('Assignment uses live workforce roles, skills and employee IDs', (
+    tester,
+  ) async {
+    final workforce = [
+      {
+        'worker_id': 'worker-a',
+        'full_name': 'Ali Hassan',
+        'employee_id': 'EMP-0521',
+      },
+      {
+        'worker_id': 'worker-b',
+        'full_name': 'Maya Tan',
+        'employee_id': 'EMP-0522',
+      },
+      {
+        'worker_id': 'worker-c',
+        'full_name': 'Ali Rahman',
+        'employee_id': 'EMP-0523',
+      },
+    ];
+    final client = MockClient((request) async {
+      final data = switch (request.url.pathSegments.last) {
+        'workforce_job_roles' => ['Facilities Technician', 'Gardener'],
+        'assigned_workforce_skills' => [
+          {'skill_id': 'skill-irrigation', 'skill_name': 'Irrigation repair'},
+        ],
+        'workforce_directory' => workforce,
+        final endpoint => throw StateError('Unexpected request to $endpoint'),
+      };
+      return http.Response(
+        jsonEncode(data),
+        200,
+        headers: {'content-type': 'application/json'},
+        request: request,
+      );
+    });
+    addTearDown(client.close);
+    final repository =
+        _CorrectiveFixture('admin', status: 'approved', httpClient: client)
+          ..candidates.addAll([
+            {'worker_id': 'worker-b', 'worker_name': 'Maya Tan', 'workload': 0},
+            {
+              'worker_id': 'worker-a',
+              'worker_name': 'Ali Hassan',
+              'workload': 1,
+            },
+          ]);
+    await _openAdminQueue(
+      tester,
+      repository,
+      page: CorrectiveAdminPage.dispatch,
+    );
+    await _tapVisible(tester, find.text('Burst pipe'));
+    await _tapVisible(tester, find.text('Edit assignment requirements'));
+    expect(find.text('Assignment requirements'), findsOneWidget);
+    expect(
+      find.text('Workforce roles and skills could not be loaded.'),
+      findsNothing,
+      reason: 'Workforce data should populate the assignment dialog.',
+    );
+    await tester.tap(find.text('Any role'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Gardener').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('No specific skill'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Irrigation repair').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save requirements'));
+    await tester.pumpAndSettle();
+    expect(repository.savedRequirements, {
+      'role': 'gardener',
+      'skill_id': 'skill-irrigation',
+      'urgency': 'Critical',
+    });
+
+    final search = find.byWidgetPredicate(
+      (widget) =>
+          widget is TextField &&
+          widget.decoration?.labelText == 'Find an eligible worker',
+    );
+    await _tapVisible(tester, search);
+    await tester.enterText(search, 'Ali');
+    await tester.pumpAndSettle();
+    expect(find.text('Ali Hassan'), findsOneWidget);
+    expect(find.text('Ali Rahman'), findsNothing);
+    expect(find.text('Maya Tan'), findsNothing);
+    await tester.enterText(search, 'emp-0521');
+    await tester.pumpAndSettle();
+    expect(find.text('Ali Hassan'), findsOneWidget);
+    await _tapVisible(tester, find.widgetWithText(OutlinedButton, 'Assign'));
+    await tester.enterText(
+      find.byType(TextFormField).last,
+      'Assign the repair.',
+    );
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+    expect(repository.assignedWorker, 'worker-a');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Desktop review cards can reopen after collapsing', (
+    tester,
+  ) async {
+    final repository = _CorrectiveFixture('admin', status: 'reported');
+    for (var index = 2; index <= 24; index++) {
+      repository.extraIncidents.add(CorrectiveIncident({
+        ...repository.incident.data,
+        'id': 'reported-$index',
+        'reference': index,
+        'title': 'Reported fault $index',
+      }));
+    }
+    await _openAdminQueue(tester, repository);
+    tester.view.physicalSize = const Size(1320, 960);
+    await tester.pumpAndSettle();
+    final heading = find.text('Needs review');
+    expect(find.byType(DataTable), findsNothing);
+    for (var attempt = 0; attempt < 2; attempt++) {
+      await _tapVisible(tester, heading);
+      expect(tester.widget<DataTable>(find.byType(DataTable)).rows, hasLength(20));
+      expect(tester.takeException(), isNull);
+      await _tapVisible(tester, heading);
+      expect(find.byType(DataTable), findsNothing);
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Overdue cases and assigned staff are easy to find', (
+    tester,
+  ) async {
+    final repository = _CorrectiveFixture('admin', status: 'submitted')
+      ..incidentFields = {
+        'worker_name': 'Ali Hassan',
+        'helper_names': ['Maya Tan'],
+        'target_at': '2026-11-12T04:00:00Z',
+      };
+    repository.extraIncidents.add(
+      CorrectiveIncident({
+        ...repository.incident.data,
+        'id': 'resolved-incident',
+        'reference': 2,
+        'title': 'Resolved loose sign',
+        'status': 'resolved',
+      }),
+    );
+    await _openAdminQueue(tester, repository, onNavigate: (_) {});
+    await _tapVisible(tester, find.text('Overdue incidents'));
+    expect(find.text('Overdue only'), findsOneWidget);
+    expect(find.byType(CorrectiveOverdueIcon), findsOneWidget);
+    expect(find.text('Resolved loose sign'), findsNothing);
+    await _tapVisible(tester, find.text('Burst pipe'));
+    for (final tab in ['Work & evidence', 'History', 'Report']) {
+      await _tapVisible(tester, find.text(tab));
+      expect(find.text('Assigned staff'), findsOneWidget);
+      expect(find.text('Lead worker: Ali Hassan'), findsOneWidget);
+      expect(find.text('Helpers: Maya Tan'), findsOneWidget);
+      expect(find.text('Overdue'), findsOneWidget);
+      expect(find.textContaining('Target:'), findsOneWidget);
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'Declining GPS still submits the incident without a location pin',
     (tester) async {
@@ -1387,13 +1611,15 @@ void main() {
     expect(result, (id: _CorrectiveFixture.id, openDetails: true));
   });
 
-  testWidgets('Facility search matches the requested block', (tester) async {
-    final reporter = _CorrectiveFixture('reporter', status: 'reported')
+  testWidgets('Admin facility search matches the requested block', (tester) async {
+    final administrator = _CorrectiveFixture('admin', status: 'reported')
       ..extraFacilities = [
-        {'id': 'a101', 'label': 'Block A / Level 1 / A101', 'type': 'room'},
-        {'id': 'b101', 'label': 'Block B / Level 1 / B101', 'type': 'room'},
+        {'id': 'a101', 'label': 'Block A / Level 1 / A101', 'type': 'room', 'can_manage': true},
+        {'id': 'b101', 'label': 'Block B / Level 1 / B101', 'type': 'room', 'can_manage': true},
       ];
-    await tester.pumpWidget(MaterialApp(home: IncidentReportScreen(reporter)));
+    await tester.pumpWidget(MaterialApp(
+      home: IncidentReportScreen(administrator, administrator: true),
+    ));
     await tester.pumpAndSettle();
     await tester.enterText(
       find.widgetWithText(TextFormField, 'Campus location'),

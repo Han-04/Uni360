@@ -250,6 +250,49 @@ class CorrectiveBadge extends StatelessWidget {
   );
 }
 
+class CorrectiveOverdueIcon extends StatelessWidget {
+  const CorrectiveOverdueIcon(this.target, {super.key});
+
+  final DateTime target;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: 'Overdue · Target ${correctiveTime(target)}',
+    child: Icon(
+      Icons.error_outline_rounded,
+      size: 20,
+      color: Theme.of(context).colorScheme.error,
+    ),
+  );
+}
+
+class CorrectiveOverdue extends StatelessWidget {
+  const CorrectiveOverdue(this.target, {super.key});
+
+  final DateTime target;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        CorrectiveBadge(
+          'Overdue',
+          foreground: colors.onErrorContainer,
+          background: colors.errorContainer,
+        ),
+        Text(
+          'Target: ${correctiveTime(target)}',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ],
+    );
+  }
+}
+
 class IncidentTile extends StatelessWidget {
   const IncidentTile(
     this.incident, {
@@ -258,12 +301,14 @@ class IncidentTile extends StatelessWidget {
     this.selected = false,
     this.reporterView = false,
     this.assisting = false,
+    this.showDeadline = false,
   });
   final CorrectiveIncident incident;
   final VoidCallback onOpen;
   final bool selected;
   final bool reporterView;
   final bool assisting;
+  final bool showDeadline;
 
   @override
   Widget build(BuildContext context) => Material(
@@ -311,6 +356,9 @@ class IncidentTile extends StatelessWidget {
                         ),
                       if (incident.reportAmount > 1)
                         Text('${incident.reportAmount} reports'),
+                      if (incident.target case final target?
+                          when showDeadline && incident.overdue)
+                        CorrectiveOverdueIcon(target),
                     ],
                   ),
                   correctiveGap(8),

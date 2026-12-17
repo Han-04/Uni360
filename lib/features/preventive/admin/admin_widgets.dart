@@ -102,6 +102,7 @@ class AdminTable extends StatelessWidget {
     this.darkHeading = false,
     this.emptyIllustration,
     this.onRowTap,
+    this.maxRowHeight = 78,
   });
   final List<String> headers;
   final List<List<Widget>> rows;
@@ -110,6 +111,7 @@ class AdminTable extends StatelessWidget {
   final bool darkHeading;
   final String? emptyIllustration;
   final ValueChanged<int>? onRowTap;
+  final double maxRowHeight;
 
   @override
   Widget build(BuildContext context) {
@@ -131,7 +133,7 @@ class AdminTable extends StatelessWidget {
                         ?.copyWith(color: Colors.white)
                   : null,
               dataRowMinHeight: 56,
-              dataRowMaxHeight: 78,
+              dataRowMaxHeight: maxRowHeight,
               columns: [
                 for (final name in headers) DataColumn(label: Text(name)),
               ],
