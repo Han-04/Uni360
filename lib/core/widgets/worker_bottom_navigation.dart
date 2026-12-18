@@ -3,6 +3,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
+import '../theme/neomorphic_theme.dart';
 
 class WorkerDestination {
   const WorkerDestination(
@@ -26,6 +27,7 @@ class WorkerBottomNavigation extends StatelessWidget {
     required this.onDestinationSelected,
     this.centerAction,
     this.accent = WorkerColors.deepBlue,
+    this.useGradientSelection = false,
   });
 
   final List<WorkerDestination> destinations;
@@ -33,6 +35,7 @@ class WorkerBottomNavigation extends StatelessWidget {
   final ValueChanged<int> onDestinationSelected;
   final VoidCallback? centerAction;
   final Color accent;
+  final bool useGradientSelection;
 
   @override
   Widget build(BuildContext context) => SafeArea(
@@ -127,7 +130,9 @@ class WorkerBottomNavigation extends StatelessWidget {
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 200);
-    final color = selected ? accent : AppColors.navy;
+    final color = selected
+        ? (useGradientSelection ? Colors.white : accent)
+        : AppColors.navy;
     void select() => onDestinationSelected(index);
     return Expanded(
       child: Semantics(
@@ -145,6 +150,8 @@ class WorkerBottomNavigation extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 2),
                 child: AnimatedContainer(
                   duration: duration,
+                  curve: Curves.easeOutCubic,
+                  width: useGradientSelection ? double.infinity : null,
                   constraints: const BoxConstraints(
                     minWidth: 60,
                     minHeight: 55,
@@ -153,22 +160,46 @@ class WorkerBottomNavigation extends StatelessWidget {
                     horizontal: 4,
                     vertical: 6,
                   ),
-                  decoration: ShapeDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: selected
-                          ? const [Color(0x88A1B7E4), Color(0xDCFFFFFF)]
-                          : const [Colors.transparent, Colors.transparent],
-                    ),
-                    shape: StadiumBorder(
-                      side: BorderSide(
-                        color: selected
-                            ? const Color(0x688195BB)
-                            : Colors.transparent,
-                      ),
-                    ),
-                  ),
+                  decoration: useGradientSelection
+                      ? BoxDecoration(
+                          borderRadius: BorderRadius.circular(24),
+                          gradient: selected
+                              ? NeomorphicPalette.blueGradient
+                              : null,
+                          border: Border.all(
+                            color: selected
+                                ? Colors.white.withValues(alpha: 0.34)
+                                : Colors.transparent,
+                          ),
+                          boxShadow: selected
+                              ? const [
+                                  BoxShadow(
+                                    color: Color(0x4D1D4ED8),
+                                    blurRadius: 12,
+                                    offset: Offset(0, 4),
+                                  ),
+                                ]
+                              : const [],
+                        )
+                      : ShapeDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: selected
+                                ? const [Color(0x88A1B7E4), Color(0xDCFFFFFF)]
+                                : const [
+                                    Colors.transparent,
+                                    Colors.transparent,
+                                  ],
+                          ),
+                          shape: StadiumBorder(
+                            side: BorderSide(
+                              color: selected
+                                  ? const Color(0x688195BB)
+                                  : Colors.transparent,
+                            ),
+                          ),
+                        ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     mainAxisAlignment: MainAxisAlignment.center,
