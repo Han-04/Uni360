@@ -1850,12 +1850,12 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
                           Expanded(
                             child: TextFormField(
                               controller: _employeeId,
-                              enabled: !_saving && !_loadingEmployeeId,
-                              readOnly: _autoEmployeeId,
-                              canRequestFocus: !_autoEmployeeId,
-                              enableInteractiveSelection: !_autoEmployeeId,
-                              maxLength: _autoEmployeeId ? null : 40,
-                              style: _autoEmployeeId
+                              enabled: !_saving && !_loadingEmployeeId && _reporter,
+                              readOnly: !_reporter,
+                              canRequestFocus: _reporter,
+                              enableInteractiveSelection: _reporter,
+                              maxLength: !_reporter ? null : 40,
+                              style: !_reporter
                                   ? const TextStyle(
                                       fontWeight: FontWeight.w700,
                                       color: ModernAdminPalette.ink,
@@ -1870,7 +1870,7 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
                                         ? 'Generating…'
                                         : null,
                                     icon: Icons.badge_outlined,
-                                    suffixIcon: _autoEmployeeId
+                                    suffixIcon: !_reporter
                                         ? (_loadingEmployeeId
                                               ? const Padding(
                                                   padding: EdgeInsets.all(13),
@@ -1886,9 +1886,11 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
                                                         ),
                                                   ),
                                                 )
-                                              : const Tooltip(
-                                                  message: 'Auto-generated employee ID',
-                                                  child: Icon(
+                                              : Tooltip(
+                                                  message: _autoEmployeeId
+                                                      ? 'Auto-generated employee ID'
+                                                      : 'Employee ID cannot be edited',
+                                                  child: const Icon(
                                                     Icons.lock_outline_rounded,
                                                     size: 17,
                                                     color: ModernAdminPalette
@@ -1899,6 +1901,8 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
                                   ).copyWith(
                                     helperText: _autoEmployeeId
                                         ? 'Auto-generated sequence'
+                                        : !_reporter
+                                        ? 'Read-only'
                                         : null,
                                     helperStyle: const TextStyle(
                                       fontSize: 11.5,

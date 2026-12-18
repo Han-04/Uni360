@@ -2997,59 +2997,9 @@ class _EditWorkerProfileDialogState extends State<_EditWorkerProfileDialog> {
   }();
   late int _fixedWorkdays =
       (widget.profile['fixed_workdays'] as num?)?.toInt() ?? 31;
-  late final _employmentStatus = TextEditingController(
-    text: (widget.profile['employment_status'] ?? 'unconfigured').toString(),
-  );
 
   bool _saving = false;
   String? _error;
-
-  @override
-  void dispose() {
-    _employmentStatus.dispose();
-    super.dispose();
-  }
-
-  InputDecoration _inputDecoration({
-    required String label,
-    required IconData icon,
-    String? hint,
-  }) => InputDecoration(
-    labelText: label,
-    hintText: hint,
-    labelStyle: const TextStyle(
-      fontSize: 13.5,
-      fontWeight: FontWeight.w600,
-      color: ModernAdminPalette.inkMuted,
-    ),
-    hintStyle: const TextStyle(
-      fontSize: 13,
-      color: ModernAdminPalette.inkFaint,
-    ),
-    prefixIcon: Icon(icon, size: 19, color: ModernAdminPalette.inkMuted),
-    filled: true,
-    fillColor: ModernAdminPalette.subtle,
-    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-    border: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(12),
-      borderSide: const BorderSide(color: ModernAdminPalette.border),
-    ),
-    enabledBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(12),
-      borderSide: const BorderSide(color: ModernAdminPalette.border),
-    ),
-    focusedBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(12),
-      borderSide: const BorderSide(
-        color: ModernAdminPalette.indigo,
-        width: 1.6,
-      ),
-    ),
-    errorBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(12),
-      borderSide: const BorderSide(color: ModernAdminPalette.rose),
-    ),
-  );
 
   Future<void> _submit() async {
     if (_saving || !_form.currentState!.validate()) return;
@@ -3075,7 +3025,6 @@ class _EditWorkerProfileDialogState extends State<_EditWorkerProfileDialog> {
         'job_role': roleText,
         'fixed_shift': effectiveShift,
         'fixed_workdays': _fixedWorkdays,
-        'employment_status': _employmentStatus.text.trim(),
       });
       if (mounted) Navigator.pop(context, true);
     } catch (failure) {
@@ -3140,7 +3089,7 @@ class _EditWorkerProfileDialogState extends State<_EditWorkerProfileDialog> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            'Update role, fixed shift, workdays, and employment settings for ${widget.workerName}.',
+                            'Update role, fixed shift, and workdays for ${widget.workerName}.',
                             style: const TextStyle(
                               fontSize: 13,
                               color: ModernAdminPalette.inkMuted,
@@ -3183,20 +3132,6 @@ class _EditWorkerProfileDialogState extends State<_EditWorkerProfileDialog> {
                     _fixedWorkdays = days;
                     _error = null;
                   }),
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _employmentStatus,
-                  enabled: !_saving,
-                  maxLength: 60,
-                  decoration: _inputDecoration(
-                    label: 'Employment status',
-                    hint: 'e.g. active, unconfigured',
-                    icon: Icons.badge_outlined,
-                  ),
-                  validator: (value) => (value ?? '').trim().isEmpty
-                      ? 'Employment status is required.'
-                      : null,
                 ),
                 if (_error case final msg?) ...[
                   const SizedBox(height: 14),
