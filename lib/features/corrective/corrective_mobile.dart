@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -405,6 +406,7 @@ class _CorrectiveMobileState extends State<CorrectiveMobile>
 
   Widget _navigation() => WorkerBottomNavigation(
     key: const ValueKey('corrective-footer'),
+    useGradientSelection: true,
     destinations: [
       for (final tab in _tabs)
         if (tab == CorrectiveMobileTab.updates)
@@ -730,7 +732,11 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
     if (mode['qr_only'] == true) {
       final qr = await _scanCheckInQr();
       if (!mounted || qr == null) return;
-      await widget.repository.action(widget.id, 'check_in', payload: {'qr': qr});
+      await widget.repository.action(
+        widget.id,
+        'check_in',
+        payload: {'qr': qr},
+      );
       return;
     }
     if (!await Geolocator.isLocationServiceEnabled()) {
@@ -1249,6 +1255,11 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
           final detail = snapshot.data!;
           final incident = detail.incident;
           final assignedToMe = incident.workerId == widget.account.id;
+          final assisting = incident.helperIds.contains(widget.account.id);
+          final showVisitTab =
+              widget.account.role == AccountRole.worker &&
+              (assignedToMe || assisting) &&
+              detail.visit?['check_in_at'] != null;
           if (assignedToMe &&
               incident.status == 'checked_in' &&
               _resumedAttempt != incident.attempt) {
@@ -1263,256 +1274,304 @@ class _CorrectiveJobScreenState extends State<CorrectiveJobScreen> {
           }
           final updating =
               _busy || snapshot.connectionState != ConnectionState.done;
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
-            children: [
-              IncidentSummary(
-                incident,
-                widget.repository,
-                reporterView: true,
-                assisting: incident.helperIds.contains(widget.account.id),
-              ),
-              correctiveGap(),
-              CorrectiveStage(incident, reporterView: true),
-              if (incident.reporterId == widget.account.id &&
-                  incident.priorReportPhotos.isNotEmpty) ...[
-                correctiveGap(),
-                CorrectiveAttachmentHistory(incident, widget.repository),
-              ],
-              correctiveGap(),
-              if (updating) const LinearProgressIndicator(),
-              if (_error case final error?) ...[
-                CorrectiveMessage(error),
-                correctiveGap(),
-              ],
-              if (incident.canEditReport(widget.account.id)) ...[
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: updating ? null : () => _editPending(incident),
-                      icon: const Icon(Icons.edit_outlined),
-                      label: const Text('Edit pending report'),
-                    ),
-                    FilledButton.icon(
-                      style: _withdrawStyle(context),
-                      onPressed: updating ? null : () => _withdraw(incident),
-                      icon: const Icon(Icons.delete_outline),
-                      label: const Text('Withdraw report'),
-                    ),
-                  ],
+          final reportSections = <Widget>[
+            IncidentSummary(
+              incident,
+              widget.repository,
+              reporterView: true,
+              assisting: assisting,
+            ),
+            correctiveGap(),
+            if (assignedToMe) ...[
+              if (incident.status == 'rework') ...[
+                for (final event
+                    in detail.events
+                        .where((event) => event['event'] == 'Rework requested')
+                        .take(1))
+                  CorrectiveMessage(event['note'] as String),
+                correctiveGap(8),
+                TextField(
+                  controller: _notes,
+                  enabled: !updating,
+                  maxLength: 2000,
+                  decoration: const InputDecoration(
+                    labelText: 'Rework response (optional)',
+                  ),
                 ),
-                correctiveGap(),
               ],
-              if (incident.reporterId == widget.account.id &&
-                  incident.status == 'needs_info') ...[
+              if (incident.status == 'assigned' ||
+                  incident.status == 'rework') ...[
                 FilledButton.icon(
                   onPressed: updating
                       ? null
-                      : () => _reporterResponse(feedback: false),
-                  icon: const Icon(Icons.reply),
-                  label: const Text('Send requested information'),
+                      : () => _run(
+                          () => widget.repository.action(
+                            widget.id,
+                            'acknowledge',
+                            payload: incident.status == 'rework'
+                                ? {'notes': _notes.text.trim()}
+                                : const {},
+                          ),
+                        ),
+                  icon: const Icon(Icons.check),
+                  label: Text(
+                    incident.status == 'rework'
+                        ? 'Acknowledge rework'
+                        : 'Acknowledge assignment',
+                  ),
                 ),
                 correctiveGap(),
               ],
-              if (incident.reporterId == widget.account.id &&
-                  (incident.status == 'resolved' ||
-                      incident.data['linked_status'] == 'resolved') &&
-                  incident.data['feedback_rating'] == null) ...[
-                OutlinedButton.icon(
-                  onPressed: updating
-                      ? null
-                      : () => _reporterResponse(feedback: true),
-                  icon: const Icon(Icons.star_outline),
-                  label: const Text('Rate the repair'),
+              if (incident.status == 'acknowledged') ...[
+                FilledButton.icon(
+                  onPressed: updating ? null : () => _checkIn(incident),
+                  icon: const Icon(Icons.qr_code_scanner),
+                  label: const Text('Scan facility QR and check in'),
                 ),
                 correctiveGap(),
               ],
-              if (incident.helperIds.contains(widget.account.id)) ...[
+            ],
+            CorrectiveStage(incident, reporterView: true),
+            if (incident.reporterId == widget.account.id &&
+                incident.priorReportPhotos.isNotEmpty) ...[
+              correctiveGap(),
+              CorrectiveAttachmentHistory(incident, widget.repository),
+            ],
+            correctiveGap(),
+            if (incident.canEditReport(widget.account.id)) ...[
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: updating ? null : () => _editPending(incident),
+                    icon: const Icon(Icons.edit_outlined),
+                    label: const Text('Edit pending report'),
+                  ),
+                  FilledButton.icon(
+                    style: _withdrawStyle(context),
+                    onPressed: updating ? null : () => _withdraw(incident),
+                    icon: const Icon(Icons.delete_outline),
+                    label: const Text('Withdraw report'),
+                  ),
+                ],
+              ),
+              correctiveGap(),
+            ],
+            if (incident.reporterId == widget.account.id &&
+                incident.status == 'needs_info') ...[
+              FilledButton.icon(
+                onPressed: updating
+                    ? null
+                    : () => _reporterResponse(feedback: false),
+                icon: const Icon(Icons.reply),
+                label: const Text('Send requested information'),
+              ),
+              correctiveGap(),
+            ],
+            if (incident.reporterId == widget.account.id &&
+                (incident.status == 'resolved' ||
+                    incident.data['linked_status'] == 'resolved') &&
+                incident.data['feedback_rating'] == null) ...[
+              OutlinedButton.icon(
+                onPressed: updating
+                    ? null
+                    : () => _reporterResponse(feedback: true),
+                icon: const Icon(Icons.star_outline),
+                label: const Text('Rate the repair'),
+              ),
+              correctiveGap(),
+            ],
+            if (incident.reporterId == widget.account.id &&
+                incident.revisions.isNotEmpty) ...[
+              CorrectiveReportRevisions(incident, widget.repository),
+            ],
+          ];
+          final visitSections = <Widget>[
+            if (assisting) ...[
+              CorrectiveDetailSection(
+                icon: Icons.handshake_outlined,
+                title: 'Assigned to assist',
+                children: [
+                  Text(
+                    'You are assisting ${incident.worker ?? 'the lead worker'}.',
+                  ),
+                ],
+              ),
+              correctiveGap(),
+            ],
+            if (assignedToMe) ...[
+              if (incident.assistanceDeclineReason case final reason?) ...[
                 CorrectiveDetailSection(
-                  icon: Icons.handshake_outlined,
-                  title: 'Assigned to assist',
+                  icon: Icons.person_off_outlined,
+                  iconColor: Theme.of(context).colorScheme.error,
+                  title: 'Assistance declined',
                   children: [
                     Text(
-                      'You are assisting ${incident.worker ?? 'the lead worker'}.',
+                      'Reason from admin',
+                      style: Theme.of(context).textTheme.labelMedium,
+                    ),
+                    Text(reason),
+                  ],
+                ),
+                correctiveGap(),
+              ],
+              if (incident.status == 'in_progress' &&
+                  (incident.resumeInstructions != null ||
+                      incident.resumeVoices.isNotEmpty)) ...[
+                CorrectiveDetailSection(
+                  icon: Icons.play_circle_outline,
+                  title: 'Instructions to resume repair',
+                  children: [
+                    if (incident.resumeInstructions case final note?)
+                      Text(note),
+                    for (final (index, path) in incident.resumeVoices.indexed)
+                      CorrectiveVoiceMessage(
+                        widget.repository,
+                        path,
+                        key: ValueKey(path),
+                        label: incident.resumeVoices.length == 1
+                            ? 'Play voice instruction'
+                            : 'Play voice instruction ${index + 1}',
+                      ),
+                  ],
+                ),
+                correctiveGap(),
+              ],
+              if (incident.helperNames.isNotEmpty) ...[
+                CorrectiveDetailSection(
+                  icon: Icons.groups_outlined,
+                  title: 'Assigned helpers',
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final name in incident.helperNames)
+                          Chip(
+                            avatar: const Icon(Icons.person_outline, size: 18),
+                            label: Text(name),
+                          ),
+                      ],
                     ),
                   ],
                 ),
                 correctiveGap(),
               ],
-              if (assignedToMe) ...[
-                if (incident.assistanceDeclineReason case final reason?) ...[
-                  CorrectiveDetailSection(
-                    icon: Icons.person_off_outlined,
-                    iconColor: Theme.of(context).colorScheme.error,
-                    title: 'Assistance declined',
-                    children: [
-                      Text(
-                        'Reason from admin',
-                        style: Theme.of(context).textTheme.labelMedium,
-                      ),
-                      Text(reason),
-                    ],
-                  ),
-                  correctiveGap(),
-                ],
-                if (incident.status == 'in_progress' &&
-                    (incident.resumeInstructions != null ||
-                        incident.resumeVoices.isNotEmpty)) ...[
-                  CorrectiveDetailSection(
-                    icon: Icons.play_circle_outline,
-                    title: 'Instructions to resume repair',
-                    children: [
-                      if (incident.resumeInstructions case final note?)
-                        Text(note),
-                      for (final (index, path) in incident.resumeVoices.indexed)
-                        CorrectiveVoiceMessage(
-                          widget.repository,
-                          path,
-                          key: ValueKey(path),
-                          label: incident.resumeVoices.length == 1
-                              ? 'Play voice instruction'
-                              : 'Play voice instruction ${index + 1}',
-                        ),
-                    ],
-                  ),
-                  correctiveGap(),
-                ],
-                if (incident.helperNames.isNotEmpty) ...[
-                  CorrectiveDetailSection(
-                    icon: Icons.groups_outlined,
-                    title: 'Assigned helpers',
-                    children: [
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          for (final name in incident.helperNames)
-                            Chip(
-                              avatar: const Icon(Icons.person_outline, size: 18),
-                              label: Text(name),
-                            ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  correctiveGap(),
-                ],
-                if (incident.status == 'rework') ...[
-                  for (final event
-                      in detail.events
-                          .where(
-                            (event) => event['event'] == 'Rework requested',
-                          )
-                          .take(1))
-                    CorrectiveMessage(event['note'] as String),
-                  correctiveGap(8),
-                  TextField(
-                    controller: _notes,
-                    enabled: !updating,
-                    maxLength: 2000,
-                    decoration: const InputDecoration(
-                      labelText: 'Rework response (optional)',
-                    ),
-                  ),
-                ],
-                if (incident.status == 'assigned' ||
-                    incident.status == 'rework') ...[
-                  FilledButton.icon(
-                    onPressed: updating
-                        ? null
-                        : () => _run(
-                            () => widget.repository.action(
-                              widget.id,
-                              'acknowledge',
-                              payload: incident.status == 'rework'
-                                  ? {'notes': _notes.text.trim()}
-                                  : const {},
-                            ),
-                          ),
-                    icon: const Icon(Icons.check),
-                    label: Text(
-                      incident.status == 'rework'
-                          ? 'Acknowledge rework'
-                          : 'Acknowledge assignment',
-                    ),
-                  ),
-                  correctiveGap(),
-                ],
-                if (incident.status == 'acknowledged') ...[
-                  FilledButton.icon(
-                    onPressed: updating ? null : () => _checkIn(incident),
-                    icon: const Icon(Icons.qr_code_scanner),
-                    label: const Text('Scan facility QR and check in'),
-                  ),
-                  correctiveGap(),
-                ],
-                if (incident.status == 'checked_in')
-                  const CorrectiveMessage('Check-in verified. Starting work…'),
-                if (incident.status == 'escalated')
-                  const CorrectiveMessage(
-                    'Escalation review is pending. An administrator will decide what happens next.',
-                  ),
-                if (incident.status == 'in_progress') ...[
-                  _work(detail, disabled: updating),
-                  correctiveGap(),
-                  OutlinedButton.icon(
-                    onPressed: updating
-                        ? null
-                        : () => _askDispatch(escalate: true),
-                    icon: const Icon(Icons.flag_outlined),
-                    label: const Text('Escalate repair'),
-                  ),
-                  correctiveGap(),
-                ],
-                if (incident.status != 'in_progress' ||
-                    detail.visits.length > 1)
-                  CorrectiveVisits(detail, widget.repository),
-                if (detail.visit?['worker_id'] == widget.account.id &&
-                    detail.visit?['check_in_at'] != null &&
-                    const {
-                      'checked_in',
-                      'in_progress',
-                      'rework',
-                    }.contains(incident.status)) ...[
-                  OutlinedButton.icon(
-                    onPressed:
-                        updating || incident.assistanceRequestedAt != null
-                        ? null
-                        : () => _askDispatch(),
-                    icon: const Icon(Icons.support_agent),
-                    label: Text(
-                      incident.assistanceRequestedAt == null
-                          ? 'Request assistance'
-                          : 'Assistance awaiting admin review',
-                    ),
-                  ),
-                  correctiveGap(14),
-                  OutlinedButton.icon(
-                    onPressed: updating
-                        ? null
-                        : () => Navigator.of(context).push(
-                            correctivePage<IncidentReportResult>(
-                              context,
-                              builder: (_) => IncidentReportScreen(
-                                widget.repository,
-                                darkAppearance: widget.darkAppearance,
-                              ),
-                            ),
-                          ),
-                    icon: const Icon(Icons.add),
-                    label: const Text('Report another fault here'),
-                  ),
-                  correctiveGap(),
-                ],
-              ],
-              if (incident.reporterId == widget.account.id &&
-                  incident.revisions.isNotEmpty) ...[
+              if (incident.status == 'checked_in')
+                const CorrectiveMessage('Check-in verified. Starting work…'),
+              if (incident.status == 'escalated')
+                const CorrectiveMessage(
+                  'Escalation review is pending. An administrator will decide what happens next.',
+                ),
+              if (incident.status == 'in_progress') ...[
+                _work(detail, disabled: updating),
                 correctiveGap(),
-                CorrectiveReportRevisions(incident, widget.repository),
+                OutlinedButton.icon(
+                  onPressed: updating
+                      ? null
+                      : () => _askDispatch(escalate: true),
+                  icon: const Icon(Icons.flag_outlined),
+                  label: const Text('Escalate repair'),
+                ),
+                correctiveGap(),
+              ],
+              if (incident.status != 'in_progress' || detail.visits.length > 1)
+                if (showVisitTab || widget.account.role != AccountRole.worker)
+                  CorrectiveVisits(detail, widget.repository),
+              if (detail.visit?['worker_id'] == widget.account.id &&
+                  detail.visit?['check_in_at'] != null &&
+                  const {
+                    'checked_in',
+                    'in_progress',
+                    'rework',
+                  }.contains(incident.status)) ...[
+                OutlinedButton.icon(
+                  onPressed: updating || incident.assistanceRequestedAt != null
+                      ? null
+                      : () => _askDispatch(),
+                  icon: const Icon(Icons.support_agent),
+                  label: Text(
+                    incident.assistanceRequestedAt == null
+                        ? 'Request assistance'
+                        : 'Assistance awaiting admin review',
+                  ),
+                ),
+                correctiveGap(14),
+                OutlinedButton.icon(
+                  onPressed: updating
+                      ? null
+                      : () => Navigator.of(context).push(
+                          correctivePage<IncidentReportResult>(
+                            context,
+                            builder: (_) => IncidentReportScreen(
+                              widget.repository,
+                              darkAppearance: widget.darkAppearance,
+                            ),
+                          ),
+                        ),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Report another fault here'),
+                ),
+                correctiveGap(),
               ],
             ],
+          ];
+          Widget sections(String page, List<Widget> children) => ListView(
+            key: PageStorageKey('incident-${widget.id}-$page'),
+            padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
+            children: children,
+          );
+          final feedback = <Widget>[
+            if (updating) const LinearProgressIndicator(),
+            if (_error case final error?)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
+                child: CorrectiveMessage(error),
+              ),
+          ];
+          if (!showVisitTab) {
+            return Column(
+              children: [
+                ...feedback,
+                Expanded(
+                  child: sections('report', [
+                    ...reportSections,
+                    ...visitSections,
+                  ]),
+                ),
+              ],
+            );
+          }
+          return DefaultTabController(
+            length: 2,
+            child: Column(
+              children: [
+                const TabBar(
+                  tabs: [
+                    Tab(text: 'Report details'),
+                    Tab(text: 'Site visit'),
+                  ],
+                ),
+                ...feedback,
+                Expanded(
+                  child: ScrollConfiguration(
+                    behavior: ScrollConfiguration.of(context).copyWith(
+                      dragDevices: {
+                        ...ScrollConfiguration.of(context).dragDevices,
+                        PointerDeviceKind.mouse,
+                      },
+                    ),
+                    child: TabBarView(
+                      children: [
+                        sections('report', reportSections),
+                        sections('visit', visitSections),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
           );
         },
       ),
